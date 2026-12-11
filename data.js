@@ -117,12 +117,17 @@ var TICKER_SEED = [
 // `ySym` are periodic official releases (RBI/MOSPI) with no market ticker to poll -
 // these stay pinned to their last known release, same as any real terminal would show
 // them, and are labeled "as of" rather than implied to be live.
+// RBI policy rates - the one place to update after each MPC meeting. app.js uses repo
+// as the risk-free rate (options, backtest Sharpe) and shows all three on the Macro tab.
+// SDF and MSF sit 25bp either side of repo (the RBI's policy corridor).
+var RBI_POLICY = { repo: 6.00, sdf: 5.75, msf: 6.25, asOf: '4 Dec 2026', change: '+50bp at the 4 Dec 2026 MPC' };
+
 var MACRO_DATA = [
-  { l: 'RBI repo rate', v: '5.50%', s: 'As of Apr 2026 review - periodic release', c: 'neu' },
+  { l: 'RBI repo rate', v: RBI_POLICY.repo.toFixed(2) + '%', s: RBI_POLICY.change + ' - periodic release', c: 'dn' },
   { l: 'CPI inflation YoY', v: '3.16%', s: 'As of latest release - within RBI 2-6% band', c: 'up' },
   { l: 'India GDP growth', v: '7.4%', s: 'Q4 FY26 - periodic release', c: 'up' },
   { l: 'Unemployment', v: '7.0%', s: 'PLFS estimate - periodic release', c: 'neu' },
-  { l: '10Y G-Sec yield', v: '6.85%', s: 'As of latest session - periodic release', c: 'neu' },
+  { l: '10Y G-Sec yield', v: '7.38%', s: 'Close on 4 Dec 2026, after the MPC decision - not live', c: 'neu' },
   { l: 'INR per USD', v: '86.42', s: 'Simulated fallback', c: 'dn', ySym: 'INR=X' },
   { l: 'India VIX', v: '12.8', s: 'Simulated fallback', c: 'up', ySym: '^INDIAVIX' },
   { l: 'WPI inflation', v: '2.05%', s: 'Wholesale prices - periodic release', c: 'up' },

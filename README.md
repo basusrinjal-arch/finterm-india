@@ -14,9 +14,9 @@ A live financial terminal for Indian equity markets, built from scratch with van
 - **Earnings** — upcoming quarterly results calendar with EPS estimates
 - **Heatmap** — sector, NIFTY 50, Indian indices, and global market views
 - **News** — curated headlines with sentiment tagging
-- **Alerts** — price-based alerts checked on a timer against live quotes
-- **Backtest** — SMA crossover, RSI, Bollinger bounce, MACD crossover, and buy & hold strategies with Sharpe ratio and max drawdown
-- **Portfolio** — P&L tracker with allocation donut chart
+- **Alerts** — price alerts checked against live quotes (every 30s while NSE is open, every 10 min when closed), saved in the browser, with a browser notification when one triggers. Alerts never trigger on simulated prices.
+- **Backtest** — SMA crossover, RSI, Bollinger bounce, MACD crossover, and buy & hold strategies with Sharpe ratio and max drawdown. Signals fill at the next session's open (no same-bar look-ahead), costs are charged per side (default 15 bp, editable), prices are dividend-adjusted, Sharpe is in excess of the RBI repo rate, and the buy-and-hold comparison pays the same costs.
+- **Portfolio** — P&L tracker with allocation donut chart, saved in the browser (localStorage; nothing leaves your machine)
 - **Screener** — filter by type, sector, P/E, and yield
 - **Search** — type-ahead over 40+ NSE symbols, or type any symbol directly (e.g. `TATAPOWER.NS`) — if Yahoo Finance has it, the terminal will fetch it live
 
@@ -34,6 +34,15 @@ Every quote is stamped with its actual source and shown honestly in the UI:
 - **SIMULATED** — this number is seeded/synthetic, shown because live data wasn't reachable
 
 Fundamentals (P/E, ROE, etc.) are the one exception: Yahoo's `quoteSummary` endpoint now requires an auth token it won't issue cross-origin, so those fields are patched in from a static seeded profile when a symbol has one. Ratios like P/E and ROE don't move intraday, so this stays honest while the live price and chart above it do not.
+
+Robustness built into the data layer (`app.js`, top of file):
+
+- every request has a timeout (6s direct, 12s via the proxy), so a stalled proxy can't leave a spinner up forever;
+- responses are cached briefly (quotes 30s, history 10 min), and identical requests made at the same moment share one network call;
+- after 4 failures in a row, live calls pause for 60 seconds and the status bar says so, instead of hammering a rate-limited proxy;
+- the ticker and alert checks slow down when NSE is closed, and a new ticker round never starts while the previous one is still running.
+
+RBI policy rates live in one place, `RBI_POLICY` in `data.js`. Update it after each MPC meeting: options pricing, backtest Sharpe ratios and the Macro tab all read from it.
 
 There's still a **Live mode** toggle in the top right (on by default) if you want to force pure simulated mode for demos or offline use.
 
@@ -68,6 +77,14 @@ GitHub Pages only serves static files, so the proxy needs a separate host that c
 6. If it's not exactly `https://finterm-india.vercel.app`, update `ANTHROPIC_PROXY_URL` near the top of the AI section in `app.js` to match, then commit and push — GitHub Pages will redeploy automatically.
 7. `api/claude.js` only accepts requests from the `ALLOWED_ORIGIN` it's hardcoded to (your GitHub Pages URL). If you fork this or host the front-end elsewhere, update that constant too.
 
+**Abuse protection.** Because the endpoint is public, `api/claude.js` also:
+
+- rejects requests whose `Origin` (or `Referer`) isn't in `ALLOWED_ORIGINS`, before any spend. The CORS header alone only stops other websites; scripts ignore CORS. Headers can be forged, so treat this as a speed bump;
+- rate-limits each IP (10 requests per 10 minutes) and caps each server instance at 300 requests per UTC day. These counters are in memory, so they reset when Vercel starts a new instance;
+- returns only the answer text, never upstream error details.
+
+For a hard ceiling, set a monthly spend limit for the key in the Anthropic Console.
+
 Until this is deployed, the AI buttons show an honest "AI unavailable" message rather than failing silently or exposing a key — the rest of the terminal (live data, technical analysis, forecasting, options pricing, backtesting) works fully without it.
 
 ## Running locally
@@ -88,6 +105,16 @@ powershell -ExecutionPolicy Bypass -File serve.ps1
 ```
 
 Then open `http://localhost:8000` (or `:8931` for `serve.ps1`).
+
+### Tests
+
+The calculation code (`lib.js`: indicators, Black-Scholes, the backtest engine, caching, input validation) and the AI proxy (`api/claude.js`) have a dependency-free test suite:
+
+```bash
+node tests/run.js        # or: npm test
+```
+
+No Node? Serve the folder as above and open `/tests/index.html`; the same tests run in the browser. GitHub Actions runs them on every push and pull request, and only deploys to Pages if they pass.
 
 ## Deploying
 
@@ -120,9 +147,11 @@ HTML5 · CSS3 · Vanilla JavaScript · Chart.js · Yahoo Finance (unofficial, vi
 finterm-india/
 ├── index.html              # markup for all 12 modules
 ├── style.css                # dark theme with saffron accent
-├── data.js                  # seeded/fallback market data, symbol search directory
-├── app.js                   # data layer (live+fallback), indicators, forecast model, charts
+├── lib.js                   # pure, tested logic: indicators, Black-Scholes, backtest engine, cache, validation
+├── data.js                  # seeded/fallback market data, RBI policy rates, symbol search directory
+├── app.js                   # data layer (live+fallback), UI, forecast model, charts
 ├── api/claude.js             # Vercel serverless proxy for the Ask AI buttons (separate deploy)
+├── tests/run.js              # test suite (Node or browser via tests/index.html)
 ├── serve.ps1                 # zero-dependency local static server for Windows
 ├── .github/workflows/pages.yml  # GitHub Pages deploy on push to main
 └── README.md

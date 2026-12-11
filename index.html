@@ -149,7 +149,7 @@
           <tbody id="opt-body"></tbody>
         </table>
       </div>
-      <div class="note">Strikes spaced at NSE convention: NIFTY 50pt, BANKNIFTY 100pt. Risk-free rate r = RBI repo rate (5.50%). Computed live with Black-Scholes, not a live NSE options feed.</div>
+      <div class="note">Strikes spaced at NSE convention: NIFTY 50pt, BANKNIFTY 100pt. Computed with Black-Scholes (no dividend yield), not a live NSE options feed. Bid/ask is an illustrative 3% spread. <span id="opt-src"></span></div>
       <button class="xbtn" style="margin-top:8px" id="opt-ai-btn">Ask AI: explain Greeks and strategy ideas</button>
       <div class="ai-box" id="opt-ai" style="display:none"></div>
     </div>
@@ -212,7 +212,7 @@
         <button class="btn p" id="al-add-btn"><i class="ti ti-bell" aria-hidden="true"></i> Add alert</button>
       </div>
       <div id="al-list"></div>
-      <div class="note">Alerts check against current quotes every 30 seconds. Cleared on page reload.</div>
+      <div class="note">Alerts check live quotes every 30 seconds while NSE is open (every 10 minutes when closed) and only trigger on live prices, never simulated ones. They are saved in this browser and survive a reload. Allow notifications to be told when one triggers; this tab has to stay open.</div>
     </div>
 
     <!-- BACKTEST -->
@@ -228,6 +228,7 @@
         </select>
         <select id="bt-period"><option value="1y">1 year</option><option value="2y">2 years</option><option value="5y">5 years</option></select>
         <input id="bt-capital" placeholder="Capital" type="number" value="100000" style="width:90px"/>
+        <input id="bt-cost" placeholder="Cost bp/side" type="number" value="15" min="0" max="500" step="1" style="width:70px" title="Trading cost in basis points per side: about 10bp STT on delivery trades plus stamp duty, exchange fees and slippage" aria-label="Trading cost, basis points per side"/>
         <button class="btn p" id="bt-run-btn"><i class="ti ti-player-play" aria-hidden="true"></i> Run</button>
       </div>
       <div class="load" id="bt-load" style="display:none">Running backtest...</div>
@@ -245,6 +246,7 @@
           <div class="kc"><div class="kl">vs buy and hold</div><div class="kv" id="bt-bh">--</div></div>
         </div>
         <div class="cw" style="height:200px"><canvas id="bt-c" role="img" aria-label="Backtest equity curve">Equity curve</canvas></div>
+        <div class="note" id="bt-note" style="margin-bottom:8px"></div>
         <button class="xbtn" id="bt-ai-btn">Ask AI to interpret these backtest results</button>
         <div class="ai-box" id="bt-ai" style="display:none"></div>
       </div>
@@ -273,7 +275,7 @@
         </table>
       </div>
       <div id="p-cw" style="display:none;margin-top:9px"><div class="cw" style="height:160px"><canvas id="p-d" role="img" aria-label="Portfolio allocation donut">Allocation</canvas></div></div>
-      <div class="note">Portfolio is stored in memory for this session. Add demo positions to try it out.</div>
+      <div class="note">Positions are saved in this browser only (localStorage) and survive a reload; nothing is sent to a server. SIM marks a price that came from simulated data because the live quote failed.</div>
       <button class="xbtn" style="margin-top:9px" id="p-ai-btn">Ask AI to analyze my portfolio</button>
       <div class="ai-box" id="p-ai" style="display:none"></div>
     </div>
@@ -309,6 +311,7 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script src="lib.js"></script>
 <script src="data.js"></script>
 <script src="app.js"></script>
 </body>
