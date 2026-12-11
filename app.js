@@ -3,18 +3,47 @@ function $(id) { return document.getElementById(id); }
 var YF1 = 'https://query1.finance.yahoo.com/v8/finance/chart/';
 var YF2 = 'https://query2.finance.yahoo.com/v10/finance/quoteSummary/';
 var CORS_PROXY = 'https://r.jina.ai/';
-var RBI_REPO = 0.055;
+var RBI_REPO = RBI_POLICY.repo / 100; // single source of truth in data.js
 var LIVE_MODE = true;
+
+// Network robustness:
+// - every request has a timeout, so a stalled proxy can't leave a spinner up forever;
+// - responses are cached briefly and identical in-flight requests are shared;
+// - after 4 failures in a row, live calls pause for 60s (seeded data is shown, marked
+//   SIMULATED) instead of hammering a rate-limited proxy.
+var DIRECT_TIMEOUT_MS = 6000, PROXY_TIMEOUT_MS = 12000;
+var TTL = { quote: 30000, history: 10 * 60000 };
+var netCache = createCache();
+var netBreaker = createBreaker(4, 60000);
+
+function fetchWithTimeout(url, ms, init) {
+  init = init || {};
+  if (typeof AbortController === 'undefined') return fetch(url, init);
+  var ctl = new AbortController();
+  var timer = setTimeout(function () { ctl.abort(); }, ms);
+  init.signal = ctl.signal;
+  return fetch(url, init).then(function (r) { clearTimeout(timer); return r; }, function (e) {
+    clearTimeout(timer);
+    throw ctl.signal.aborted ? new Error('timed out after ' + ms / 1000 + 's') : e;
+  });
+}
 
 // fetchJSON: try a direct cross-origin fetch first; if that throws (Yahoo's unofficial
 // endpoints don't send CORS headers on most hosts), retry through r.jina.ai, a public
 // read-only fetch proxy that returns the target response wrapped in a small text
 // preamble - strip that preamble and parse the JSON payload underneath.
-function fetchJSON(url) {
-  return fetch(url, { headers: { Accept: 'application/json' } })
+function fetchJSONUncached(url, bestEffort) {
+  if (bestEffort) return fetchRaw(url); // known-flaky extras must not trip the breaker
+  if (!netBreaker.allow()) return Promise.reject(new Error('live data paused after repeated failures; retrying in under a minute'));
+  return fetchRaw(url)
+    .then(function (v) { netBreaker.success(); updateStatusBar(); return v; },
+      function (e) { netBreaker.failure(); updateStatusBar(); throw e; });
+}
+function fetchRaw(url) {
+  return fetchWithTimeout(url, DIRECT_TIMEOUT_MS, { headers: { Accept: 'application/json' } })
     .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
     .catch(function () {
-      return fetch(CORS_PROXY + url)
+      return fetchWithTimeout(CORS_PROXY + url, PROXY_TIMEOUT_MS)
         .then(function (r) { if (!r.ok) throw new Error('proxy http ' + r.status); return r.text(); })
         .then(function (text) {
           var marker = 'Markdown Content:\n';
@@ -24,6 +53,20 @@ function fetchJSON(url) {
         });
     });
 }
+function fetchJSON(url, ttlMs, bestEffort) {
+  return netCache.get(url, ttlMs || TTL.quote, function () { return fetchJSONUncached(url, bestEffort); });
+}
+
+// ---------- LOCAL STORAGE (portfolio + alerts survive a reload) ----------
+var STORE_KEYS = { port: 'finterm.portfolio.v1', alerts: 'finterm.alerts.v1' };
+function loadStored(key, sanitize) {
+  try { return sanitize(JSON.parse(localStorage.getItem(key) || '[]')); } catch (e) { return []; }
+}
+function saveStored(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { console.warn('Could not save ' + key + ':', e.message); }
+}
+function savePort() { saveStored(STORE_KEYS.port, port.map(function (p) { return { sym: p.sym, qty: p.qty, cost: p.cost, typ: p.typ }; })); }
+function saveAlerts() { saveStored(STORE_KEYS.alerts, alerts); }
 
 var CH = {}, port = [], alerts = [], tdata = null, btResult = null, curA = null, lastForecast = null;
 var inds = { sma: true, bb: false, rsi: false, macd: false, vol: false, ema: false, atr: false };
@@ -76,7 +119,7 @@ function fetchQuote(symbol, callback) {
       // error) — so it's attempted, but any gap it leaves is always patched from the
       // seeded fundamentals profile afterward. Ratios like P/E and ROE don't move
       // intraday, so this stays honest while the live price above does not.
-      return fetchJSON(YF2 + encodeURIComponent(symbol) + '?modules=summaryDetail,defaultKeyStatistics,financialData')
+      return fetchJSON(YF2 + encodeURIComponent(symbol) + '?modules=summaryDetail,defaultKeyStatistics,financialData', TTL.history, true)
         .then(function (qd) {
           if (qd && qd.quoteSummary && qd.quoteSummary.result && qd.quoteSummary.result[0]) {
             var r = qd.quoteSummary.result[0], sd = r.summaryDetail || {}, ks = r.defaultKeyStatistics || {}, fd = r.financialData || {};
@@ -123,20 +166,28 @@ function fetchHistory(symbol, rangeKey, callback) {
     setTimeout(function () { callback(seeded, null); }, 150);
     return;
   }
-  fetchJSON(YF1 + encodeURIComponent(symbol) + '?interval=1d&range=' + rangeKey + '&includePrePost=false')
+  fetchJSON(YF1 + encodeURIComponent(symbol) + '?interval=1d&range=' + rangeKey + '&includePrePost=false', TTL.history)
     .then(function (d) {
       if (!d || !d.chart || !d.chart.result || !d.chart.result.length) throw new Error('no data');
-      var res = d.chart.result[0], ts = res.timestamp || [];
-      var rawCloses = res.indicators.quote[0].close || [];
-      var prices = [], dates = [];
+      var res = d.chart.result[0], ts = res.timestamp || [], qd = res.indicators.quote[0] || {};
+      var rawCloses = qd.close || [], rawOpens = qd.open || [], rawVols = qd.volume || [];
+      var rawAdj = (res.indicators.adjclose && res.indicators.adjclose[0] && res.indicators.adjclose[0].adjclose) || null;
+      // prices: as traded (charts, indicators). adjPrices: dividend-adjusted (backtests,
+      // so strategy and buy-and-hold both include dividends). Rows with no close are
+      // dropped from every array together, so they stay aligned.
+      var prices = [], dates = [], opens = [], adj = [], volumes = [];
       for (var i = 0; i < rawCloses.length; i++) {
         if (rawCloses[i] != null) {
           prices.push(Math.round(rawCloses[i] * 100) / 100);
           dates.push(new Date(ts[i] * 1000).toISOString().slice(0, 10));
+          opens.push(rawOpens[i] != null ? rawOpens[i] : null);
+          adj.push(rawAdj && rawAdj[i] != null ? rawAdj[i] : rawCloses[i]);
+          volumes.push(rawVols[i] != null ? rawVols[i] : null);
         }
       }
       if (!prices.length) throw new Error('empty series');
-      callback({ prices: prices, dates: dates, volumes: res.indicators.quote[0].volume || [], src: 'live' }, null);
+      callback({ prices: prices, dates: dates, volumes: volumes, opens: opens, adjPrices: adj,
+        adjusted: !!rawAdj, src: 'live' }, null);
     })
     .catch(function (e) {
       console.warn('Live history fetch failed for ' + symbol + ', falling back to seeded data:', e.message);
@@ -179,7 +230,9 @@ function srcBadge(src) {
 
 function updateStatusBar() {
   var dot = $('status-dot'), text = $('status-text');
-  if (LIVE_MODE) { dot.classList.add('live'); text.textContent = 'Live mode - Yahoo Finance (direct + CORS-proxy fallback), auto-falls back to realistic simulated data per symbol if blocked'; }
+  if (!dot || !text) return;
+  if (LIVE_MODE && netBreaker.state() === 'open') { dot.classList.remove('live'); text.textContent = 'Live data paused - the data source failed several times in a row; showing simulated data and retrying within a minute'; }
+  else if (LIVE_MODE) { dot.classList.add('live'); text.textContent = 'Live mode - Yahoo Finance (direct + CORS-proxy fallback), auto-falls back to realistic simulated data per symbol if blocked'; }
   else { dot.classList.remove('live'); text.textContent = 'Simulated data mode (deterministic, offline-safe)'; }
 }
 
@@ -242,7 +295,7 @@ function doA() {
         fEl.innerHTML = ir('AUM', q.mcap ? fIN(q.mcap) : (q.mcapCr ? fMCr(q.mcapCr) : '--')) + ir('Volume', q.volume ? fV(q.volume) : '--') + ir('52w low', q.lo52 ? fINp(q.lo52) : '--') + ir('52w high', q.hi52 ? fINp(q.hi52) : '--');
       } else if (typ === 'index') {
         vEl.innerHTML = ir('P/E', q.pe ? f2(q.pe) : '--') + ir('Day chg', (up ? '+' : '') + f2(q.chgPct) + '%') + ir('52w low', q.lo52 ? fINp(q.lo52) : '--') + ir('52w high', q.hi52 ? fINp(q.hi52) : '--');
-        fEl.innerHTML = ir('Volume', q.volume ? fV(q.volume) : '--') + ir('Type', 'Broad market index') + ir('Exchange', sym.indexOf('BSE') > -1 ? 'BSE' : 'NSE') + ir('Symbol', sym);
+        fEl.innerHTML = ir('Volume', q.volume ? fV(q.volume) : '--') + ir('Type', 'Broad market index') + ir('Exchange', sym.indexOf('BSE') > -1 ? 'BSE' : 'NSE') + ir('Symbol', escapeHTML(sym));
       } else {
         vEl.innerHTML = ir('P/E (TTM)', q.pe ? f2(q.pe) : '--') + ir('EPS', q.eps ? fINp(q.eps) : '--') + ir('Div yield', q.divYield ? f2(q.divYield) + '%' : '--') + ir('Beta', q.beta ? f2(q.beta) : '--');
         fEl.innerHTML = ir('ROE', q.roe ? f1(q.roe * 100) + '%' : '--') + ir('Gross margin', q.grossMargin ? f1(q.grossMargin * 100) + '%' : '--') + ir('Total debt', q.totalDebtCr ? fMCr(q.totalDebtCr) : '--') + ir('Mkt cap', q.mcap ? fIN(q.mcap) : (q.mcapCr ? fMCr(q.mcapCr) : '--'));
@@ -292,13 +345,8 @@ function renderFundScore(q, typ) {
 
 // ---------- TECHNICAL INDICATORS ----------
 
-function sma(d, n) { var out = []; for (var i = 0; i < d.length; i++) { if (i < n - 1) { out.push(null); continue; } var s = []; for (var j = i - n + 1; j <= i; j++) { if (d[j] != null) s.push(d[j]); } out.push(s.length ? Math.round((s.reduce(function (a, b) { return a + b; }, 0) / s.length) * 100) / 100 : null); } return out; }
-function ema(d, n) { var k = 2 / (n + 1), p = null, out = []; for (var i = 0; i < d.length; i++) { var v = d[i]; if (v == null) { out.push(null); continue; } if (p == null) { p = v; out.push(v); continue; } p = Math.round((v * k + p * (1 - k)) * 100) / 100; out.push(p); } return out; }
-function boll(d, n, m) { n = n || 20; m = m || 2; var out = []; for (var i = 0; i < d.length; i++) { if (i < n - 1) { out.push({ u: null, l: null }); continue; } var s = []; for (var j = i - n + 1; j <= i; j++) { if (d[j] != null) s.push(d[j]); } var mn = s.reduce(function (a, b) { return a + b; }, 0) / s.length; var sd = Math.sqrt(s.reduce(function (a, b) { return a + Math.pow(b - mn, 2); }, 0) / s.length); out.push({ u: Math.round((mn + m * sd) * 100) / 100, l: Math.round((mn - m * sd) * 100) / 100 }); } return out; }
-function rsiCalc(d, n) { n = n || 14; var g = [], l = [], out = [null]; for (var i = 1; i < d.length; i++) { var diff = d[i] - d[i - 1]; g.push(diff > 0 ? diff : 0); l.push(diff < 0 ? -diff : 0); if (i < n) { out.push(null); continue; } var ag = 0, al = 0; for (var j = g.length - n; j < g.length; j++) { ag += g[j]; al += l[j]; } ag /= n; al /= n; out.push(al === 0 ? 100 : Math.round((100 - 100 / (1 + ag / al)) * 100) / 100); } return out; }
-function macdCalc(d) { var e12 = ema(d, 12), e26 = ema(d, 26); var line = []; for (var i = 0; i < d.length; i++) { line.push((e12[i] != null && e26[i] != null) ? Math.round((e12[i] - e26[i]) * 100) / 100 : null); } var vals = []; for (var j = 0; j < line.length; j++) { if (line[j] != null) vals.push(line[j]); } var sig = ema(vals, 9); var si = 0, sigFull = []; for (var k = 0; k < line.length; k++) { if (line[k] == null) { sigFull.push(null); } else { sigFull.push(sig[si] != null ? sig[si] : null); si++; } } return { line: line, signal: sigFull }; }
-function atrCalc(d, n) { n = n || 14; var tr = []; for (var i = 0; i < d.length; i++) { tr.push(i === 0 ? 0 : Math.abs(d[i] - (d[i - 1] || 0))); } return sma(tr, n); }
-function lastVal(arr) { for (var i = arr.length - 1; i >= 0; i--) { if (arr[i] != null) return arr[i]; } return null; }
+// sma, ema, boll, rsiCalc, macdCalc, atrCalc, lastVal live in lib.js (tested in tests/run.js).
+
 
 function doT() {
   var sym = ($('t-sym').value || 'RELIANCE.NS').toUpperCase().trim();
@@ -365,24 +413,45 @@ function tog(k) {
 
 // ---------- OPTIONS CHAIN (Black-Scholes) ----------
 
-function bsm(S, K, T, r, sigma, type) {
-  var d1 = (Math.log(S / K) + (r + sigma * sigma / 2) * T) / (sigma * Math.sqrt(T));
-  var d2 = d1 - sigma * Math.sqrt(T);
-  function N(x) { var a1 = 0.254829592, a2 = -0.284496736, a3 = 1.421413741, a4 = -1.453152027, a5 = 1.061405429, p = 0.3275911; var sign = x < 0 ? -1 : 1; x = Math.abs(x); var t2 = 1 / (1 + p * x); var y = 1 - (((((a5 * t2 + a4) * t2) + a3) * t2 + a2) * t2 + a1) * t2 * Math.exp(-x * x / 2); return 0.5 * (1 + sign * y); }
-  var nd1 = N(d1), nd2 = N(d2), npd1 = Math.exp(-d1 * d1 / 2) / Math.sqrt(2 * Math.PI);
-  if (type === 'call') { var price = S * nd1 - K * Math.exp(-r * T) * nd2; var delta = nd1; var gamma = npd1 / (S * sigma * Math.sqrt(T)); var theta = (-S * npd1 * sigma / (2 * Math.sqrt(T)) - r * K * Math.exp(-r * T) * nd2) / 365; var vega = S * npd1 * Math.sqrt(T) / 100; return { price: price, delta: delta, gamma: gamma, theta: theta, vega: vega }; }
-  else { var price2 = K * Math.exp(-r * T) * N(-d2) - S * N(-d1); var delta2 = nd1 - 1; var gamma2 = npd1 / (S * sigma * Math.sqrt(T)); var theta2 = (-S * npd1 * sigma / (2 * Math.sqrt(T)) + r * K * Math.exp(-r * T) * N(-d2)) / 365; var vega2 = S * npd1 * Math.sqrt(T) / 100; return { price: price2, delta: delta2, gamma: gamma2, theta: theta2, vega: vega2 }; }
-}
+// bsm (Black-Scholes with Greeks) lives in lib.js. The old inline version used an inaccurate normal-CDF approximation.
 
-function updOptDefaults() { var idx = $('opt-idx').value; $('opt-price').value = idx === 'NIFTY' ? 23500 : 50800; }
+// Option defaults: start from the seeded levels, then replace them with the live index
+// level (^NSEI / ^NSEBANK) and, for NIFTY, India VIX as the volatility (VIX is the
+// market's 30-day implied volatility for NIFTY options). BANKNIFTY has no VIX, so its
+// volatility stays at the seeded default unless you change it.
+var OPT_SEED = { NIFTY: { spot: 23500, vol: 13.5, ySym: '^NSEI' }, BANKNIFTY: { spot: 50800, vol: 15, ySym: '^NSEBANK' } };
+var optReq = 0;
+function updOptDefaults() {
+  var idx = $('opt-idx').value, seed = OPT_SEED[idx], req = ++optReq;
+  $('opt-price').value = seed.spot; $('opt-vol').value = seed.vol;
+  setOptSrc('Spot and volatility: seeded defaults (loading live values...)');
+  buildChain();
+  fetchPriceOnly(seed.ySym, function (q) {
+    if (req !== optReq) return; // the user switched index meanwhile
+    var parts = [];
+    if (q && q.src === 'live') { $('opt-price').value = Math.round(q.price * 100) / 100; parts.push('spot ' + idx + ' live'); }
+    else parts.push('spot seeded (live quote unavailable)');
+    if (idx !== 'NIFTY') { setOptSrc(cap(parts.join('; ')) + '; volatility ' + seed.vol + '% default (no VIX for BANKNIFTY)'); buildChain(); return; }
+    fetchPriceOnly('^INDIAVIX', function (v) {
+      if (req !== optReq) return;
+      if (v && v.src === 'live') { $('opt-vol').value = Math.round(v.price * 100) / 100; parts.push('volatility = India VIX live'); }
+      else parts.push('volatility ' + seed.vol + '% default (VIX unavailable)');
+      setOptSrc(cap(parts.join('; ')));
+      buildChain();
+    });
+  });
+}
+function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+function setOptSrc(t) { var el = $('opt-src'); if (el) el.textContent = t + '. Risk-free rate ' + RBI_POLICY.repo.toFixed(2) + '% (RBI repo, ' + RBI_POLICY.asOf + ').'; }
 
 function buildChain() {
   var idx = $('opt-idx').value;
   var S = parseFloat($('opt-price').value);
   var T = parseFloat($('opt-exp').value);
-  var iv = parseFloat($('opt-vol').value) || 13.5;
+  var iv = parseFloat($('opt-vol').value);
+  if (!(iv > 0 && iv < 300)) iv = OPT_SEED[idx].vol;
   var sigma = iv / 100, r = RBI_REPO;
-  if (!S) S = idx === 'NIFTY' ? 23500 : 50800;
+  if (!(S > 0)) S = OPT_SEED[idx].spot;
   var lotSpacing = idx === 'NIFTY' ? 50 : 100;
   var strikes = []; for (var i = -5; i <= 5; i++) { strikes.push(Math.round((S + i * lotSpacing * 2) / lotSpacing) * lotSpacing); }
   var atm = bsm(S, S, T, r, sigma, 'call');
@@ -408,13 +477,7 @@ function buildChain() {
 // This is a standard quantitative baseline (the same lognormal model underlies
 // Black-Scholes) - it is NOT a market prediction and says so on the tab.
 
-function normCDF(x) {
-  var a1 = 0.254829592, a2 = -0.284496736, a3 = 1.421413741, a4 = -1.453152027, a5 = 1.061405429, p = 0.3275911;
-  var sign = x < 0 ? -1 : 1; x = Math.abs(x) / Math.sqrt(2);
-  var t = 1 / (1 + p * x);
-  var y = 1 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.exp(-x * x);
-  return 0.5 * (1 + sign * y);
-}
+// normCDF lives in lib.js.
 
 function genForwardBizDates(lastDateStr, n) {
   var d = new Date(lastDateStr + 'T00:00:00Z'), out = [];
@@ -521,7 +584,13 @@ function initMacro() {
     });
   });
   $('mac-flows').innerHTML = ir('FII cash', '-Rs 1,240 Cr') + ir('DII cash', '+Rs 2,180 Cr') + ir('FII F and O net', '-Rs 3,450 Cr') + ir('FII month to date', '-Rs 8,920 Cr') + ir('DII month to date', '+Rs 14,600 Cr') + ir('Net institutional', 'DII-led support') + '<div class="note" style="margin-top:6px">NSE/NSDL publish these end-of-day, with no free live feed - shown as last known session, not real-time.</div>';
-  $('mac-sp').innerHTML = ir('Repo vs 10Y spread', '+135bp') + ir('SDF rate', '5.25%') + ir('MSF rate', '5.75%') + ir('Call money rate', '5.48%') + ir('CD 3M rate', '6.20%') + ir('AAA corp spread', '45bp');
+  var gsecRow = MACRO_DATA.filter(function (m) { return m.l === '10Y G-Sec yield'; })[0];
+  var gsec = gsecRow ? parseFloat(gsecRow.v) : NaN;
+  var spreadBp = isFinite(gsec) ? Math.round((gsec - RBI_POLICY.repo) * 100) : null;
+  $('mac-sp').innerHTML = ir('Repo vs 10Y spread', spreadBp == null ? '--' : (spreadBp >= 0 ? '+' : '') + spreadBp + 'bp') +
+    ir('SDF rate', RBI_POLICY.sdf.toFixed(2) + '%') + ir('MSF rate', RBI_POLICY.msf.toFixed(2) + '%') +
+    ir('Call money rate', '5.48%') + ir('CD 3M rate', '6.20%') + ir('AAA corp spread', '45bp') +
+    '<div class="note" style="margin-top:6px">Repo, SDF and MSF as of ' + RBI_POLICY.asOf + '. Call money, CD and AAA spread are older seeded values, not current.</div>';
   dC('mac-c');
   var labels = ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
   var cpi = [3.6, 3.65, 2.07, 2.36, 2.58, 3.04, 3.30, 3.34, 2.82, 3.16, 3.16, 3.16];
@@ -595,16 +664,24 @@ function loadNews() {
 
 // ---------- ALERTS ----------
 
+// Bare symbols default to NSE (TCS -> TCS.NS); indices, FX and suffixed symbols are kept.
+function alertSymbol(sym) { return (sym.indexOf('.') > -1 || sym.indexOf('^') > -1 || sym.indexOf('=') > -1) ? sym : sym + '.NS'; }
+function isIndianListing(sym) { return /\.(NS|BO)$/.test(sym) || /^\^(NSE|BSE|CNX|INDIAVIX)/.test(sym); }
+
 function addAlert() {
-  var sym = ($('al-sym').value || '').toUpperCase().trim();
+  var sym = normSymbol($('al-sym').value);
   var cond = $('al-cond').value;
   var val = parseFloat($('al-val').value);
-  if (!sym || isNaN(val)) { alert('Fill symbol and value'); return; }
-  alerts.push({ id: Date.now(), sym: sym, cond: cond, val: val, triggered: false });
-  renderAlerts();
+  if (!sym) { alert('Enter a valid symbol, e.g. TCS.NS or ^NSEI'); return; }
+  if (!(val > 0)) { alert('Enter a price above zero'); return; }
+  alerts.push({ id: Date.now(), sym: alertSymbol(sym), cond: cond, val: val, triggered: false, hitPrice: null, hitAt: null });
+  saveAlerts(); renderAlerts();
   $('al-sym').value = ''; $('al-val').value = '';
+  // Ask for notification permission on this click (browsers only allow it from a user action).
+  if (typeof Notification !== 'undefined' && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (e) {} }
+  lastAlertCheck = 0; checkAlerts();
 }
-function removeAlert(id) { alerts = alerts.filter(function (a) { return a.id !== id; }); renderAlerts(); }
+function removeAlert(id) { alerts = alerts.filter(function (a) { return a.id !== id; }); saveAlerts(); renderAlerts(); }
 function renderAlerts() {
   var el = $('al-list');
   if (!alerts.length) { el.innerHTML = '<div style="font-size:12px;color:#8892a4;padding:8px 0">No alerts set. Add one above.</div>'; return; }
@@ -613,28 +690,53 @@ function renderAlerts() {
     var a = alerts[i];
     var cls = a.triggered ? 'alert-triggered' : 'alert-active';
     var condTxt = a.cond === 'above' ? 'above Rs ' : 'below Rs ';
-    var status = a.triggered ? '<span class="dn">Triggered</span>' : '<span class="up">Active</span>';
-    html += '<div class="alert-item ' + cls + '"><div><span style="font-weight:700">' + a.sym + '</span> <span style="color:#8892a4">' + condTxt + a.val.toLocaleString('en-IN') + '</span></div><div style="display:flex;align-items:center;gap:8px">' + status + '<button class="btn al-remove" style="padding:2px 6px;font-size:11px" data-id="' + a.id + '" aria-label="Remove alert"><i class="ti ti-trash" aria-hidden="true"></i></button></div></div>';
+    var status = a.triggered
+      ? '<span class="dn">Triggered' + (a.hitPrice ? ' at Rs ' + escapeHTML(a.hitPrice.toLocaleString('en-IN')) : '') + (a.hitAt ? ', ' + escapeHTML(fmtISTTime(new Date(a.hitAt))) : '') + '</span>'
+      : '<span class="up">Active</span>';
+    html += '<div class="alert-item ' + cls + '"><div><span style="font-weight:700">' + escapeHTML(a.sym) + '</span> <span style="color:#8892a4">' + condTxt + escapeHTML(a.val.toLocaleString('en-IN')) + '</span></div><div style="display:flex;align-items:center;gap:8px">' + status + '<button class="btn al-remove" style="padding:2px 6px;font-size:11px" data-id="' + escapeHTML(a.id) + '" aria-label="Remove alert"><i class="ti ti-trash" aria-hidden="true"></i></button></div></div>';
   }
   el.innerHTML = html;
   var btns = document.querySelectorAll('.al-remove');
   for (var j = 0; j < btns.length; j++) { btns[j].addEventListener('click', function () { removeAlert(parseFloat(this.getAttribute('data-id'))); }); }
 }
+function notifyAlert(a) {
+  var msg = a.sym + ' is ' + a.cond + ' Rs ' + a.val.toLocaleString('en-IN') + ' (now Rs ' + a.hitPrice.toLocaleString('en-IN') + ')';
+  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    try { new Notification('FINTERM alert', { body: msg, tag: 'finterm-' + a.id }); } catch (e) {}
+  }
+  flashTitle(msg);
+}
+var titleBase = document.title, titleTimer = null;
+function flashTitle(msg) {
+  if (titleTimer) clearInterval(titleTimer);
+  var on = false, n = 0;
+  titleTimer = setInterval(function () {
+    document.title = (on = !on) ? '(!) ' + msg : titleBase;
+    if (++n >= 20 && !document.hidden) { clearInterval(titleTimer); titleTimer = null; document.title = titleBase; }
+  }, 1000);
+}
+// Checked every 30s while NSE is open. When it's closed, Indian listings barely move,
+// so checks drop to every 10 minutes. Alerts only trigger on LIVE quotes - never on
+// the simulated fallback.
+var lastAlertCheck = 0, alertCheckBusy = false;
 function checkAlerts() {
-  if (!alerts.length) return;
   var pending = alerts.filter(function (a) { return !a.triggered; });
+  if (!pending.length || alertCheckBusy) return;
+  var open = nseSession(new Date()).open;
+  if (!open && Date.now() - lastAlertCheck < 10 * 60000) return;
+  lastAlertCheck = Date.now(); alertCheckBusy = true;
   var checked = 0, changed = false;
-  if (!pending.length) return;
   pending.forEach(function (a) {
-    fetchPriceOnly(a.sym.indexOf('.') > -1 || a.sym.indexOf('^') > -1 ? a.sym : a.sym + '.NS', function (q) {
+    fetchPriceOnly(a.sym, function (q) {
       checked++;
-      if (q) {
-        var hit = false;
-        if (a.cond === 'above' && q.price > a.val) hit = true;
-        if (a.cond === 'below' && q.price < a.val) hit = true;
-        if (hit) { a.triggered = true; changed = true; }
+      if (q && q.src === 'live' && q.price > 0) {
+        var hit = (a.cond === 'above' && q.price > a.val) || (a.cond === 'below' && q.price < a.val);
+        if (hit) { a.triggered = true; a.hitPrice = q.price; a.hitAt = Date.now(); changed = true; notifyAlert(a); }
       }
-      if (checked === pending.length && changed) renderAlerts();
+      if (checked === pending.length) {
+        alertCheckBusy = false;
+        if (changed) { saveAlerts(); renderAlerts(); }
+      }
     });
   });
 }
@@ -653,44 +755,32 @@ function doBacktest() {
     $('bt-load').style.display = 'none';
     if (err || !hist) { $('bt-err').style.display = 'block'; $('bt-err').textContent = 'Could not load data for ' + sym + '.'; return; }
     $('bt-main').style.display = 'block';
-    var closes = hist.prices, dates = hist.dates;
-    var cash = capital, shares = 0, trades = 0, wins = 0, buyPrice = 0;
-    var s20 = sma(closes, 20), s50 = sma(closes, 50), r = rsiCalc(closes), bb = boll(closes);
-    var macdR = macdCalc(closes), ml = macdR.line, ms = macdR.signal;
-    var equity = [capital];
-    for (var k = 1; k < closes.length; k++) {
-      var p = closes[k], prev = closes[k - 1];
-      var buy = false, sell = false;
-      if (strat === 'sma_cross') { var s2 = s20[k], s5 = s50[k], ps2 = s20[k - 1], ps5 = s50[k - 1]; if (s2 && s5 && ps2 && ps5) { if (ps2 <= ps5 && s2 > s5) buy = true; if (ps2 >= ps5 && s2 < s5) sell = true; } }
-      else if (strat === 'rsi_ob') { var rv = r[k], rp = r[k - 1]; if (rv != null && rp != null) { if (rp >= 30 && rv < 30) buy = true; if (rp <= 70 && rv > 70) sell = true; } }
-      else if (strat === 'bb_bounce') { var bv = bb[k], bp = bb[k - 1]; if (bv && bp && bv.u != null && bp.u != null) { if (prev <= bp.l && p > bv.l) buy = true; if (prev >= bp.u && p < bv.u) sell = true; } }
-      else if (strat === 'macd_cross') { var mv = ml[k], sv = ms[k], mp = ml[k - 1], sp = ms[k - 1]; if (mv != null && sv != null && mp != null && sp != null) { if (mp <= sp && mv > sv) buy = true; if (mp >= sp && mv < sv) sell = true; } }
-      else if (strat === 'buy_hold') { if (k === 1) buy = true; }
-      if (buy && shares === 0 && cash > 0) { shares = Math.floor(cash / p); cash -= shares * p; buyPrice = p; if (shares > 0) trades++; }
-      if (sell && shares > 0) { var gain = (p - buyPrice) * shares; if (gain > 0) wins++; cash += shares * p; shares = 0; trades++; }
-      equity.push(Math.round((cash + shares * p) * 100) / 100);
-    }
-    if (shares > 0) { cash += shares * closes[closes.length - 1]; shares = 0; }
-    var finalVal = cash; var ret = ((finalVal / capital - 1) * 100);
-    var maxDD = 0, peak = equity[0];
-    for (var m = 0; m < equity.length; m++) { if (equity[m] > peak) peak = equity[m]; var dd = (peak - equity[m]) / peak * 100; if (dd > maxDD) maxDD = dd; }
-    var bhRet = ((closes[closes.length - 1] / closes[0] - 1) * 100);
-    var daily = []; for (var n = 1; n < equity.length; n++) { daily.push((equity[n] - equity[n - 1]) / equity[n - 1]); }
-    var avgD = daily.reduce(function (a, b) { return a + b; }, 0) / daily.length;
-    var stdD = Math.sqrt(daily.reduce(function (a, b) { return a + Math.pow(b - avgD, 2); }, 0) / daily.length);
-    var sharpe = stdD > 0 ? Math.round((avgD / stdD) * Math.sqrt(252) * 100) / 100 : 0;
-    var totalTrades = Math.ceil(trades / 2);
-    var winRate = totalTrades > 0 ? Math.round((wins / totalTrades) * 100) : 0;
-    btResult = { sym: sym, strat: strat, capital: capital, finalVal: finalVal, ret: ret, maxDD: maxDD, trades: totalTrades, winRate: winRate, sharpe: sharpe, bhRet: bhRet };
+    // Dividend-adjusted closes when Yahoo provides them (live data); opens are scaled by
+    // the same factor. Seeded data has neither, so it falls back to plain closes.
+    var closes = hist.adjPrices || hist.prices, dates = hist.dates;
+    var opens = hist.opens ? adjustOpens(hist.opens, hist.prices, closes) : null;
+    var costBps = parseFloat($('bt-cost').value);
+    if (!(costBps >= 0 && costBps <= 500)) costBps = 15;
+    var opts = { costBps: costBps, rfAnnual: RBI_REPO, opens: opens };
+    if (closes.length < 60) { $('bt-main').style.display = 'none'; $('bt-err').style.display = 'block'; $('bt-err').textContent = 'Not enough history for ' + sym + ' (need 60+ trading days).'; return; }
+    var res = runBacktest(closes, strat, capital, opts);
+    var bh = runBacktest(closes, 'buy_hold', capital, opts); // benchmark pays the same costs
+    var equity = res.equity, ret = res.ret, maxDD = res.maxDD, sharpe = Math.round(res.sharpe * 100) / 100;
+    var bhRet = bh.ret, finalVal = res.finalVal;
+    var winRate = res.winRate == null ? null : Math.round(res.winRate);
+    btResult = { sym: sym, strat: strat, capital: capital, finalVal: finalVal, ret: ret, maxDD: maxDD, trades: res.closedTrades, openPosition: res.openPosition, winRate: winRate, sharpe: sharpe, bhRet: bhRet, costBps: costBps, costsPaid: res.costsPaid, exposure: res.exposure };
     $('bt-fv').textContent = fIN(finalVal);
     var re = $('bt-ret'); re.textContent = (ret >= 0 ? '+' : '') + f1(ret) + '%'; re.className = 'kv ' + (ret >= 0 ? 'up' : 'dn');
     $('bt-dd').textContent = '-' + f1(maxDD) + '%';
-    $('bt-tr').textContent = totalTrades;
-    $('bt-wr').textContent = winRate + '%';
+    $('bt-tr').textContent = res.closedTrades + (res.openPosition ? ' + 1 open' : '');
+    $('bt-wr').textContent = winRate == null ? '--' : winRate + '%';
     $('bt-sh').textContent = f2(sharpe);
     var bhe = $('bt-bh'); var alpha = ret - bhRet; bhe.textContent = (alpha >= 0 ? '+' : '') + f1(alpha) + '% vs B&H'; bhe.className = 'kv ' + (alpha >= 0 ? 'up' : 'dn');
+    $('bt-note').textContent = 'Signals act at the next session\'s ' + (opens ? 'open' : 'close') + '. Costs ' + costBps + ' bp per side (' + fIN(res.costsPaid) + ' paid). '
+      + (hist.adjusted ? 'Prices adjusted for dividends. ' : 'Prices not dividend-adjusted (' + (hist.src === 'live' ? 'not provided' : 'simulated data') + '). ')
+      + 'Sharpe is in excess of the ' + RBI_POLICY.repo.toFixed(2) + '% repo rate. Invested ' + f1(res.exposure) + '% of days. Buy and hold pays the same costs. Past results on one stock and one period say little about the future.';
     dC('bt-c');
-    var bhEquity = []; for (var bi = 0; bi < closes.length; bi++) { bhEquity.push(Math.round(capital * (closes[bi] / closes[0]) * 100) / 100); }
+    var bhEquity = bh.equity;
     CH['bt-c'] = new Chart($('bt-c').getContext('2d'), { type: 'line', data: { labels: dates.slice(0, equity.length), datasets: [{ label: 'Strategy', data: equity, borderColor: '#4ADE80', borderWidth: 1.5, pointRadius: 0, fill: false }, { label: 'Buy and hold', data: bhEquity, borderColor: '#8892a4', borderWidth: 1, pointRadius: 0, fill: false, borderDash: [5, 3] }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 6 } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7, color: '#8892a4', font: { size: 10 } } }, y: { grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { color: '#8892a4', font: { size: 10 }, callback: function (v) { return fIN(v); } } } } } });
   });
 }
@@ -698,26 +788,30 @@ function doBacktest() {
 // ---------- PORTFOLIO ----------
 
 function addPos() {
-  var sym = ($('p-sym').value || '').toUpperCase().trim();
+  var sym = normSymbol($('p-sym').value);
   var qty = parseFloat($('p-qty').value);
   var cost = parseFloat($('p-cost').value);
   var typ = $('p-type').value;
-  if (!sym || isNaN(qty) || isNaN(cost)) { alert('Fill symbol, qty, avg cost'); return; }
+  if (!sym) { alert('Enter a valid symbol, e.g. TCS.NS'); return; }
+  if (!(qty > 0) || !(cost > 0)) { alert('Quantity and average price must be above zero'); return; }
   var idx = -1; for (var i = 0; i < port.length; i++) { if (port[i].sym === sym) { idx = i; break; } }
   if (idx >= 0) { port[idx].qty = qty; port[idx].cost = cost; port[idx].typ = typ; }
   else { port.push({ sym: sym, qty: qty, cost: cost, typ: typ, price: null, dayChg: null }); }
   $('p-sym').value = ''; $('p-qty').value = ''; $('p-cost').value = '';
-  renderP(); refreshP();
+  savePort(); renderP(); refreshP();
 }
-function delPos(sym) { port = port.filter(function (p) { return p.sym !== sym; }); renderP(); }
+function delPos(sym) { port = port.filter(function (p) { return p.sym !== sym; }); savePort(); renderP(); }
 
+var refreshBusy = false;
 function refreshP() {
+  if (refreshBusy) return;
+  refreshBusy = true;
   var i = 0;
   function next() {
-    if (i >= port.length) { renderP(); return; }
+    if (i >= port.length) { refreshBusy = false; renderP(); return; }
     var p = port[i];
-    fetchQuote(p.sym, function (q) {
-      if (q) { p.price = q.price; p.dayChg = q.chg; }
+    fetchPriceOnly(p.sym, function (q) {
+      if (q) { p.price = q.price; p.dayChg = q.chg; p.src = q.src; }
       i++; next();
     });
   }
@@ -734,20 +828,22 @@ function renderP() {
     var pnl = val != null ? val - cT : null;
     var pnlP = val != null ? ((val / cT - 1) * 100) : null;
     var dc = (p.price && p.dayChg != null) ? p.dayChg * p.qty : 0;
-    if (val != null) tv += val;
-    tc += cT; dayT += dc;
+    // Totals only count positions that have a price, so P&L isn't distorted while
+    // quotes are still loading (or if one fails).
+    if (val != null) { tv += val; tc += cT; dayT += dc; }
     var up = pnl == null || pnl >= 0;
     var bk = 'b' + (p.typ ? p.typ.charAt(0) : 's');
-    html += '<tr><td style="font-weight:700">' + p.sym.replace('.NS', '') + '</td><td><span class="bdg ' + bk + '">' + (p.typ || 'stock') + '</span></td><td>' + p.qty + '</td><td>' + (p.price ? fINp(p.price) : '...') + '</td><td>' + (val != null ? fIN(val) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnl != null ? (up ? '+' : '') + fIN(Math.abs(pnl)) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnlP != null ? (up ? '+' : '') + f1(pnlP) + '%' : '--') + '</td><td><button class="btn p-remove" style="padding:2px 5px;font-size:11px" data-sym="' + p.sym + '" aria-label="Remove"><i class="ti ti-trash" aria-hidden="true"></i></button></td></tr>';
+    var simTag = (p.price && p.src && p.src !== 'live') ? ' <span class="src-badge src-sim" title="Live quote unavailable - simulated price">SIM</span>' : '';
+    html += '<tr><td style="font-weight:700">' + escapeHTML(p.sym.replace('.NS', '')) + '</td><td><span class="bdg ' + bk + '">' + escapeHTML(p.typ || 'stock') + '</span></td><td>' + escapeHTML(p.qty) + '</td><td>' + (p.price ? fINp(p.price) + simTag : '...') + '</td><td>' + (val != null ? fIN(val) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnl != null ? (up ? '+' : '-') + fIN(Math.abs(pnl)) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnlP != null ? (up ? '+' : '') + f1(pnlP) + '%' : '--') + '</td><td><button class="btn p-remove" style="padding:2px 5px;font-size:11px" data-sym="' + escapeHTML(p.sym) + '" aria-label="Remove"><i class="ti ti-trash" aria-hidden="true"></i></button></td></tr>';
   }
   tbody.innerHTML = html;
   var btns = document.querySelectorAll('.p-remove');
   for (var j = 0; j < btns.length; j++) { btns[j].addEventListener('click', function () { delPos(this.getAttribute('data-sym')); }); }
   var pnl = tv - tc, pnlP = tc ? (pnl / tc * 100) : 0, up = pnl >= 0, dup = dayT >= 0;
   $('p-tv').textContent = tv ? fIN(tv) : 'Rs 0';
-  var pe = $('p-pnl'); pe.textContent = tc ? (up ? '+' : '') + fIN(Math.abs(pnl)) : '--'; pe.className = 'kv ' + (up ? 'up' : 'dn');
+  var pe = $('p-pnl'); pe.textContent = tc ? (up ? '+' : '-') + fIN(Math.abs(pnl)) : '--'; pe.className = 'kv ' + (up ? 'up' : 'dn');
   $('p-pnlp').textContent = tc ? (up ? '+' : '') + f1(pnlP) + '%' : ''; $('p-pnlp').className = 'ks ' + (up ? 'up' : 'dn');
-  var de = $('p-day'); de.textContent = tc ? (dup ? '+' : '') + fIN(Math.abs(dayT)) : '--'; de.className = 'kv ' + (dup ? 'up' : 'dn');
+  var de = $('p-day'); de.textContent = tc ? (dup ? '+' : '-') + fIN(Math.abs(dayT)) : '--'; de.className = 'kv ' + (dup ? 'up' : 'dn');
   $('p-cnt').textContent = port.length;
   dC('p-d');
   var hasPrices = port.filter(function (p) { return p.price; });
@@ -808,7 +904,7 @@ function doSc() {
 var ANTHROPIC_PROXY_URL = 'https://finterm-india.vercel.app/api/claude'; // update after you deploy the proxy (see README)
 
 function callClaude(prompt, onResult) {
-  fetch(ANTHROPIC_PROXY_URL, {
+  fetchWithTimeout(ANTHROPIC_PROXY_URL, 30000, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt: prompt })
@@ -832,7 +928,12 @@ function askAI(boxId, promptBuilder) {
   box.style.display = 'block';
   box.textContent = 'Analyzing with AI...';
   callClaude(prompt, function (text, err) {
-    box.textContent = err ? 'AI unavailable (' + err.message + '). The backend proxy at ' + ANTHROPIC_PROXY_URL + ' may not be deployed yet - see README.' : text;
+    if (!err) { box.textContent = text; return; }
+    // A TypeError means the request never got a response (proxy not deployed, offline,
+    // CORS). Anything else is a message from the proxy itself (rate limit, outage).
+    box.textContent = err instanceof TypeError
+      ? 'AI unavailable (' + err.message + '). The backend proxy at ' + ANTHROPIC_PROXY_URL + ' may not be deployed yet - see README.'
+      : 'AI unavailable: ' + err.message;
   });
 }
 
@@ -888,7 +989,7 @@ function doAI_BT() {
   askAI('bt-ai', function () {
     if (!btResult) return null;
     var r = btResult;
-    return 'A backtest of the "' + r.strat + '" strategy on ' + r.sym + ' with starting capital Rs ' + r.capital + ' produced: final value Rs ' + r.finalVal.toFixed(0) + ', total return ' + r.ret.toFixed(1) + '%, max drawdown ' + r.maxDD.toFixed(1) + '%, ' + r.trades + ' trades, ' + r.winRate + '% win rate, Sharpe ratio ' + r.sharpe + ', vs buy-and-hold ' + (r.ret - r.bhRet).toFixed(1) + 'pp. In under 120 words, interpret these results - is this a good strategy, and what is its biggest weakness?';
+    return 'A backtest of the "' + r.strat + '" strategy on ' + r.sym + ' with starting capital Rs ' + r.capital + ' produced: final value Rs ' + r.finalVal.toFixed(0) + ', total return ' + r.ret.toFixed(1) + '%, max drawdown ' + r.maxDD.toFixed(1) + '%, ' + r.trades + ' closed trades' + (r.openPosition ? ' plus one still open' : '') + ', win rate ' + (r.winRate == null ? 'n/a' : r.winRate + '%') + ', Sharpe ratio ' + r.sharpe + ' (excess of the repo rate), vs buy-and-hold ' + (r.ret - r.bhRet).toFixed(1) + 'pp. Trades fill at the next session, with ' + r.costBps + ' bp costs per side. In under 120 words, interpret these results - is this a good strategy, and what is its biggest weakness?';
   });
 }
 function doAI_P() {
@@ -908,13 +1009,20 @@ function doAI_Sc() {
 
 // ---------- TICKER & CLOCK ----------
 
+// Refreshes every 60s while NSE is open, every 10 minutes when it's closed. A new round
+// never starts while the previous one is still running (a slow proxy used to let
+// rounds pile up on each other).
+var tickerBusy = false, lastTicker = 0;
 function buildTicker() {
+  if (tickerBusy) return;
+  if (lastTicker && !nseSession(new Date()).open && Date.now() - lastTicker < 10 * 60000) return;
+  tickerBusy = true; lastTicker = Date.now();
   // Fetched sequentially, not in parallel: hammering the CORS-proxy fallback with many
   // simultaneous requests on page load tends to trigger its own rate limiting.
   var results = new Array(TICKER_SEED.length);
   var i = 0;
   function next() {
-    if (i >= TICKER_SEED.length) { renderTicker(results); return; }
+    if (i >= TICKER_SEED.length) { tickerBusy = false; renderTicker(results); return; }
     var idx = i++;
     fetchPriceOnly(TICKER_SEED[idx].sym, function (q) { results[idx] = q; next(); });
   }
@@ -943,7 +1051,11 @@ function populateSymbolList() {
   }
   dl.innerHTML = html;
 }
-function clock() { $('sclock').textContent = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' IST'; }
+// Always India time, whatever the visitor's own time zone, plus NSE session status.
+function clock() {
+  var now = new Date(), s = nseSession(now);
+  $('sclock').textContent = fmtISTTime(now) + ' · ' + s.label;
+}
 
 // ---------- INIT ----------
 
@@ -986,13 +1098,17 @@ document.addEventListener('DOMContentLoaded', function () {
   renderEarnings();
   buildHeatmap();
   loadNews();
+  port = loadStored(STORE_KEYS.port, sanitizePortfolio);
+  alerts = loadStored(STORE_KEYS.alerts, sanitizeAlerts);
   renderAlerts();
   renderP();
+  if (port.length) refreshP();
   doSc();
-  buildChain();
+  updOptDefaults();
   doA();
   clock();
   setInterval(clock, 1000);
+  setTimeout(checkAlerts, 5000);
   setInterval(checkAlerts, 30000);
   setInterval(buildTicker, 60000);
 });

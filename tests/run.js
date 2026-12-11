@@ -1,0 +1,254 @@
+// Test suite for lib.js and api/claude.js. No dependencies.
+//   Node:    node tests/run.js            (exit code 1 on any failure; used by CI)
+//   Browser: open tests/index.html        (results on the page; title becomes PASS/FAIL)
+(function (root) {
+  'use strict';
+  var isNode = typeof module !== 'undefined' && module.exports && typeof require === 'function';
+  var L = isNode ? require('../lib.js') : root;
+  if (isNode) { process.env.ANTHROPIC_API_KEY = 'test-key-not-real'; }
+  else { root.process = { env: { ANTHROPIC_API_KEY: 'test-key-not-real' } }; }
+  var handler = isNode ? require('../api/claude.js') : root.handler;
+
+  var tests = [];
+  function test(name, fn) { tests.push({ name: name, fn: fn }); }
+  function fail(msg) { throw new Error(msg); }
+  function ok(c, msg) { if (!c) fail(msg || 'expected truthy'); }
+  function eq(a, b, msg) { if (a !== b) fail((msg || 'not equal') + ': got ' + JSON.stringify(a) + ', expected ' + JSON.stringify(b)); }
+  function near(a, b, tol, msg) { if (!(Math.abs(a - b) <= tol)) fail((msg || 'not near') + ': got ' + a + ', expected ' + b + ' +/- ' + tol); }
+
+  // ---------- safety ----------
+  test('escapeHTML neutralises markup', function () {
+    eq(L.escapeHTML('<img src=x onerror="alert(1)">'), '&lt;img src=x onerror=&quot;alert(1)&quot;&gt;');
+    eq(L.escapeHTML("a&b'c"), 'a&amp;b&#39;c');
+    eq(L.escapeHTML(null), '');
+  });
+  test('normSymbol accepts real tickers, rejects junk', function () {
+    eq(L.normSymbol(' reliance.ns '), 'RELIANCE.NS');
+    eq(L.normSymbol('^NSEI'), '^NSEI');
+    eq(L.normSymbol('INR=X'), 'INR=X');
+    eq(L.normSymbol('M&M.NS'), 'M&M.NS');
+    eq(L.normSymbol('bajaj-auto.ns'), 'BAJAJ-AUTO.NS');
+    eq(L.normSymbol('<img src=x>'), null);
+    eq(L.normSymbol('TCS NS'), null);
+    eq(L.normSymbol(''), null);
+    eq(L.normSymbol('A'.repeat(30)), null);
+  });
+
+  // ---------- time ----------
+  test('IST clock ignores the visitor time zone', function () {
+    eq(L.fmtISTTime(new Date('2026-12-11T04:30:00Z')), '10:00:00 IST');
+    eq(L.fmtISTTime(new Date('2026-12-11T18:45:09Z')), '00:15:09 IST');
+  });
+  test('NSE session boundaries (Fri 11 Dec 2026)', function () {
+    eq(L.nseSession(new Date('2026-12-11T03:40:00Z')).label, 'NSE pre-open');       // 09:10 IST
+    eq(L.nseSession(new Date('2026-12-11T03:45:00Z')).open, true);                  // 09:15 IST
+    eq(L.nseSession(new Date('2026-12-11T09:59:00Z')).open, true);                  // 15:29 IST
+    eq(L.nseSession(new Date('2026-12-11T10:00:00Z')).open, false);                 // 15:30 IST
+    eq(L.nseSession(new Date('2026-12-12T05:00:00Z')).label, 'NSE closed (weekend)'); // Saturday
+    eq(L.nseSession(new Date('2026-12-10T20:00:00Z')).label, 'NSE closed (opens 09:15 IST)'); // Fri 01:30 IST
+  });
+
+  // ---------- cache / breaker ----------
+  test('cache shares in-flight requests and respects TTL', async function () {
+    var t = 0, calls = 0, c = L.createCache(function () { return t; });
+    var f = function () { calls++; return Promise.resolve(calls); };
+    var a = await Promise.all([c.get('k', 1000, f), c.get('k', 1000, f), c.get('k', 1000, f)]);
+    eq(calls, 1, 'one request for three callers'); eq(a[2], 1);
+    t = 999; eq(await c.get('k', 1000, f), 1, 'still cached');
+    t = 2000; eq(await c.get('k', 1000, f), 2, 'refetched after TTL');
+  });
+  test('cache does not keep failures', async function () {
+    var calls = 0, c = L.createCache(function () { return 0; });
+    var f = function () { calls++; return calls === 1 ? Promise.reject(new Error('boom')) : Promise.resolve('ok'); };
+    var threw = false; try { await c.get('k', 1e9, f); } catch (e) { threw = true; }
+    ok(threw, 'first call rejects'); eq(await c.get('k', 1e9, f), 'ok', 'second call retries');
+  });
+  test('breaker opens after repeated failures and retries after cool-down', function () {
+    var t = 0, b = L.createBreaker(3, 60000, function () { return t; });
+    b.failure(); b.failure(); eq(b.allow(), true);
+    b.failure(); eq(b.state(), 'open'); eq(b.allow(), false);
+    t = 59999; eq(b.allow(), false);
+    t = 60000; eq(b.allow(), true, 'one trial call after cool-down');
+    b.failure(); eq(b.allow(), false, 'trial failed: open again');
+    t = 120000; eq(b.allow(), true); b.success(); eq(b.state(), 'closed');
+  });
+
+  // ---------- indicators ----------
+  test('SMA and EMA basics', function () {
+    var s = L.sma([1, 2, 3, 4, 5], 3);
+    eq(s[1], null); eq(s[2], 2); eq(s[4], 4);
+    var e = L.ema([10, 10, 10], 5); eq(e[2], 10);
+  });
+  test('RSI is 100 on a straight rise and 0 on a straight fall', function () {
+    var up = [], dn = []; for (var i = 0; i < 30; i++) { up.push(100 + i); dn.push(200 - i); }
+    eq(L.lastVal(L.rsiCalc(up)), 100); eq(L.lastVal(L.rsiCalc(dn)), 0);
+  });
+
+  // ---------- options ----------
+  test('normal CDF', function () {
+    near(L.normCDF(0), 0.5, 1e-7); near(L.normCDF(1.959964), 0.975, 1e-6); near(L.normCDF(-1), 0.158655, 1e-6);
+  });
+  test('Black-Scholes textbook values and put-call parity', function () {
+    var c = L.bsm(100, 100, 1, 0.05, 0.2, 'call'), p = L.bsm(100, 100, 1, 0.05, 0.2, 'put');
+    near(c.price, 10.4506, 1e-3, 'call'); near(p.price, 5.5735, 1e-3, 'put');
+    near(c.price - p.price, 100 - 100 * Math.exp(-0.05), 1e-6, 'parity');
+    near(c.delta - p.delta, 1, 1e-9, 'delta parity'); near(c.gamma, p.gamma, 1e-12);
+    var c2 = L.bsm(23500, 24000, 0.083, 0.06, 0.135, 'call'), p2 = L.bsm(23500, 24000, 0.083, 0.06, 0.135, 'put');
+    near(c2.price - p2.price, 23500 - 24000 * Math.exp(-0.06 * 0.083), 1e-6, 'parity at NIFTY scale');
+  });
+
+  // ---------- backtest ----------
+  function ramp(n, start, step) { var a = []; for (var i = 0; i < n; i++) a.push(start + i * step); return a; }
+  test('buy and hold fills on the day after the signal, at zero cost', function () {
+    var closes = ramp(10, 100, 1);
+    var r = L.runBacktest(closes, 'buy_hold', 10000, { costBps: 0 });
+    eq(r.fills[0].k, 1, 'fills on day 1, not day 0'); eq(r.fills[0].px, 101);
+    var q = Math.floor(10000 / 101);
+    near(r.finalVal, 10000 - q * 101 + q * 109, 1e-9);
+    eq(r.equity.length, closes.length); eq(r.openPosition, true); eq(r.closedTrades, 0); eq(r.winRate, null);
+  });
+  test('fills at the next open when opens are given', function () {
+    var closes = ramp(5, 100, 1), opens = [99.5, 100.5, 101.5, 102.5, 103.5];
+    var r = L.runBacktest(closes, 'buy_hold', 1000, { costBps: 0, opens: opens });
+    eq(r.fills[0].px, 100.5);
+  });
+  test('costs are charged on both sides and reduce the result', function () {
+    var closes = ramp(10, 100, 1);
+    var free = L.runBacktest(closes, 'buy_hold', 10000, { costBps: 0 });
+    var paid = L.runBacktest(closes, 'buy_hold', 10000, { costBps: 10 });
+    ok(paid.finalVal < free.finalVal, 'costs lower the final value');
+    ok(paid.costsPaid > 0);
+    var q = Math.floor(10000 / (101 * 1.001)); // costs reduce how many shares the cash buys
+    near(paid.finalVal, 10000 - q * 101 * 1.001 + q * 109 * 0.999, 1e-9, '10bp on the buy and on the exit');
+  });
+  test('crossover signal is never filled on its own bar', function () {
+    var closes = ramp(60, 200, -1).concat(ramp(60, 141, 2)); // fall, then rise: SMA20 crosses above SMA50
+    var sig = L.strategySignals(closes, 'sma_cross'), first = sig.indexOf(1);
+    ok(first > 0, 'there is a buy signal');
+    var r = L.runBacktest(closes, 'sma_cross', 100000, { costBps: 0 });
+    eq(r.fills[0].k, first + 1, 'fill is one bar after the signal');
+  });
+  test('Sharpe uses excess return over the risk-free rate', function () {
+    var closes = ramp(300, 100, 0.05);
+    var a = L.runBacktest(closes, 'buy_hold', 1e6, { costBps: 0, rfAnnual: 0 });
+    var b = L.runBacktest(closes, 'buy_hold', 1e6, { costBps: 0, rfAnnual: 0.06 });
+    ok(b.sharpe < a.sharpe, 'higher risk-free rate lowers Sharpe');
+  });
+  test('adjustOpens scales opens by the adjusted/close ratio', function () {
+    var o = L.adjustOpens([10, 20], [10, 20], [9, 19]);
+    near(o[0], 9, 1e-12); near(o[1], 19, 1e-12);
+    eq(L.adjustOpens(null, [1], [1]), null);
+  });
+
+  // ---------- storage ----------
+  test('stored portfolio is validated', function () {
+    var p = L.sanitizePortfolio([
+      { sym: 'tcs.ns', qty: 5, cost: 3500, typ: 'stock', price: 999 },
+      { sym: '<script>', qty: 1, cost: 1 }, { sym: 'INFY.NS', qty: -1, cost: 10 },
+      { sym: 'HDFCBANK.NS', qty: 2, cost: 'x' }, null, { sym: 'SBIN.NS', qty: 1, cost: 800, typ: 'weird' }
+    ]);
+    eq(p.length, 2); eq(p[0].sym, 'TCS.NS'); eq(p[0].price, null, 'prices are not restored'); eq(p[1].typ, 'stock');
+    eq(L.sanitizePortfolio('garbage').length, 0);
+  });
+  test('stored alerts are validated', function () {
+    var a = L.sanitizeAlerts([{ id: 1, sym: 'TCS.NS', cond: 'above', val: 4000, triggered: true, hitPrice: 4010, hitAt: 5 },
+      { id: 2, sym: 'TCS.NS', cond: 'sideways', val: 1 }, { id: 3, sym: 'X', cond: 'below', val: 0 }]);
+    eq(a.length, 1); eq(a[0].hitPrice, 4010); eq(a[0].triggered, true);
+  });
+
+  // ---------- AI proxy ----------
+  function fakeRes() {
+    var r = { statusCode: 0, headers: {}, body: undefined, ended: false };
+    r.setHeader = function (k, v) { r.headers[k.toLowerCase()] = v; };
+    r.status = function (c) { r.statusCode = c; return r; };
+    r.json = function (b) { r.body = b; r.ended = true; return r; };
+    r.end = function () { r.ended = true; return r; };
+    return r;
+  }
+  var GOOD = 'https://basusrinjal-arch.github.io';
+  function post(origin, ip, prompt) {
+    return { method: 'POST', headers: { origin: origin, 'x-forwarded-for': ip || '1.2.3.4' }, body: { prompt: prompt == null ? 'hello' : prompt } };
+  }
+  var fetchCalls = 0, upstreamStatus = 200;
+  var g = isNode ? global : root;
+  var realFetch = g.fetch;
+  function stubFetch() {
+    fetchCalls = 0;
+    g.fetch = function () {
+      fetchCalls++;
+      var st = upstreamStatus;
+      return Promise.resolve({ ok: st === 200, status: st, json: function () {
+        return Promise.resolve(st === 200 ? { content: [{ type: 'text', text: 'ok' }], usage: {} } : { error: { message: 'secret billing detail' } });
+      } });
+    };
+  }
+  function restoreFetch() { g.fetch = realFetch; upstreamStatus = 200; }
+
+  test('proxy rejects other origins before calling the API', async function () {
+    handler._test.resetLimiter(); stubFetch();
+    try {
+      var r = fakeRes(); await handler(post('https://evil.example', '9.9.9.9'), r);
+      eq(r.statusCode, 403); eq(fetchCalls, 0, 'no upstream call');
+      var r2 = fakeRes(); await handler({ method: 'POST', headers: {}, body: { prompt: 'x' } }, r2);
+      eq(r2.statusCode, 403, 'no origin at all (curl) is rejected');
+    } finally { restoreFetch(); }
+  });
+  test('proxy answers allowed origin and returns only the content', async function () {
+    handler._test.resetLimiter(); stubFetch();
+    try {
+      var r = fakeRes(); await handler(post(GOOD), r);
+      eq(r.statusCode, 200); eq(r.body.content[0].text, 'ok'); eq(r.body.usage, undefined);
+      eq(r.headers['access-control-allow-origin'], GOOD); eq(fetchCalls, 1);
+      var r2 = fakeRes(); await handler({ method: 'POST', headers: { referer: GOOD + '/finterm-india/' }, body: { prompt: 'x' } }, r2);
+      eq(r2.statusCode, 200, 'Referer fallback works');
+    } finally { restoreFetch(); }
+  });
+  test('proxy rate-limits per IP', async function () {
+    handler._test.resetLimiter(); stubFetch();
+    try {
+      for (var i = 0; i < handler._test.RATE_PER_IP; i++) { var r = fakeRes(); await handler(post(GOOD, '5.5.5.5'), r); eq(r.statusCode, 200); }
+      var over = fakeRes(); await handler(post(GOOD, '5.5.5.5'), over);
+      eq(over.statusCode, 429); ok(Number(over.headers['retry-after']) > 0, 'Retry-After set');
+      var other = fakeRes(); await handler(post(GOOD, '6.6.6.6'), other);
+      eq(other.statusCode, 200, 'other IPs unaffected');
+      eq(fetchCalls, handler._test.RATE_PER_IP + 1, 'blocked request never reached the API');
+    } finally { restoreFetch(); }
+  });
+  test('proxy daily cap', function () {
+    handler._test.resetLimiter();
+    var now = Date.UTC(2026, 11, 12, 6), blocked = null;
+    for (var i = 0; i <= handler._test.DAILY_CAP; i++) blocked = handler._test.checkRate('10.0.' + Math.floor(i / 250) + '.' + (i % 250), now);
+    ok(blocked && blocked.status === 429, 'request over the cap is refused');
+    eq(handler._test.checkRate('11.0.0.1', Date.UTC(2026, 11, 13, 0, 1)), null, 'resets the next UTC day');
+  });
+  test('proxy hides upstream error details and validates input', async function () {
+    handler._test.resetLimiter(); stubFetch(); upstreamStatus = 401;
+    try {
+      var r = fakeRes(); await handler(post(GOOD), r);
+      eq(r.statusCode, 502); ok(JSON.stringify(r.body).indexOf('secret') === -1, 'no upstream detail leaked');
+      var r2 = fakeRes(); await handler(post(GOOD, '7.7.7.7', 'x'.repeat(5000)), r2); eq(r2.statusCode, 400);
+      var r3 = fakeRes(); await handler({ method: 'OPTIONS', headers: { origin: GOOD } }, r3); eq(r3.statusCode, 204);
+      var r4 = fakeRes(); await handler({ method: 'GET', headers: { origin: GOOD } }, r4); eq(r4.statusCode, 405);
+    } finally { restoreFetch(); }
+  });
+
+  // ---------- runner ----------
+  async function run() {
+    var passed = 0, failed = [], lines = [];
+    for (var i = 0; i < tests.length; i++) {
+      try { await tests[i].fn(); passed++; lines.push('ok   ' + tests[i].name); }
+      catch (e) { failed.push(tests[i].name); lines.push('FAIL ' + tests[i].name + '\n     ' + (e && e.message)); }
+    }
+    var summary = passed + ' passed, ' + failed.length + ' failed, ' + tests.length + ' total';
+    if (isNode) {
+      console.log(lines.join('\n') + '\n\n' + summary);
+      if (failed.length) process.exitCode = 1;
+    } else {
+      var out = document.getElementById('out');
+      out.textContent = lines.join('\n') + '\n\n' + summary;
+      document.title = (failed.length ? 'FAIL ' : 'PASS ') + summary;
+      root.TEST_RESULT = { passed: passed, failed: failed, total: tests.length };
+    }
+  }
+  run();
+})(typeof window !== 'undefined' ? window : globalThis);
