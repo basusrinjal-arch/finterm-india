@@ -156,6 +156,56 @@
     eq(a.length, 1); eq(a[0].hitPrice, 4010); eq(a[0].triggered, true);
   });
 
+  // ---------- portfolio risk ----------
+  test('alignSeries keeps only common dates', function () {
+    var a = L.alignSeries([
+      { dates: ['d1', 'd2', 'd3', 'd4'], prices: [1, 2, 3, 4] },
+      { dates: ['d2', 'd3', 'd4', 'd5'], prices: [20, 30, null, 50] }
+    ]);
+    eq(a.dates.join(), 'd2,d3'); eq(a.prices[0].join(), '2,3'); eq(a.prices[1].join(), '20,30');
+  });
+  test('beta of a 2x levered copy is 2, of itself is 1', function () {
+    var bench = [100], x = [100], y = [100], moves = [0.01, -0.02, 0.015, -0.005, 0.02, -0.01, 0.003];
+    for (var i = 0; i < moves.length; i++) { bench.push(bench[i] * (1 + moves[i])); x.push(x[i] * (1 + 2 * moves[i])); y.push(bench[i + 1]); }
+    near(L.portfolioRisk([x], [1], bench).beta, 2, 1e-9);
+    near(L.portfolioRisk([y], [1], bench).beta, 1, 1e-9);
+  });
+  test('historical VaR and max drawdown on known numbers', function () {
+    var r = []; for (var i = 1; i <= 101; i++) r.push((i - 51) / 1000); // -5.0% .. +5.0%
+    near(L.historicalVaR(r, 0.95), 0.045, 1e-12, '5th percentile of -5..+5%');
+    near(L.maxDrawdown([100, 120, 90, 130, 117]), 0.25, 1e-12);
+  });
+  test('risk contributions sum to 1; correlation diagonal is 1', function () {
+    var cov = [[0.04, 0.006, 0.0], [0.006, 0.09, 0.012], [0.0, 0.012, 0.01]];
+    var rc = L.riskContributions([0.5, 0.3, 0.2], cov);
+    near(rc[0] + rc[1] + rc[2], 1, 1e-12);
+    var c = L.corrMatrix(cov); near(c[1][1], 1, 1e-12); near(c[0][1], 0.006 / Math.sqrt(0.04 * 0.09), 1e-12); near(c[0][1], c[1][0], 1e-15);
+  });
+  test('capped simplex projection respects the cap and sums to 1', function () {
+    var w = L.projectCappedSimplex([0.9, 0.5, -0.2, 0.1], 0.4);
+    near(w.reduce(function (a, b) { return a + b; }, 0), 1, 1e-9);
+    ok(w.every(function (x) { return x >= -1e-12 && x <= 0.4 + 1e-12; }), 'within [0, 0.4]: ' + w);
+  });
+  test('min variance on uncorrelated assets = inverse-variance weights', function () {
+    var cov = [[0.04, 0, 0], [0, 0.09, 0], [0, 0, 0.01]];
+    var w = L.minVarianceWeights(cov, 1), inv = [25, 1 / 0.09, 100], s = inv[0] + inv[1] + inv[2];
+    for (var i = 0; i < 3; i++) near(w[i], inv[i] / s, 1e-6, 'weight ' + i);
+    var capped = L.minVarianceWeights(cov, 0.5);
+    near(capped[2], 0.5, 1e-6, 'lowest-vol asset held at the 50% cap');
+  });
+  test('risk parity on uncorrelated assets = inverse-volatility weights', function () {
+    var cov = [[0.04, 0, 0], [0, 0.09, 0], [0, 0, 0.01]];
+    var w = L.riskParityWeights(cov), inv = [5, 1 / 0.3, 10], s = inv[0] + inv[1] + inv[2];
+    for (var i = 0; i < 3; i++) near(w[i], inv[i] / s, 1e-6, 'weight ' + i);
+    var corr = [[0.04, 0.012, 0.002], [0.012, 0.09, 0.006], [0.002, 0.006, 0.01]];
+    var rc = L.riskContributions(L.riskParityWeights(corr), corr);
+    for (var j = 0; j < 3; j++) near(rc[j], 1 / 3, 1e-6, 'equal risk share ' + j);
+  });
+  test('CSV quotes commas/quotes and defuses formulas', function () {
+    eq(L.toCSV([['a,b', 'say "hi"', -12.5, '=HYPERLINK("x")', '-3', null]]),
+      '"a,b","say ""hi""",-12.5,"\'=HYPERLINK(""x"")",-3,\r\n');
+  });
+
   // ---------- AI proxy ----------
   function fakeRes() {
     var r = { statusCode: 0, headers: {}, body: undefined, ended: false };

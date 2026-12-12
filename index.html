@@ -247,6 +247,7 @@
         </div>
         <div class="cw" style="height:200px"><canvas id="bt-c" role="img" aria-label="Backtest equity curve">Equity curve</canvas></div>
         <div class="note" id="bt-note" style="margin-bottom:8px"></div>
+        <div class="r"><button class="btn" id="bt-csv-btn"><i class="ti ti-download" aria-hidden="true"></i> Export trades CSV</button></div>
         <button class="xbtn" id="bt-ai-btn">Ask AI to interpret these backtest results</button>
         <div class="ai-box" id="bt-ai" style="display:none"></div>
       </div>
@@ -275,6 +276,28 @@
         </table>
       </div>
       <div id="p-cw" style="display:none;margin-top:9px"><div class="cw" style="height:160px"><canvas id="p-d" role="img" aria-label="Portfolio allocation donut">Allocation</canvas></div></div>
+      <div class="r" style="margin-top:9px">
+        <button class="btn" id="p-risk-btn"><i class="ti ti-chart-dots" aria-hidden="true"></i> Risk &amp; allocation</button>
+        <button class="btn" id="p-csv-btn"><i class="ti ti-download" aria-hidden="true"></i> Export CSV</button>
+      </div>
+      <div class="load" id="p-risk-load" style="display:none"></div>
+      <div class="err" id="p-risk-err" style="display:none"></div>
+      <div id="p-risk" style="display:none">
+        <div class="kg">
+          <div class="kc"><div class="kl">Annual volatility</div><div class="kv" id="p-r-vol">--</div></div>
+          <div class="kc"><div class="kl">Beta vs Nifty 50</div><div class="kv" id="p-r-beta">--</div></div>
+          <div class="kc"><div class="kl">1-day VaR (95%)</div><div class="kv dn" id="p-r-var">--</div><div class="ks" id="p-r-varp"></div></div>
+          <div class="kc"><div class="kl">Worst fall (1 year)</div><div class="kv dn" id="p-r-dd">--</div></div>
+        </div>
+        <div class="ic"><div class="ict">Where the risk comes from</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Symbol</th><th>Weight</th><th>Volatility</th><th>Share of risk</th></tr></thead><tbody id="p-r-body"></tbody></table></div>
+        </div>
+        <div class="ic"><div class="ict">Correlation of daily returns</div><div class="tbl-wrap" id="p-r-corr"></div></div>
+        <div class="ic"><div class="ict">Allocation comparison</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Symbol</th><th>Current</th><th>Equal</th><th>Min volatility</th><th>Risk parity</th></tr></thead><tbody id="p-al-body"></tbody></table></div>
+        </div>
+        <div class="note" id="p-risk-note"></div>
+      </div>
       <div class="note">Positions are saved in this browser only (localStorage) and survive a reload; nothing is sent to a server. SIM marks a price that came from simulated data because the live quote failed.</div>
       <button class="xbtn" style="margin-top:9px" id="p-ai-btn">Ask AI to analyze my portfolio</button>
       <div class="ai-box" id="p-ai" style="display:none"></div>

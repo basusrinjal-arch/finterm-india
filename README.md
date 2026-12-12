@@ -15,8 +15,9 @@ A live financial terminal for Indian equity markets, built from scratch with van
 - **Heatmap** — sector, NIFTY 50, Indian indices, and global market views
 - **News** — curated headlines with sentiment tagging
 - **Alerts** — price alerts checked against live quotes (every 30s while NSE is open, every 10 min when closed), saved in the browser, with a browser notification when one triggers. Alerts never trigger on simulated prices.
-- **Backtest** — SMA crossover, RSI, Bollinger bounce, MACD crossover, and buy & hold strategies with Sharpe ratio and max drawdown. Signals fill at the next session's open (no same-bar look-ahead), costs are charged per side (default 15 bp, editable), prices are dividend-adjusted, Sharpe is in excess of the RBI repo rate, and the buy-and-hold comparison pays the same costs.
-- **Portfolio** — P&L tracker with allocation donut chart, saved in the browser (localStorage; nothing leaves your machine)
+- **Backtest** — SMA crossover, RSI, Bollinger bounce, MACD crossover, and buy & hold strategies with Sharpe ratio and max drawdown. Signals fill at the next session's open (no same-bar look-ahead), costs are charged per side (default 15 bp, editable), prices are dividend-adjusted, Sharpe is in excess of the RBI repo rate, and the buy-and-hold comparison pays the same costs. Trades export to CSV.
+- **Portfolio** — P&L tracker with allocation donut chart, saved in the browser (localStorage; nothing leaves your machine). Exports to CSV.
+- **Portfolio risk & allocation** — from one year of dividend-adjusted daily prices for each holding and the Nifty 50: annual volatility, beta, historical 1-day 95% VaR, worst fall, each holding's share of the risk, and a correlation heatmap. It also compares your current weights with equal weight, minimum volatility (capped at 40% a holding) and risk parity. Those mixes are fitted and measured on the same year, so the page says plainly that this flatters them; it is an educational comparison, not a recommendation.
 - **Screener** — filter by type, sector, P/E, and yield
 - **Search** — type-ahead over 40+ NSE symbols, or type any symbol directly (e.g. `TATAPOWER.NS`) — if Yahoo Finance has it, the terminal will fetch it live
 
@@ -108,7 +109,7 @@ Then open `http://localhost:8000` (or `:8931` for `serve.ps1`).
 
 ### Tests
 
-The calculation code (`lib.js`: indicators, Black-Scholes, the backtest engine, caching, input validation) and the AI proxy (`api/claude.js`) have a dependency-free test suite:
+The calculation code (`lib.js`: indicators, Black-Scholes, the backtest engine, portfolio risk and allocation maths, CSV export, caching, input validation) and the AI proxy (`api/claude.js`) have a dependency-free test suite:
 
 ```bash
 node tests/run.js        # or: npm test
