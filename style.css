@@ -163,9 +163,9 @@ body {
 
 .legend-row { display: flex; gap: 14px; font-size: 11px; color: #8892a4; margin-bottom: 9px; }
 .legend-row .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
-.up-sw { background: #4ADE80; }
-.dn-sw { background: #F87171; }
-.neu-sw { background: #8892a4; }
+.up-sw { background: #15803d; }
+.dn-sw { background: #b91c1c; }
+.neu-sw { background: #4b5563; }
 
 .news-item { padding: 9px 0; border-bottom: 0.5px solid #2a2f3e; }
 .news-item:last-child { border-bottom: none; }

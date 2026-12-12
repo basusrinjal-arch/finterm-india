@@ -624,10 +624,12 @@ function buildHeatmap() {
   for (var i = 0; i < data.length; i++) {
     var d = data[i];
     var up = d.chg > 0.2, dn = d.chg < -0.2, intensity = Math.min(Math.abs(d.chg) / 4, 1);
-    var bg, tc;
-    if (up) { bg = 'rgba(74,222,128,' + (0.1 + intensity * 0.4) + ')'; tc = '#1a3320'; }
-    else if (dn) { bg = 'rgba(248,113,113,' + (0.1 + intensity * 0.4) + ')'; tc = '#3d1f1f'; }
-    else { bg = 'rgba(136,146,164,0.12)'; tc = '#2c2c2a'; }
+    // Deep green/red tiles that get stronger with the move, always with light
+    // text: the page is dark, so dark text on a see-through tile can't be read.
+    var bg, tc = '#f8fafc';
+    if (up) bg = 'rgba(21,128,61,' + (0.35 + intensity * 0.65).toFixed(2) + ')';
+    else if (dn) bg = 'rgba(185,28,28,' + (0.35 + intensity * 0.65).toFixed(2) + ')';
+    else { bg = 'rgba(136,146,164,0.22)'; tc = '#e2e8f0'; }
     html += '<div class="hm-cell" style="background:' + bg + '" data-sym="' + d.s + '"><div class="hm-sym" style="color:' + tc + '">' + d.s + '</div>' + (d.n ? '<div style="font-size:9px;color:' + tc + ';opacity:0.85">' + d.n + '</div>' : '') + '<div class="hm-chg" style="color:' + tc + '">' + (d.chg > 0 ? '+' : '') + f2(d.chg) + '%</div></div>';
   }
   grid.innerHTML = html;
