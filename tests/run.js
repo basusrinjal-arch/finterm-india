@@ -193,6 +193,14 @@
     var capped = L.minVarianceWeights(cov, 0.5);
     near(capped[2], 0.5, 1e-6, 'lowest-vol asset held at the 50% cap');
   });
+  test('two holdings: min volatility is uncapped, so it beats 50/50', function () {
+    eq(L.minVolCap(2), 1); eq(L.minVolCap(3), 0.4); eq(L.minVolCap(8), 0.4);
+    var cov = [[0.0002, 0.00005], [0.00005, 0.0004]]; // lower-vol first asset, correlation 0.18
+    var w = L.minVarianceWeights(cov, L.minVolCap(2));
+    var exact = (0.0004 - 0.00005) / (0.0002 + 0.0004 - 2 * 0.00005); // closed-form two-asset minimum
+    near(w[0], exact, 1e-6, 'closed-form weight');
+    ok(L.portVariance(w, cov) < L.portVariance([0.5, 0.5], cov), 'lower variance than equal weight');
+  });
   test('risk parity on uncorrelated assets = inverse-volatility weights', function () {
     var cov = [[0.04, 0, 0], [0, 0.09, 0], [0, 0, 0.01]];
     var w = L.riskParityWeights(cov), inv = [5, 1 / 0.3, 10], s = inv[0] + inv[1] + inv[2];

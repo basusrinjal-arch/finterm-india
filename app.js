@@ -932,14 +932,15 @@ function finishRisk(held, hists, bench) {
     $('p-r-corr').innerHTML = '<div class="note">Needs two or more holdings.</div>';
   }
 
-  var cap = Math.max(0.4, 1 / n), capNote = '';
+  var cap = minVolCap(n), capNote = '';
   if (n >= 2) {
     var mixes = [risk.weights, equalWeights(n), minVarianceWeights(risk.cov, cap), riskParityWeights(risk.cov)];
     var ar = '';
     for (var m = 0; m < n; m++) ar += '<tr><td style="font-weight:700">' + labels[m] + '</td>' + mixes.map(function (w) { return '<td>' + pct(w[m]) + '</td>'; }).join('') + '</tr>';
     ar += '<tr><td style="color:#8892a4">Volatility over this year</td>' + mixes.map(function (w) { return '<td style="font-weight:700">' + pct(Math.sqrt(portVariance(w, risk.cov) * 252)) + '</td>'; }).join('') + '</tr>';
     $('p-al-body').innerHTML = ar;
-    capNote = 'Minimum-volatility weights are capped at ' + Math.round(cap * 100) + '% per holding. ';
+    capNote = cap < 1 ? 'Minimum-volatility weights are capped at ' + Math.round(cap * 100) + '% per holding. '
+      : 'With two holdings, minimum volatility is uncapped (any cap would force it to 50/50). ';
   } else {
     $('p-al-body').innerHTML = '<tr><td colspan="5" style="color:#8892a4">Needs two or more holdings.</td></tr>';
   }

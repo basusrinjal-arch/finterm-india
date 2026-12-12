@@ -292,6 +292,11 @@ function projectCappedSimplex(v, cap) {
 
 function equalWeights(n) { var w = []; for (var i = 0; i < n; i++) w.push(1 / n); return w; }
 
+// Per-holding cap for the minimum-volatility mix: 40% from three holdings up. With two,
+// any cap below 100% would pin both weights at 50% once raised to the 1/n floor, making
+// "minimum volatility" just equal weight, so two holdings are left uncapped.
+function minVolCap(n) { return n >= 3 ? 0.4 : 1; }
+
 // Long-only minimum variance with a per-holding cap, by projected gradient descent.
 function minVarianceWeights(cov, cap) {
   var n = cov.length, w = equalWeights(n);
@@ -342,6 +347,6 @@ if (typeof module !== 'undefined' && module.exports) {
     corrMatrix: corrMatrix, portVariance: portVariance, riskContributions: riskContributions,
     historicalVaR: historicalVaR, maxDrawdown: maxDrawdown, portfolioRisk: portfolioRisk,
     projectCappedSimplex: projectCappedSimplex, equalWeights: equalWeights,
-    minVarianceWeights: minVarianceWeights, riskParityWeights: riskParityWeights, csvCell: csvCell, toCSV: toCSV
+    minVarianceWeights: minVarianceWeights, minVolCap: minVolCap, riskParityWeights: riskParityWeights, csvCell: csvCell, toCSV: toCSV
   };
 }
