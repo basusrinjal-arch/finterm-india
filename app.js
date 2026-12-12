@@ -768,7 +768,8 @@ function doBacktest() {
     var equity = res.equity, ret = res.ret, maxDD = res.maxDD, sharpe = Math.round(res.sharpe * 100) / 100;
     var bhRet = bh.ret, finalVal = res.finalVal;
     var winRate = res.winRate == null ? null : Math.round(res.winRate);
-    btResult = { sym: sym, strat: strat, capital: capital, finalVal: finalVal, ret: ret, maxDD: maxDD, trades: res.closedTrades, openPosition: res.openPosition, winRate: winRate, sharpe: sharpe, bhRet: bhRet, costBps: costBps, costsPaid: res.costsPaid, exposure: res.exposure };
+    btResult = { sym: sym, strat: strat, capital: capital, finalVal: finalVal, ret: ret, maxDD: maxDD, trades: res.closedTrades, openPosition: res.openPosition, winRate: winRate, sharpe: sharpe, bhRet: bhRet, costBps: costBps, costsPaid: res.costsPaid, exposure: res.exposure,
+      fills: res.fills, dates: dates, adjusted: !!hist.adjusted, src: hist.src, fillAt: opens ? 'open' : 'close' };
     $('bt-fv').textContent = fIN(finalVal);
     var re = $('bt-ret'); re.textContent = (ret >= 0 ? '+' : '') + f1(ret) + '%'; re.className = 'kv ' + (ret >= 0 ? 'up' : 'dn');
     $('bt-dd').textContent = '-' + f1(maxDD) + '%';
@@ -798,9 +799,11 @@ function addPos() {
   if (idx >= 0) { port[idx].qty = qty; port[idx].cost = cost; port[idx].typ = typ; }
   else { port.push({ sym: sym, qty: qty, cost: cost, typ: typ, price: null, dayChg: null }); }
   $('p-sym').value = ''; $('p-qty').value = ''; $('p-cost').value = '';
-  savePort(); renderP(); refreshP();
+  hideRisk(); savePort(); renderP(); refreshP();
 }
-function delPos(sym) { port = port.filter(function (p) { return p.sym !== sym; }); savePort(); renderP(); }
+function delPos(sym) { port = port.filter(function (p) { return p.sym !== sym; }); hideRisk(); savePort(); renderP(); }
+// The risk panel describes the holdings it was run on, so it goes away when they change.
+function hideRisk() { $('p-risk').style.display = 'none'; $('p-risk-err').style.display = 'none'; }
 
 var refreshBusy = false;
 function refreshP() {
@@ -854,6 +857,137 @@ function renderP() {
     var cols = ['#FF9933', '#4ADE80', '#60A5FA', '#C29CF0', '#F87171', '#FFB05C', '#6FE090', '#F0C36F'];
     CH['p-d'] = new Chart($('p-d').getContext('2d'), { type: 'doughnut', data: { labels: syms, datasets: [{ data: vals, backgroundColor: cols.slice(0, syms.length), borderWidth: 1, borderColor: 'rgba(136,146,164,0.15)' }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, position: 'right', labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 5 } } } } });
   } else { $('p-cw').style.display = 'none'; }
+}
+
+// ---------- PORTFOLIO RISK + ALLOCATION ----------
+// Fetches one year of daily history for each holding and the Nifty 50 (one at a time,
+// to go easy on the proxy), then measures the risk of holding today's quantities.
+
+var riskBusy = false;
+function pct(x, d) { return x == null || isNaN(x) ? '--' : (x * 100).toFixed(d == null ? 1 : d) + '%'; }
+function shortSym(s) { return s.replace(/\.(NS|BO)$/, ''); }
+
+function doRisk() {
+  if (riskBusy) return;
+  var held = port.slice();
+  hideRisk();
+  if (!held.length) { $('p-risk-err').style.display = 'block'; $('p-risk-err').textContent = 'Add at least one position first.'; return; }
+  riskBusy = true;
+  var syms = held.map(function (p) { return p.sym; }).concat(['^NSEI']);
+  var got = [], i = 0, load = $('p-risk-load');
+  load.style.display = 'block';
+  function next() {
+    if (i >= syms.length) {
+      riskBusy = false; load.style.display = 'none';
+      try { finishRisk(held, got.slice(0, held.length), got[held.length]); }
+      catch (e) { console.error(e); $('p-risk-err').style.display = 'block'; $('p-risk-err').textContent = 'Could not calculate risk: ' + e.message; }
+      return;
+    }
+    load.textContent = 'Loading 1 year of prices: ' + shortSym(syms[i]) + ' (' + (i + 1) + ' of ' + syms.length + ')...';
+    fetchHistory(syms[i], '1y', function (h, err) { got.push(!err && h && h.prices && h.prices.length >= 60 ? h : null); i++; next(); });
+  }
+  next();
+}
+
+function finishRisk(held, hists, bench) {
+  var used = [], skipped = [];
+  for (var j = 0; j < held.length; j++) { if (hists[j]) used.push({ p: held[j], h: hists[j] }); else skipped.push(shortSym(held[j].sym)); }
+  if (!used.length) { $('p-risk-err').style.display = 'block'; $('p-risk-err').textContent = 'No price history could be loaded for these holdings.'; return; }
+  var series = used.map(function (u) { return { dates: u.h.dates, prices: u.h.adjPrices || u.h.prices }; });
+  if (bench) series.push({ dates: bench.dates, prices: bench.adjPrices || bench.prices });
+  var al = alignSeries(series), n = used.length;
+  if (al.dates.length < 60) { $('p-risk-err').style.display = 'block'; $('p-risk-err').textContent = 'Only ' + al.dates.length + ' trading days are common to all holdings; need at least 60.'; return; }
+  var prices = al.prices.slice(0, n), benchP = bench ? al.prices[n] : null;
+  var risk = portfolioRisk(prices, used.map(function (u) { return u.p.qty; }), benchP);
+  var simulated = used.filter(function (u) { return u.h.src !== 'live'; }).map(function (u) { return shortSym(u.p.sym); });
+  if (bench && bench.src !== 'live') simulated.push('Nifty 50');
+
+  $('p-r-vol').textContent = pct(risk.annVol);
+  $('p-r-beta').textContent = risk.beta == null ? '--' : f2(risk.beta);
+  $('p-r-var').textContent = '-' + fIN(risk.var95 * risk.value);
+  $('p-r-varp').textContent = pct(risk.var95, 2) + ' of ' + fIN(risk.value);
+  $('p-r-dd').textContent = '-' + pct(risk.maxDD);
+
+  var rows = '';
+  for (var k = 0; k < n; k++) {
+    var heavy = risk.riskShare[k] > risk.weights[k] * 1.25 && n > 1;
+    rows += '<tr><td style="font-weight:700">' + escapeHTML(shortSym(used[k].p.sym)) + '</td><td>' + pct(risk.weights[k]) + '</td><td>' + pct(risk.assetVol[k]) + '</td><td' + (heavy ? ' class="dn" title="More risk than its weight"' : '') + '>' + pct(risk.riskShare[k]) + '</td></tr>';
+  }
+  $('p-r-body').innerHTML = rows;
+
+  var labels = used.map(function (u) { return escapeHTML(shortSym(u.p.sym)); });
+  if (n >= 2) {
+    var t = '<table class="tbl"><thead><tr><th></th>' + labels.map(function (l) { return '<th>' + l + '</th>'; }).join('') + '</tr></thead><tbody>';
+    for (var a = 0; a < n; a++) {
+      t += '<tr><td style="font-weight:700">' + labels[a] + '</td>';
+      for (var b = 0; b < n; b++) {
+        var c = risk.corr[a][b], alpha = Math.min(1, Math.abs(c)) * 0.55;
+        var bg = c >= 0 ? 'rgba(255,153,51,' + alpha.toFixed(2) + ')' : 'rgba(96,165,250,' + alpha.toFixed(2) + ')';
+        t += '<td style="text-align:center;background:' + bg + '">' + c.toFixed(2) + '</td>';
+      }
+      t += '</tr>';
+    }
+    $('p-r-corr').innerHTML = t + '</tbody></table>';
+  } else {
+    $('p-r-corr').innerHTML = '<div class="note">Needs two or more holdings.</div>';
+  }
+
+  var cap = Math.max(0.4, 1 / n), capNote = '';
+  if (n >= 2) {
+    var mixes = [risk.weights, equalWeights(n), minVarianceWeights(risk.cov, cap), riskParityWeights(risk.cov)];
+    var ar = '';
+    for (var m = 0; m < n; m++) ar += '<tr><td style="font-weight:700">' + labels[m] + '</td>' + mixes.map(function (w) { return '<td>' + pct(w[m]) + '</td>'; }).join('') + '</tr>';
+    ar += '<tr><td style="color:#8892a4">Volatility over this year</td>' + mixes.map(function (w) { return '<td style="font-weight:700">' + pct(Math.sqrt(portVariance(w, risk.cov) * 252)) + '</td>'; }).join('') + '</tr>';
+    $('p-al-body').innerHTML = ar;
+    capNote = 'Minimum-volatility weights are capped at ' + Math.round(cap * 100) + '% per holding. ';
+  } else {
+    $('p-al-body').innerHTML = '<tr><td colspan="5" style="color:#8892a4">Needs two or more holdings.</td></tr>';
+  }
+
+  var note = '';
+  if (simulated.length) note += 'SIMULATED DATA for ' + simulated.join(', ') + ': live history was unavailable, so these figures use synthetic prices and say nothing about your real holdings. ';
+  if (skipped.length) note += 'Left out (no usable history): ' + skipped.join(', ') + '. ';
+  note += 'Based on ' + risk.days + ' daily returns of dividend-adjusted closes, ' + al.dates[0] + ' to ' + al.dates[al.dates.length - 1] + ', holding today\'s quantities throughout. '
+    + (benchP ? 'Beta is measured against the Nifty 50. ' : 'Beta unavailable: Nifty 50 history did not load. ')
+    + 'VaR is historical: on 5% of days in this period the portfolio fell by more than this. '
+    + capNote + 'All three mixes are fitted and measured on the same year, which flatters the minimum-volatility mix. In our out-of-sample test on five Indian banks (2020-2026), optimised mixes did not beat equal weight by a statistically meaningful margin. '
+    + 'Past risk is a rough guide to future risk. This is an educational comparison, not a recommendation to buy or sell.';
+  $('p-risk-note').textContent = note;
+  $('p-risk').style.display = 'block';
+}
+
+// ---------- CSV EXPORT ----------
+
+function downloadCSV(name, rows) {
+  var blob = new Blob(['﻿' + toCSV(rows)], { type: 'text/csv;charset=utf-8' }); // BOM so Excel reads UTF-8
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+function istDateStamp() { var p = istParts(new Date()); return p.y + '-' + pad2(p.mo) + '-' + pad2(p.d); }
+function r2(x) { return x == null || !isFinite(x) ? null : Math.round(x * 100) / 100; }
+
+function exportPortCSV() {
+  if (!port.length) { alert('No positions to export.'); return; }
+  var rows = [['Symbol', 'Type', 'Quantity', 'Average price (Rs)', 'Last price (Rs)', 'Price source', 'Value (Rs)', 'P&L (Rs)', 'P&L %']];
+  port.forEach(function (p) {
+    var val = p.price ? p.price * p.qty : null, cost = p.cost * p.qty;
+    rows.push([p.sym, p.typ || 'stock', p.qty, p.cost, p.price ? r2(p.price) : null,
+      p.price ? (p.src === 'live' ? 'live' : 'simulated') : 'not loaded',
+      r2(val), val != null ? r2(val - cost) : null, val != null ? r2((val / cost - 1) * 100) : null]);
+  });
+  downloadCSV('finterm-portfolio-' + istDateStamp() + '.csv', rows);
+}
+
+function exportBtCSV() {
+  if (!btResult || !btResult.fills) { alert('Run a backtest first.'); return; }
+  var r = btResult, c = r.costBps / 10000;
+  var rows = [['Date', 'Side', 'Fill at', 'Price (Rs' + (r.adjusted ? ', dividend-adjusted' : '') + ')', 'Quantity', 'Trade value (Rs)', 'Cost (Rs)', 'Data']];
+  r.fills.forEach(function (f) {
+    rows.push([r.dates[f.k], f.side, r.fillAt, r2(f.px), f.qty, r2(f.px * f.qty), r2(f.px * f.qty * c), r.src === 'live' ? 'live' : 'simulated']);
+  });
+  downloadCSV('finterm-backtest-' + shortSym(r.sym) + '-' + r.strat + '-' + istDateStamp() + '.csv', rows);
 }
 
 // ---------- SCREENER ----------
@@ -1088,6 +1222,9 @@ document.addEventListener('DOMContentLoaded', function () {
   $('p-add-btn').addEventListener('click', addPos);
   $('p-refresh-btn').addEventListener('click', refreshP);
   $('p-ai-btn').addEventListener('click', doAI_P);
+  $('p-risk-btn').addEventListener('click', doRisk);
+  $('p-csv-btn').addEventListener('click', exportPortCSV);
+  $('bt-csv-btn').addEventListener('click', exportBtCSV);
   $('sc-run-btn').addEventListener('click', doSc);
   $('sc-ai-btn').addEventListener('click', doAI_Sc);
 

@@ -209,12 +209,139 @@ function sanitizeAlerts(arr) {
     });
 }
 
+// ---------- PORTFOLIO RISK ----------
+// All inputs are plain arrays. Returns are simple daily returns; annualised with 252
+// trading days. Nothing here fetches data.
+
+function mean(a) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i]; return a.length ? s / a.length : 0; }
+function covar(a, b) {
+  var n = Math.min(a.length, b.length); if (n < 2) return 0;
+  var ma = mean(a.slice(0, n)), mb = mean(b.slice(0, n)), s = 0;
+  for (var i = 0; i < n; i++) s += (a[i] - ma) * (b[i] - mb);
+  return s / (n - 1);
+}
+function stdev(a) { return Math.sqrt(covar(a, a)); }
+function simpleReturns(p) { var r = []; for (var i = 1; i < p.length; i++) r.push(p[i] / p[i - 1] - 1); return r; }
+
+// Keep only the dates every series has, in order. series: [{dates:[], prices:[]}, ...]
+// Returns { dates, prices: [[...], ...] } with prices[j] aligned to dates for series j.
+function alignSeries(series) {
+  if (!series.length) return { dates: [], prices: [] };
+  var maps = series.map(function (s) { var m = {}; for (var i = 0; i < s.dates.length; i++) if (s.prices[i] > 0) m[s.dates[i]] = s.prices[i]; return m; });
+  var dates = series[0].dates.filter(function (d) { return maps.every(function (m) { return m[d] != null; }); });
+  dates = dates.filter(function (d, i) { return i === 0 || d !== dates[i - 1]; });
+  return { dates: dates, prices: maps.map(function (m) { return dates.map(function (d) { return m[d]; }); }) };
+}
+
+function covMatrix(rets) { return rets.map(function (a) { return rets.map(function (b) { return covar(a, b); }); }); }
+function corrMatrix(cov) { return cov.map(function (row, i) { return row.map(function (c, j) { var d = Math.sqrt(cov[i][i] * cov[j][j]); return d > 0 ? c / d : (i === j ? 1 : 0); }); }); }
+function matVec(m, v) { return m.map(function (row) { var s = 0; for (var j = 0; j < v.length; j++) s += row[j] * v[j]; return s; }); }
+function portVariance(w, cov) { var cw = matVec(cov, w), s = 0; for (var i = 0; i < w.length; i++) s += w[i] * cw[i]; return s; }
+
+// Share of portfolio variance from each holding: w_i (Cov w)_i / (w' Cov w). Sums to 1.
+function riskContributions(w, cov) {
+  var cw = matVec(cov, w), v = portVariance(w, cov);
+  return w.map(function (wi, i) { return v > 0 ? wi * cw[i] / v : 0; });
+}
+
+// Historical one-day VaR: the loss exceeded on (1 - level) of days, as a positive fraction.
+function historicalVaR(rets, level) {
+  if (!rets.length) return 0;
+  var s = rets.slice().sort(function (a, b) { return a - b; });
+  var pos = (1 - (level || 0.95)) * (s.length - 1), lo = Math.floor(pos), hi = Math.ceil(pos);
+  var q = s[lo] + (s[hi] - s[lo]) * (pos - lo);
+  return Math.max(0, -q);
+}
+function maxDrawdown(values) {
+  var peak = values[0], dd = 0;
+  for (var i = 0; i < values.length; i++) { if (values[i] > peak) peak = values[i]; var d = (peak - values[i]) / peak; if (d > dd) dd = d; }
+  return dd;
+}
+
+// Risk of holding the current quantities over the aligned history.
+// qty[j] shares of series j; bench (optional) aligned benchmark prices.
+function portfolioRisk(prices, qty, bench) {
+  var n = prices[0].length, values = [];
+  for (var t = 0; t < n; t++) { var v = 0; for (var j = 0; j < prices.length; j++) v += qty[j] * prices[j][t]; values.push(v); }
+  var r = simpleReturns(values);
+  var last = prices.map(function (p, j) { return qty[j] * p[n - 1]; });
+  var total = last.reduce(function (a, b) { return a + b; }, 0);
+  var w = last.map(function (x) { return total > 0 ? x / total : 0; });
+  var rets = prices.map(simpleReturns), cov = covMatrix(rets);
+  var out = {
+    days: r.length, value: total, weights: w, annVol: stdev(r) * Math.sqrt(252),
+    var95: historicalVaR(r, 0.95), maxDD: maxDrawdown(values),
+    cov: cov, corr: corrMatrix(cov), riskShare: riskContributions(w, cov),
+    assetVol: rets.map(function (x) { return stdev(x) * Math.sqrt(252); }), beta: null
+  };
+  if (bench) { var rb = simpleReturns(bench), vb = covar(rb, rb); out.beta = vb > 0 ? covar(r, rb) / vb : null; }
+  return out;
+}
+
+// ---------- ALLOCATION ----------
+
+// Euclidean projection onto { w : sum w = 1, 0 <= w_i <= cap } (bisection on the shift).
+function projectCappedSimplex(v, cap) {
+  var n = v.length; cap = Math.max(cap == null ? 1 : cap, 1 / n);
+  var lo = Math.min.apply(null, v) - cap, hi = Math.max.apply(null, v);
+  function sumAt(tau) { var s = 0; for (var i = 0; i < n; i++) s += Math.min(cap, Math.max(0, v[i] - tau)); return s; }
+  for (var it = 0; it < 100; it++) { var mid = (lo + hi) / 2; if (sumAt(mid) > 1) lo = mid; else hi = mid; }
+  var tau = (lo + hi) / 2;
+  return v.map(function (x) { return Math.min(cap, Math.max(0, x - tau)); });
+}
+
+function equalWeights(n) { var w = []; for (var i = 0; i < n; i++) w.push(1 / n); return w; }
+
+// Long-only minimum variance with a per-holding cap, by projected gradient descent.
+function minVarianceWeights(cov, cap) {
+  var n = cov.length, w = equalWeights(n);
+  var tr = 0; for (var i = 0; i < n; i++) tr += cov[i][i];
+  var step = tr > 0 ? 1 / (2 * tr) : 1; // 1/L with L <= 2*trace bounds the gradient's Lipschitz constant
+  for (var it = 0; it < 5000; it++) {
+    var g = matVec(cov, w).map(function (x) { return 2 * x; });
+    var next = projectCappedSimplex(w.map(function (wi, k) { return wi - step * g[k]; }), cap);
+    var moved = 0; for (var k = 0; k < n; k++) moved += Math.abs(next[k] - w[k]);
+    w = next; if (moved < 1e-12) break;
+  }
+  return w;
+}
+
+// Equal risk contribution (risk parity), multiplicative fixed-point updates.
+function riskParityWeights(cov) {
+  var n = cov.length, w = cov.map(function (row, i) { return row[i] > 0 ? 1 / Math.sqrt(row[i]) : 1; });
+  var s = w.reduce(function (a, b) { return a + b; }, 0); w = w.map(function (x) { return x / s; });
+  for (var it = 0; it < 2000; it++) {
+    var rc = riskContributions(w, cov), worst = 0;
+    w = w.map(function (wi, i) { worst = Math.max(worst, Math.abs(rc[i] - 1 / n)); return rc[i] > 0 ? wi * Math.sqrt((1 / n) / rc[i]) : wi; });
+    s = w.reduce(function (a, b) { return a + b; }, 0); w = w.map(function (x) { return x / s; });
+    if (worst < 1e-10) break;
+  }
+  return w;
+}
+
+// ---------- CSV ----------
+// RFC 4180 quoting. Text cells that start with = + - @ (and are not numbers) get a
+// leading apostrophe so Excel/Sheets don't run them as formulas.
+function csvCell(x) {
+  if (x == null) return '';
+  if (typeof x === 'number') return isFinite(x) ? String(x) : '';
+  var s = String(x);
+  if (/^[=+\-@\t\r]/.test(s) && isNaN(Number(s))) s = "'" + s;
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function toCSV(rows) { return rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n') + '\r\n'; }
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     escapeHTML: escapeHTML, normSymbol: normSymbol, istParts: istParts, fmtISTTime: fmtISTTime, nseSession: nseSession,
     createCache: createCache, createBreaker: createBreaker,
     sma: sma, ema: ema, boll: boll, rsiCalc: rsiCalc, macdCalc: macdCalc, atrCalc: atrCalc, lastVal: lastVal,
     normCDF: normCDF, bsm: bsm, strategySignals: strategySignals, runBacktest: runBacktest, adjustOpens: adjustOpens,
-    sanitizePortfolio: sanitizePortfolio, sanitizeAlerts: sanitizeAlerts
+    sanitizePortfolio: sanitizePortfolio, sanitizeAlerts: sanitizeAlerts,
+    covar: covar, stdev: stdev, simpleReturns: simpleReturns, alignSeries: alignSeries, covMatrix: covMatrix,
+    corrMatrix: corrMatrix, portVariance: portVariance, riskContributions: riskContributions,
+    historicalVaR: historicalVaR, maxDrawdown: maxDrawdown, portfolioRisk: portfolioRisk,
+    projectCappedSimplex: projectCappedSimplex, equalWeights: equalWeights,
+    minVarianceWeights: minVarianceWeights, riskParityWeights: riskParityWeights, csvCell: csvCell, toCSV: toCSV
   };
 }
