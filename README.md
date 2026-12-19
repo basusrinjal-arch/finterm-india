@@ -14,11 +14,15 @@ A live financial terminal for Indian equity markets, built from scratch with van
 - **Earnings** — upcoming quarterly results calendar with EPS estimates
 - **Heatmap** — live day changes for sector, NIFTY 50, Indian indices, and global market views (any tile whose live price can't be loaded shows an example value marked "sample")
 - **News** — curated headlines with sentiment tagging
-- **Alerts** — price alerts checked against live quotes (every 30s while NSE is open, every 10 min when closed), saved in the browser, with a browser notification when one triggers. Alerts never trigger on simulated prices.
-- **Backtest** — SMA crossover, RSI, Bollinger bounce, MACD crossover, and buy & hold strategies with Sharpe ratio and max drawdown. Signals fill at the next session's open (no same-bar look-ahead), costs are charged per side (default 15 bp, editable), prices are dividend-adjusted, Sharpe is in excess of the RBI repo rate, and the buy-and-hold comparison pays the same costs. Trades export to CSV.
-- **Portfolio** — P&L tracker with allocation donut chart, saved in the browser (localStorage; nothing leaves your machine). Exports to CSV.
+- **Alerts** — price alerts checked against live quotes (every 30s while NSE is open, every 10 min when closed), plus indicator alerts: RSI 14 above or below a level, price crossing its N-day moving average, and volume above a multiple of its 20-day average. Crossing alerts arm only once the condition is false, so they fire on the cross, not on the first check. Saved in the browser, with a browser notification when one triggers. Alerts never trigger on simulated prices.
+- **Backtest** — SMA crossover, RSI, Bollinger bounce, MACD crossover, and buy & hold strategies with Sharpe ratio and max drawdown. Signals fill at the next session's open (no same-bar look-ahead), costs are charged per side (default 15 bp, editable), prices are dividend-adjusted, Sharpe is in excess of the RBI repo rate, and the buy-and-hold comparison pays the same costs. The Nifty 50 is drawn on the same chart. Trades export to CSV.
+- **Walk-forward test** — picks each strategy's settings on a year of data, trades them on the next six months it hasn't seen, then rolls forward. Its result is shown next to the best settings chosen with hindsight, the default settings, buy and hold, and the Nifty 50, so you can see how much of a backtest's return came from tuning.
+- **Portfolio** — dated buys and sales of stocks, ETFs, G-Secs and mutual funds (valued at AMFI's latest NAV via mfapi.in). Holdings, average cost and realised P&L are worked out first in first out, and XIRR gives the annual return allowing for when money went in and out. Saved in the browser (localStorage; nothing leaves your machine), with an allocation donut, CSV export, and Back up / Restore to a JSON file.
+- **Stress test** — what today's holdings would have lost in the 2008, 2020, 2021-22 and 2024-25 sell-offs, using each holding's own prices between the Nifty 50's peak and trough, or its beta where it wasn't trading then.
 - **Portfolio risk & allocation** — from one year of dividend-adjusted daily prices for each holding and the Nifty 50: annual volatility, beta, historical 1-day 95% VaR, worst fall, each holding's share of the risk, and a correlation heatmap. It also compares your current weights with equal weight, minimum volatility (capped at 40% a holding from three holdings up) and risk parity. Those mixes are fitted and measured on the same year, so the page says plainly that this flatters them; it is an educational comparison, not a recommendation.
+- **Watchlist** — saved symbols with price, day change, a one-year sparkline and distance from the one-year high and low, loaded in batches of 20. Compare two puts a pair on one chart from 100 with return, volatility, worst fall, correlation and valuation side by side.
 - **Screener** — filter by type, sector, P/E, and yield
+- **Planner** — the monthly SIP needed to reach a goal after inflation at three return assumptions you set, with an optional yearly step-up, and 2,000 simulated markets for the chance of getting there. Before tax and fees; an educational calculator, not advice.
 - **Search** — type-ahead over 40+ NSE symbols, or type any symbol directly (e.g. `TATAPOWER.NS`) — if Yahoo Finance has it, the terminal will fetch it live
 
 ## How live data actually works
@@ -109,7 +113,7 @@ Then open `http://localhost:8000` (or `:8931` for `serve.ps1`).
 
 ### Tests
 
-The calculation code (`lib.js`: indicators, Black-Scholes, the backtest engine, portfolio risk and allocation maths, CSV export, caching, input validation) and the AI proxy (`api/claude.js`) have a dependency-free test suite:
+The calculation code (`lib.js`: indicators, Black-Scholes, the backtest and walk-forward engines, transactions and XIRR, alerts, portfolio risk, allocation and stress maths, the SIP planner, backups, CSV export, caching, input validation) and the AI proxy (`api/claude.js`) have a dependency-free test suite:
 
 ```bash
 node tests/run.js        # or: npm test
@@ -146,9 +150,9 @@ HTML5 · CSS3 · Vanilla JavaScript · Chart.js · Yahoo Finance (unofficial, vi
 
 ```
 finterm-india/
-├── index.html              # markup for all 12 modules
+├── index.html              # markup for all 14 tabs
 ├── style.css                # dark theme with saffron accent
-├── lib.js                   # pure, tested logic: indicators, Black-Scholes, backtest engine, cache, validation
+├── lib.js                   # pure, tested logic: indicators, Black-Scholes, backtests, portfolio maths, planner, cache, validation
 ├── data.js                  # seeded/fallback market data, RBI policy rates, symbol search directory
 ├── app.js                   # data layer (live+fallback), UI, forecast model, charts
 ├── api/claude.js             # Vercel serverless proxy for the Ask AI buttons (separate deploy)
