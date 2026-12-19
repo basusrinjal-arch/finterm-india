@@ -151,11 +151,11 @@ var HEATMAP_DATA = {
     { s: 'TCS', n: 'TCS', chg: -0.32 }, { s: 'INFY', n: 'Infosys', chg: 0.18 }, { s: 'WIPRO', n: 'Wipro', chg: -0.85 },
     { s: 'HDFCBANK', n: 'HDFC Bk', chg: 0.61 }, { s: 'ICICIBANK', n: 'ICICI', chg: 0.94 }, { s: 'SBIN', n: 'SBI', chg: 1.02 }, { s: 'AXISBANK', n: 'Axis', chg: -0.22 },
     { s: 'ITC', n: 'ITC', chg: -0.18 }, { s: 'HINDUNILVR', n: 'HUL', chg: 0.34 },
-    { s: 'MARUTI', n: 'Maruti', chg: 1.45 }, { s: 'TATAMOTORS', n: 'Tata Mtr', chg: 2.18 },
+    { s: 'MARUTI', n: 'Maruti', chg: 1.45 }, { s: 'TMPV', n: 'Tata Mtr PV', chg: 2.18 },
     { s: 'SUNPHARMA', n: 'Sun Pharma', chg: -0.55 }, { s: 'BHARTIARTL', n: 'Airtel', chg: 0.72 }
   ],
   nifty50: [
-    { s: 'TATAMOTORS', chg: 2.18 }, { s: 'MARUTI', chg: 1.45 }, { s: 'SBIN', chg: 1.02 }, { s: 'ICICIBANK', chg: 0.94 },
+    { s: 'TMPV', chg: 2.18 }, { s: 'MARUTI', chg: 1.45 }, { s: 'SBIN', chg: 1.02 }, { s: 'ICICIBANK', chg: 0.94 },
     { s: 'RELIANCE', chg: 0.85 }, { s: 'BHARTIARTL', chg: 0.72 }, { s: 'HDFCBANK', chg: 0.61 }, { s: 'HINDUNILVR', chg: 0.34 },
     { s: 'LT', chg: 0.42 }, { s: 'INFY', chg: 0.18 }, { s: 'NIFTY50', chg: 0.42 }, { s: 'TCS', chg: -0.32 },
     { s: 'AXISBANK', chg: -0.22 }, { s: 'ITC', chg: -0.18 }, { s: 'SUNPHARMA', chg: -0.55 }, { s: 'WIPRO', chg: -0.85 },
@@ -166,7 +166,7 @@ var HEATMAP_DATA = {
     { s: 'NIFTY50', n: 'NSE', chg: 0.42 }, { s: 'SENSEX', n: 'BSE', chg: 0.38 }, { s: 'NIFTYBANK', n: 'Banking', chg: 0.55 },
     { s: 'NIFTYIT', n: 'IT', chg: -0.28 }, { s: 'NIFTYAUTO', n: 'Auto', chg: 1.32 }, { s: 'NIFTYFMCG', n: 'FMCG', chg: 0.15 },
     { s: 'NIFTYPHARMA', n: 'Pharma', chg: -0.48 }, { s: 'NIFTYMETAL', n: 'Metal', chg: 0.92 }, { s: 'NIFTYREALTY', n: 'Realty', chg: 1.08 },
-    { s: 'NIFTYENERGY', n: 'Energy', chg: 0.61 }, { s: 'NIFTYMIDCAP', n: 'Midcap', chg: 0.78 }, { s: 'NIFTYSMLCAP', n: 'Smallcap', chg: 0.95 }
+    { s: 'NIFTYENERGY', n: 'Energy', chg: 0.61 }, { s: 'NIFTYMIDCAP', n: 'Midcap 50', chg: 0.78 }, { s: 'NIFTYSMLCAP', n: 'Smallcap 100', chg: 0.95 }
   ],
   global: [
     { s: 'NIFTY50', n: 'India', chg: 0.42 }, { s: 'SPX', n: 'S and P 500', chg: 0.31 }, { s: 'DJI', n: 'Dow', chg: 0.24 },

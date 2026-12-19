@@ -336,6 +336,78 @@ function csvCell(x) {
 }
 function toCSV(rows) { return rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n') + '\r\n'; }
 
+// ---------- DAY CHANGE ----------
+
+// Day change for a quote from Yahoo's chart endpoint, as a consistent rupee/% pair.
+// Yahoo often sends regularMarketChangePercent without regularMarketChange or
+// previousClose; chartPreviousClose is NOT a day-earlier price (it is the close before
+// the requested range, e.g. three months back), so it is never used here.
+function quoteDayChange(price, meta, closes) {
+  function num(x) { return typeof x === 'number' && isFinite(x); }
+  meta = meta || {};
+  if (!(price > 0)) return { chg: null, chgPct: null };
+  var pct = meta.regularMarketChangePercent, chg = meta.regularMarketChange;
+  if (num(pct) && pct > -100) {
+    return { chg: num(chg) ? chg : price - price / (1 + pct / 100), chgPct: pct };
+  }
+  var c = (closes || []).filter(num);
+  var prev = meta.previousClose > 0 ? meta.previousClose : num(chg) ? price - chg : c.length >= 2 ? c[c.length - 2] : null;
+  if (!(prev > 0)) return { chg: null, chgPct: null };
+  if (!num(chg)) chg = price - prev;
+  return { chg: chg, chgPct: chg / prev * 100 };
+}
+
+// ---------- HEATMAP (live day changes) ----------
+
+// Yahoo symbol behind each heatmap tile. NSE stocks not listed here are KEY.NS.
+var HEATMAP_YAHOO = {
+  NIFTY50: '^NSEI', SENSEX: '^BSESN', NIFTYBANK: '^NSEBANK', NIFTYIT: '^CNXIT', NIFTYAUTO: '^CNXAUTO',
+  NIFTYFMCG: '^CNXFMCG', NIFTYPHARMA: '^CNXPHARMA', NIFTYMETAL: '^CNXMETAL', NIFTYREALTY: '^CNXREALTY',
+  NIFTYENERGY: '^CNXENERGY', NIFTYMIDCAP: '^NSEMDCP50', NIFTYSMLCAP: '^CNXSC',
+  SPX: '^GSPC', DJI: '^DJI', IXIC: '^IXIC', N225: '^N225', HSI: '^HSI', FTSE: '^FTSE', DAX: '^GDAXI',
+  SSE: '000001.SS', KOSPI: '^KS11', BVSP: '^BVSP', AXJO: '^AXJO'
+};
+function heatmapYahooSymbol(key) { return HEATMAP_YAHOO[key] || key + '.NS'; }
+
+// Day change in % from one entry of Yahoo's spark endpoint: Yahoo's own figure when it
+// gives one (its daily bars for NSE indices are sometimes out of step), otherwise the
+// last two closes. null when neither is usable.
+function sparkDayChange(entry) {
+  if (!entry) return null;
+  var p = entry.fulldayChangePercent;
+  if (typeof p === 'number' && isFinite(p)) return p;
+  var c = (entry.close || []).filter(function (x) { return typeof x === 'number' && isFinite(x); });
+  if (c.length < 2 || !(c[c.length - 2] > 0)) return null;
+  return (c[c.length - 1] / c[c.length - 2] - 1) * 100;
+}
+
+// Groups symbols into spark requests of at most `size`. Symbols with '&' (M&M.NS) go in
+// `single`: the CORS proxy decodes the query string, so '&' would split the symbol list.
+function sparkBatches(syms, size) {
+  var batches = [], single = [], cur = [];
+  syms.forEach(function (s) {
+    if (s.indexOf('&') > -1) { if (single.indexOf(s) < 0) single.push(s); return; }
+    if (cur.indexOf(s) > -1 || batches.some(function (b) { return b.indexOf(s) > -1; })) return;
+    cur.push(s);
+    if (cur.length === size) { batches.push(cur); cur = []; }
+  });
+  if (cur.length) batches.push(cur);
+  return { batches: batches, single: single };
+}
+
+// ---------- AI errors ----------
+
+// What a visitor sees when an AI request fails. status is the proxy's HTTP status
+// (0 when no response arrived at all); serverMsg is the proxy's own error text.
+var AI_OFF_MSG = 'AI analysis is coming soon: it isn\'t switched on for this site yet. Everything else on this tab works without it.';
+function aiErrorMessage(status, serverMsg) {
+  var msg = String(serverMsg || '');
+  if (status === 429 && msg) return msg; // the proxy's own rate-limit wording is already friendly
+  if (status === 503) return 'The AI service is busy right now. Please try again in a few minutes.';
+  if (!status || status === 500 || (status === 502 && /upstream 4\d\d/.test(msg))) return AI_OFF_MSG;
+  return 'AI analysis isn\'t available right now. Please try again later.';
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     escapeHTML: escapeHTML, normSymbol: normSymbol, istParts: istParts, fmtISTTime: fmtISTTime, nseSession: nseSession,
@@ -347,6 +419,8 @@ if (typeof module !== 'undefined' && module.exports) {
     corrMatrix: corrMatrix, portVariance: portVariance, riskContributions: riskContributions,
     historicalVaR: historicalVaR, maxDrawdown: maxDrawdown, portfolioRisk: portfolioRisk,
     projectCappedSimplex: projectCappedSimplex, equalWeights: equalWeights,
-    minVarianceWeights: minVarianceWeights, minVolCap: minVolCap, riskParityWeights: riskParityWeights, csvCell: csvCell, toCSV: toCSV
+    minVarianceWeights: minVarianceWeights, minVolCap: minVolCap, riskParityWeights: riskParityWeights, csvCell: csvCell, toCSV: toCSV,
+    quoteDayChange: quoteDayChange, heatmapYahooSymbol: heatmapYahooSymbol, sparkDayChange: sparkDayChange, sparkBatches: sparkBatches,
+    aiErrorMessage: aiErrorMessage
   };
 }

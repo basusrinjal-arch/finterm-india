@@ -214,6 +214,54 @@
       '"a,b","say ""hi""",-12.5,"\'=HYPERLINK(""x"")",-3,\r\n');
   });
 
+  // ---------- day change ----------
+  test('day change: rupee and % always agree, never measured from range start', function () {
+    // Yahoo's real shape for TMPV.NS: percent only, chartPreviousClose three months back
+    var d = L.quoteDayChange(257.1, { regularMarketChangePercent: 1.22, chartPreviousClose: 303.8 }, [254, 257.1]);
+    near(d.chgPct, 1.22, 1e-9); near(d.chg, 257.1 - 257.1 / 1.0122, 1e-9); ok(d.chg > 0, 'same sign as percent');
+    var both = L.quoteDayChange(100, { regularMarketChange: -2, regularMarketChangePercent: -1.96 });
+    eq(both.chg, -2); eq(both.chgPct, -1.96);
+    var prev = L.quoteDayChange(105, { previousClose: 100, chartPreviousClose: 50 });
+    near(prev.chg, 5, 1e-9); near(prev.chgPct, 5, 1e-9);
+    var bars = L.quoteDayChange(102, { chartPreviousClose: 50 }, [90, 100, 102]);
+    near(bars.chgPct, 2, 1e-9);
+    var none = L.quoteDayChange(102, { chartPreviousClose: 50 }, [102]);
+    eq(none.chg, null); eq(none.chgPct, null);
+  });
+
+  // ---------- heatmap + AI messages ----------
+  test('heatmap tiles map to the right Yahoo symbols', function () {
+    eq(L.heatmapYahooSymbol('RELIANCE'), 'RELIANCE.NS');
+    eq(L.heatmapYahooSymbol('M&M'), 'M&M.NS');
+    eq(L.heatmapYahooSymbol('NIFTY50'), '^NSEI');
+    eq(L.heatmapYahooSymbol('SPX'), '^GSPC');
+    eq(L.heatmapYahooSymbol('SSE'), '000001.SS');
+  });
+  test('spark day change: Yahoo figure first, else last two closes', function () {
+    eq(L.sparkDayChange({ fulldayChangePercent: -0.78, close: [100, 110] }), -0.78);
+    near(L.sparkDayChange({ close: [100, null, 102] }), 2, 1e-9, 'skips gaps');
+    eq(L.sparkDayChange({ close: [100] }), null);
+    eq(L.sparkDayChange({ close: [0, 5] }), null);
+    eq(L.sparkDayChange(undefined), null);
+  });
+  test('spark batches respect the size limit and keep & symbols separate', function () {
+    var syms = []; for (var i = 0; i < 25; i++) syms.push('S' + i + '.NS');
+    syms.push('M&M.NS', 'S0.NS');
+    var p = L.sparkBatches(syms, 20);
+    eq(p.batches.length, 2); eq(p.batches[0].length, 20); eq(p.batches[1].length, 5);
+    eq(JSON.stringify(p.single), '["M&M.NS"]');
+  });
+  test('AI errors read as plain messages for visitors', function () {
+    var off = L.aiErrorMessage(502, 'The AI service is unavailable right now (upstream 401). Please try again later.');
+    ok(/coming soon/.test(off), 'invalid key reads as coming soon');
+    ok(!/401|upstream/.test(off), 'no technical detail shown');
+    eq(L.aiErrorMessage(0, 'Failed to fetch'), off);
+    eq(L.aiErrorMessage(500, 'Server misconfigured'), off);
+    ok(/busy/.test(L.aiErrorMessage(503, 'upstream 529')), 'overload reads as busy');
+    eq(L.aiErrorMessage(429, 'Too many AI requests from your network. Try again in 5 minute(s).'), 'Too many AI requests from your network. Try again in 5 minute(s).');
+    ok(/try again later/.test(L.aiErrorMessage(502, 'Upstream request to Claude API failed.')), 'other failures');
+  });
+
   // ---------- AI proxy ----------
   function fakeRes() {
     var r = { statusCode: 0, headers: {}, body: undefined, ended: false };

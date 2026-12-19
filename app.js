@@ -105,11 +105,9 @@ function fetchQuote(symbol, callback) {
       if (!cd || !cd.chart || !cd.chart.result || !cd.chart.result.length) throw new Error('no data for ' + symbol);
       var res = cd.chart.result[0], meta = res.meta;
       var price = meta.regularMarketPrice || meta.previousClose || meta.chartPreviousClose || 0;
-      var prev = meta.previousClose || meta.chartPreviousClose || price;
-      var chg = meta.regularMarketChange != null ? meta.regularMarketChange : (price - prev);
-      var chgPct = meta.regularMarketChangePercent != null ? meta.regularMarketChangePercent : ((chg / prev) * 100);
+      var dc = quoteDayChange(price, meta, res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close);
       var quote = {
-        sym: symbol, name: meta.longName || meta.shortName || symbol, price: price, chg: chg, chgPct: chgPct,
+        sym: symbol, name: meta.longName || meta.shortName || symbol, price: price, chg: dc.chg, chgPct: dc.chgPct,
         mcap: meta.marketCap, volume: meta.regularMarketVolume,
         lo52: meta.fiftyTwoWeekLow, hi52: meta.fiftyTwoWeekHigh, src: 'live'
       };
@@ -209,12 +207,10 @@ function fetchPriceOnly(symbol, callback) {
   fetchJSON(YF1 + encodeURIComponent(symbol) + '?interval=1d&range=5d&includePrePost=false')
     .then(function (cd) {
       if (!cd || !cd.chart || !cd.chart.result || !cd.chart.result.length) throw new Error('no data for ' + symbol);
-      var meta = cd.chart.result[0].meta;
+      var res = cd.chart.result[0], meta = res.meta;
       var price = meta.regularMarketPrice || meta.previousClose || meta.chartPreviousClose || 0;
-      var prev = meta.previousClose || meta.chartPreviousClose || price;
-      var chg = meta.regularMarketChange != null ? meta.regularMarketChange : (price - prev);
-      var chgPct = meta.regularMarketChangePercent != null ? meta.regularMarketChangePercent : ((chg / prev) * 100);
-      callback({ sym: symbol, price: price, chg: chg, chgPct: chgPct, src: 'live' }, null);
+      var dc = quoteDayChange(price, meta, res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close);
+      callback({ sym: symbol, price: price, chg: dc.chg, chgPct: dc.chgPct, src: 'live' }, null);
     })
     .catch(function (e) {
       var seeded = getSeededQuote(symbol);
@@ -245,6 +241,7 @@ function sw(n) {
   var scrs = document.querySelectorAll('.scr');
   for (var j = 0; j < scrs.length; j++) { scrs[j].classList.remove('on'); }
   $('scr-' + n).classList.add('on');
+  if (n === 'hm') buildHeatmap(); // fetch live tiles only when someone looks at them
 }
 
 // ---------- ANALYSE ----------
@@ -614,33 +611,83 @@ function renderEarnings() {
 
 // ---------- HEATMAP ----------
 
+// Tiles show live day changes from Yahoo's spark endpoint, which returns up to 20
+// symbols in one request (one request per view instead of one per tile keeps the CORS
+// proxy from rate-limiting us). A tile whose live price can't be loaded falls back to
+// the example value in HEATMAP_DATA and is labelled "sample", never passed off as live.
+var HM_SPARK = 'https://query1.finance.yahoo.com/v8/finance/spark?symbols=';
+var HM_FRESH_MS = 15 * 60000;
+var hmLive = {}, hmLoading = 0;
+
 function buildHeatmap() {
+  renderHeatmap();
+  if (LIVE_MODE) loadHeatmapLive($('hm-view').value);
+}
+
+function loadHeatmapLive(view) {
+  var syms = (HEATMAP_DATA[view] || []).map(function (d) { return heatmapYahooSymbol(d.s); });
+  var plan = sparkBatches(syms, 20), chain = Promise.resolve();
+  hmLoading++; renderHeatmap();
+  plan.batches.forEach(function (b) {
+    chain = chain.then(function () {
+      return fetchJSON(HM_SPARK + b.map(encodeURIComponent).join(',') + '&range=5d&interval=1d', 60000)
+        .then(function (d) {
+          b.forEach(function (s) { var p = sparkDayChange(d && d[s]); if (p != null) hmLive[s] = { pct: p, t: Date.now() }; });
+        })
+        .catch(function (e) { console.warn('Heatmap live fetch failed:', e.message); });
+    });
+  });
+  plan.single.forEach(function (s) {
+    chain = chain.then(function () {
+      return new Promise(function (resolve) {
+        fetchPriceOnly(s, function (q) {
+          if (q && q.src === 'live' && isFinite(q.chgPct)) hmLive[s] = { pct: q.chgPct, t: Date.now() };
+          resolve();
+        });
+      });
+    });
+  });
+  chain.then(function () { hmLoading--; renderHeatmap(); });
+}
+
+function renderHeatmap() {
   var view = $('hm-view').value;
   var data = HEATMAP_DATA[view] || [];
   var grid = $('hm-grid');
   var cols = (view === 'global' || view === 'indices') ? 3 : 5;
   grid.style.gridTemplateColumns = 'repeat(' + cols + ',1fr)';
-  var html = '';
+  var now = Date.now(), nLive = 0, newest = 0, html = '';
   for (var i = 0; i < data.length; i++) {
-    var d = data[i];
-    var up = d.chg > 0.2, dn = d.chg < -0.2, intensity = Math.min(Math.abs(d.chg) / 4, 1);
+    var d = data[i], ys = heatmapYahooSymbol(d.s), lv = hmLive[ys];
+    var isLive = LIVE_MODE && lv && now - lv.t < HM_FRESH_MS;
+    var pending = !isLive && LIVE_MODE && hmLoading > 0;
+    var chg = isLive ? lv.pct : d.chg;
+    if (isLive) { nLive++; newest = Math.max(newest, lv.t); }
+    var up = !pending && chg > 0.2, dn = !pending && chg < -0.2, intensity = Math.min(Math.abs(chg) / 4, 1);
     // Deep green/red tiles that get stronger with the move, always with light
     // text: the page is dark, so dark text on a see-through tile can't be read.
     var bg, tc = '#f8fafc';
     if (up) bg = 'rgba(21,128,61,' + (0.35 + intensity * 0.65).toFixed(2) + ')';
     else if (dn) bg = 'rgba(185,28,28,' + (0.35 + intensity * 0.65).toFixed(2) + ')';
     else { bg = 'rgba(136,146,164,0.22)'; tc = '#e2e8f0'; }
-    html += '<div class="hm-cell" style="background:' + bg + '" data-sym="' + d.s + '"><div class="hm-sym" style="color:' + tc + '">' + d.s + '</div>' + (d.n ? '<div style="font-size:9px;color:' + tc + ';opacity:0.85">' + d.n + '</div>' : '') + '<div class="hm-chg" style="color:' + tc + '">' + (d.chg > 0 ? '+' : '') + f2(d.chg) + '%</div></div>';
+    var chgText = pending ? '...' : (chg > 0 ? '+' : '') + f2(chg) + '%';
+    html += '<div class="hm-cell" style="background:' + bg + '" data-sym="' + escapeHTML(ys) + '">' +
+      '<div class="hm-sym" style="color:' + tc + '">' + escapeHTML(d.s) + '</div>' +
+      (d.n ? '<div style="font-size:9px;color:' + tc + ';opacity:0.85">' + escapeHTML(d.n) + '</div>' : '') +
+      '<div class="hm-chg" style="color:' + tc + '">' + chgText + '</div>' +
+      (!isLive && !pending ? '<div class="hm-tag">sample</div>' : '') + '</div>';
   }
   grid.innerHTML = html;
   var cells = grid.querySelectorAll('.hm-cell');
   for (var j = 0; j < cells.length; j++) {
-    cells[j].addEventListener('click', function () {
-      var sym = this.getAttribute('data-sym');
-      var full = (sym.indexOf('NIFTY') > -1) ? sym : sym + '.NS';
-      $('a-sym').value = full; sw('a'); doA();
-    });
+    cells[j].addEventListener('click', function () { $('a-sym').value = this.getAttribute('data-sym'); sw('a'); doA(); });
   }
+  var src = $('hm-src'), when = newest ? ' Updated ' + fmtISTTime(new Date(newest)) + '.' : '';
+  if (!LIVE_MODE) src.textContent = 'Sample data: live mode is off.';
+  else if (hmLoading && !nLive) src.textContent = 'Loading live prices...';
+  else if (nLive === data.length) src.textContent = 'Live day change from Yahoo Finance (latest trading session).' + when;
+  else if (nLive) src.textContent = nLive + ' of ' + data.length + ' tiles are live.' + when + ' Tiles marked "sample" show example values because their live price could not be loaded.';
+  else src.textContent = 'Sample data: live prices could not be loaded right now. Press Update to try again.';
 }
 
 // ---------- NEWS ----------
@@ -1046,9 +1093,15 @@ function callClaude(prompt, onResult) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt: prompt })
   })
-    .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
+    .then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) { return { ok: res.ok, status: res.status, data: data }; });
+    })
     .then(function (r) {
-      if (!r.ok) throw new Error((r.data && r.data.error && (r.data.error.message || r.data.error)) || 'proxy error');
+      if (!r.ok) {
+        var err = new Error((r.data && r.data.error && (r.data.error.message || r.data.error)) || 'proxy error');
+        err.status = r.status;
+        throw err;
+      }
       var text = r.data.content && r.data.content[0] && r.data.content[0].text;
       onResult(text || 'No response.', null);
     })
@@ -1066,11 +1119,10 @@ function askAI(boxId, promptBuilder) {
   box.textContent = 'Analyzing with AI...';
   callClaude(prompt, function (text, err) {
     if (!err) { box.textContent = text; return; }
-    // A TypeError means the request never got a response (proxy not deployed, offline,
-    // CORS). Anything else is a message from the proxy itself (rate limit, outage).
-    box.textContent = err instanceof TypeError
-      ? 'AI unavailable (' + err.message + '). The backend proxy at ' + ANTHROPIC_PROXY_URL + ' may not be deployed yet - see README.'
-      : 'AI unavailable: ' + err.message;
+    // Visitors get a plain message; the technical reason goes to the console. No status
+    // means no response arrived at all (proxy not deployed, offline, timeout, CORS).
+    console.warn('AI request failed' + (err.status ? ' (HTTP ' + err.status + ')' : '') + ':', err.message);
+    box.textContent = aiErrorMessage(err.status || 0, err.message);
   });
 }
 
@@ -1200,7 +1252,10 @@ document.addEventListener('DOMContentLoaded', function () {
   var tabs = document.querySelectorAll('.tab');
   for (var ti = 0; ti < tabs.length; ti++) { tabs[ti].addEventListener('click', function () { sw(this.getAttribute('data-tab')); }); }
 
-  $('live-mode-toggle').addEventListener('change', function () { LIVE_MODE = this.checked; updateStatusBar(); });
+  $('live-mode-toggle').addEventListener('change', function () {
+    LIVE_MODE = this.checked; updateStatusBar();
+    if ($('scr-hm').classList.contains('on')) buildHeatmap();
+  });
 
   $('a-fetch-btn').addEventListener('click', doA);
   $('a-ai-btn').addEventListener('click', doAI_A);
@@ -1217,6 +1272,7 @@ document.addEventListener('DOMContentLoaded', function () {
   $('earn-refresh-btn').addEventListener('click', renderEarnings);
   $('earn-ai-btn').addEventListener('click', doAI_Earn);
   $('hm-update-btn').addEventListener('click', buildHeatmap);
+  $('hm-view').addEventListener('change', buildHeatmap);
   $('hm-ai-btn').addEventListener('click', doAI_HM);
   $('news-load-btn').addEventListener('click', loadNews);
   $('al-add-btn').addEventListener('click', addAlert);
@@ -1236,7 +1292,6 @@ document.addEventListener('DOMContentLoaded', function () {
   buildTicker();
   initMacro();
   renderEarnings();
-  buildHeatmap();
   loadNews();
   port = loadStored(STORE_KEYS.port, sanitizePortfolio);
   alerts = loadStored(STORE_KEYS.alerts, sanitizeAlerts);
