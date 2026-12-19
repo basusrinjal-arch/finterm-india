@@ -132,6 +132,7 @@ function fetchQuote(symbol, callback) {
         .then(function (qd) {
           if (qd && qd.quoteSummary && qd.quoteSummary.result && qd.quoteSummary.result[0]) {
             var r = qd.quoteSummary.result[0], sd = r.summaryDetail || {}, ks = r.defaultKeyStatistics || {}, fd = r.financialData || {};
+            quote.fundSrc = 'live';
             quote.pe = (sd.trailingPE && sd.trailingPE.raw) || (sd.forwardPE && sd.forwardPE.raw);
             quote.eps = ks.trailingEps && ks.trailingEps.raw;
             quote.divYield = (sd.dividendYield && sd.dividendYield.raw) ? sd.dividendYield.raw * 100 : null;
@@ -246,13 +247,14 @@ function updateStatusBar() {
 // ---------- TABS ----------
 
 function sw(n) {
-  var order = ['a', 't', 'fc', 'opt', 'mac', 'earn', 'hm', 'news', 'al', 'bt', 'port', 'sc'];
   var tabs = document.querySelectorAll('.tab');
-  for (var i = 0; i < tabs.length; i++) { tabs[i].classList.toggle('on', order[i] === n); }
+  for (var i = 0; i < tabs.length; i++) { tabs[i].classList.toggle('on', tabs[i].getAttribute('data-tab') === n); }
   var scrs = document.querySelectorAll('.scr');
   for (var j = 0; j < scrs.length; j++) { scrs[j].classList.remove('on'); }
   $('scr-' + n).classList.add('on');
-  if (n === 'hm') buildHeatmap(); // fetch live tiles only when someone looks at them
+  // live data for these tabs is fetched only when someone looks at them
+  if (n === 'hm') buildHeatmap();
+  if (n === 'wl') openWatch();
 }
 
 // ---------- ANALYSE ----------
@@ -929,6 +931,166 @@ function addNiftyToBacktest(seq, period, dates, capital) {
   });
 }
 
+// ---------- WATCHLIST ----------
+// One spark request per 20 symbols (a year of daily closes each), so a full watchlist
+// loads in a request or two instead of one per symbol.
+
+var WL_DEFAULT = ['RELIANCE.NS', 'TCS.NS', 'HDFCBANK.NS', 'INFY.NS', '^NSEI'];
+var WL_FRESH_MS = 5 * 60000, wlData = {}, wlLoading = 0, wlUpdated = 0;
+function loadWatch() {
+  var raw = null;
+  try { raw = localStorage.getItem(STORE_KEYS.watch); } catch (e) {}
+  if (raw == null) return WL_DEFAULT.slice(); // first visit: a few examples to start from
+  try { return sanitizeWatch(JSON.parse(raw)); } catch (e) { return []; }
+}
+function wlEntry(closes, dayPct, src) {
+  var c = closes.filter(function (x) { return typeof x === 'number' && isFinite(x) && x > 0; });
+  var st = watchStats(c);
+  if (!st) return { failed: true };
+  if (dayPct == null && c.length > 1) dayPct = (c[c.length - 1] / c[c.length - 2] - 1) * 100;
+  return { stats: st, closes: c, day: dayPct, src: src };
+}
+function openWatch() { renderWatch(); if (!wlLoading && Date.now() - wlUpdated > WL_FRESH_MS) loadWatchData(); }
+function addWatch() {
+  var s = normSymbol($('wl-sym').value);
+  if (!s) { alert('Enter a valid symbol, e.g. INFY.NS or ^NSEI'); return; }
+  s = alertSymbol(s);
+  if (watch.indexOf(s) < 0) {
+    if (watch.length >= 50) { alert('The watchlist holds up to 50 symbols.'); return; }
+    watch.push(s); saveWatch();
+  }
+  $('wl-sym').value = '';
+  renderWatch(); loadWatchData([s]);
+}
+function removeWatch(s) { watch = watch.filter(function (x) { return x !== s; }); saveWatch(); renderWatch(); }
+function loadWatchData(only) {
+  var syms = only || watch.slice();
+  if (!syms.length) return;
+  if (!LIVE_MODE) {
+    syms.forEach(function (s) { var h = getSeededHistory(s, '1y'); wlData[s] = h ? wlEntry(h.prices, null, 'seeded') : { failed: true }; });
+    wlUpdated = Date.now(); renderWatch(); return;
+  }
+  var plan = sparkBatches(syms, 20);
+  var jobs = plan.batches.map(function (b) { return { batch: b }; }).concat(plan.single.map(function (s) { return { single: s }; }));
+  syms.forEach(function (s) { if (!wlData[s] || wlData[s].failed) wlData[s] = { pending: true }; });
+  wlLoading++; renderWatch();
+  var i = 0;
+  function next() {
+    if (i >= jobs.length) { wlLoading--; wlUpdated = Date.now(); renderWatch(); return; }
+    var j = jobs[i++];
+    if (j.batch) {
+      fetchJSON(HM_SPARK + j.batch.map(encodeURIComponent).join(',') + '&range=1y&interval=1d', WL_FRESH_MS)
+        .then(function (d) { j.batch.forEach(function (s) { var e = d && d[s]; wlData[s] = e && e.close ? wlEntry(e.close, sparkDayChange(e), 'live') : { failed: true }; }); })
+        .catch(function (e) { console.warn('Watchlist prices failed:', e.message); j.batch.forEach(function (s) { wlData[s] = { failed: true }; }); })
+        .then(next);
+    } else {
+      fetchHistory(j.single, '1y', function (h) { wlData[j.single] = h && h.src === 'live' ? wlEntry(h.prices, null, 'live') : { failed: true }; next(); });
+    }
+  }
+  next();
+}
+function pctCell(x, digits) {
+  if (x == null || !isFinite(x)) return '<td>--</td>';
+  return '<td class="' + (x >= 0 ? 'up' : 'dn') + '">' + (x >= 0 ? '+' : '') + x.toFixed(digits == null ? 2 : digits) + '%</td>';
+}
+function renderWatch() {
+  var html = '', failed = 0, sim = false;
+  watch.forEach(function (s) {
+    var d = wlData[s] || { pending: true }, st = d.stats;
+    if (d.failed) failed++;
+    if (d.src && d.src !== 'live') sim = true;
+    var spark = '';
+    if (st) {
+      var up = d.closes[d.closes.length - 1] >= d.closes[0];
+      spark = '<svg width="110" height="26" viewBox="0 0 110 26" role="img" aria-label="Past year ' + (up ? 'up' : 'down') + '"><polyline points="' + sparkPoints(d.closes, 110, 26) + '" fill="none" stroke="' + (up ? '#4ADE80' : '#F87171') + '" stroke-width="1.2"/></svg>';
+    }
+    html += '<tr><td style="font-weight:700"><a href="#" class="wl-open" data-sym="' + escapeHTML(s) + '" style="color:inherit">' + escapeHTML(shortSym(s)) + '</a>' + (d.src && d.src !== 'live' ? ' <span class="src-badge src-sim">SIM</span>' : '') + '</td>'
+      + '<td>' + (st ? fINp(st.price).replace('Rs ', s.charAt(0) === '^' ? '' : 'Rs ') : d.failed ? '<span style="color:#8892a4" title="No price came back for this symbol">no data</span>' : '...') + '</td>'
+      + (st ? pctCell(d.day) : '<td></td>') + '<td>' + spark + '</td>'
+      + (st ? pctCell(st.fromHi * 100, 1) + pctCell(st.fromLo * 100, 1) : '<td></td><td></td>')
+      + '<td><button class="btn wl-remove" style="padding:2px 5px;font-size:11px" data-sym="' + escapeHTML(s) + '" aria-label="Remove from watchlist"><i class="ti ti-trash" aria-hidden="true"></i></button></td></tr>';
+  });
+  $('wl-body').innerHTML = html || '<tr><td colspan="7" style="color:#8892a4">The watchlist is empty. Add a symbol above.</td></tr>';
+  $('wl-src').textContent = !watch.length ? ''
+    : wlLoading ? 'Loading prices...'
+    : (sim ? 'SIMULATED data: live mode is off. ' : 'Live prices from Yahoo Finance' + (wlUpdated ? ', updated ' + fmtISTTime(new Date(wlUpdated)) : '') + '. ')
+      + 'High and low are of daily closing prices over the past year. Click a symbol to analyse it.'
+      + (failed ? ' ' + failed + ' symbol' + (failed > 1 ? 's' : '') + ' returned no data: check the symbol, or press Refresh.' : '');
+  var rm = document.querySelectorAll('.wl-remove');
+  for (var i = 0; i < rm.length; i++) rm[i].addEventListener('click', function () { removeWatch(this.getAttribute('data-sym')); });
+  var op = document.querySelectorAll('.wl-open');
+  for (var j = 0; j < op.length; j++) op[j].addEventListener('click', function (e) { e.preventDefault(); $('a-sym').value = this.getAttribute('data-sym'); sw('a'); doA(); });
+}
+
+// ---------- COMPARE TWO ----------
+
+var cmpSeq = 0;
+function doCompare() {
+  var a = normSymbol($('cmp-a').value), b = normSymbol($('cmp-b').value), per = $('cmp-per').value, err = $('cmp-err'), load = $('cmp-load');
+  function fail(m) { load.style.display = 'none'; err.style.display = 'block'; err.textContent = m; }
+  $('cmp-main').style.display = 'none'; err.style.display = 'none';
+  if (!a || !b) { fail('Enter two valid symbols, e.g. TCS.NS and INFY.NS.'); return; }
+  a = alertSymbol(a); b = alertSymbol(b);
+  if (a === b) { fail('Pick two different symbols.'); return; }
+  var seq = ++cmpSeq, got = {};
+  load.style.display = 'block'; load.textContent = 'Loading ' + shortSym(a) + ' and ' + shortSym(b) + '...';
+  // one at a time, to go easy on the CORS proxy
+  fetchHistory(a, per, function (ha) {
+    got.ha = ha;
+    fetchHistory(b, per, function (hb) {
+      got.hb = hb;
+      fetchQuote(a, function (qa) {
+        got.qa = qa;
+        fetchQuote(b, function (qb) {
+          if (seq !== cmpSeq) return;
+          got.qb = qb;
+          try { finishCompare(a, b, got, fail); } catch (e) { console.error(e); fail('Comparison failed: ' + e.message); }
+        });
+      });
+    });
+  });
+}
+function finishCompare(a, b, g, fail) {
+  if (!g.ha || !g.hb) { fail('Could not load prices for ' + shortSym(!g.ha ? a : b) + '.'); return; }
+  var al = alignSeries([{ dates: g.ha.dates, prices: g.ha.adjPrices || g.ha.prices }, { dates: g.hb.dates, prices: g.hb.adjPrices || g.hb.prices }]);
+  if (al.dates.length < 30) { fail('These two have only ' + al.dates.length + ' trading days in common; need at least 30.'); return; }
+  $('cmp-load').style.display = 'none';
+  var pa = al.prices[0], pb = al.prices[1], st = compareStats(pa, pb), na = shortSym(a), nb = shortSym(b);
+  $('cmp-ha').textContent = na; $('cmp-hb').textContent = nb;
+  function pcs(x) { return pctCell(x * 100, 1); }
+  // The built-in figures were taken at a reference price. Earnings per share, dividend per
+  // share and share count don't move with the price, so they are re-applied at today's.
+  function atToday(q, sym) {
+    var ref = INSTRUMENTS[sym];
+    if (!q || q.fundSrc === 'live' || !ref || !(ref.price > 0) || !(q.price > 0)) return q;
+    var k = q.price / ref.price;
+    return { pe: ref.eps > 0 ? q.price / ref.eps : null, divYield: ref.divYield != null ? ref.divYield / k : null, mcapCr: ref.mcapCr ? ref.mcapCr * k : null };
+  }
+  g.qa = atToday(g.qa, a); g.qb = atToday(g.qb, b);
+  function val(q, f, fmt) { return '<td>' + (q && q[f] != null && isFinite(q[f]) ? fmt(q[f]) : '--') + '</td>'; }
+  var rows = '<tr><td>Total return</td>' + pcs(st.a.ret) + pcs(st.b.ret) + '</tr>'
+    + '<tr><td>Annual volatility</td><td>' + pct(st.a.vol) + '</td><td>' + pct(st.b.vol) + '</td></tr>'
+    + '<tr><td>Worst fall</td><td class="dn">-' + pct(st.a.dd) + '</td><td class="dn">-' + pct(st.b.dd) + '</td></tr>'
+    + '<tr><td>Correlation of daily returns</td><td colspan="2" style="text-align:center">' + (st.corr == null ? '--' : st.corr.toFixed(2)) + '</td></tr>'
+    + '<tr><td>P/E</td>' + val(g.qa, 'pe', f1) + val(g.qb, 'pe', f1) + '</tr>'
+    + '<tr><td>Dividend yield</td>' + val(g.qa, 'divYield', function (x) { return f2(x) + '%'; }) + val(g.qb, 'divYield', function (x) { return f2(x) + '%'; }) + '</tr>'
+    + '<tr><td>Market cap</td>' + val(g.qa, 'mcapCr', fMCr) + val(g.qb, 'mcapCr', fMCr) + '</tr>';
+  $('cmp-body').innerHTML = rows;
+  dC('cmp-c');
+  CH['cmp-c'] = new Chart($('cmp-c').getContext('2d'), { type: 'line', data: { labels: al.dates, datasets: [
+    { label: na, data: pa.map(function (p) { return Math.round(p / pa[0] * 10000) / 100; }), borderColor: '#FF9933', borderWidth: 1.5, pointRadius: 0, fill: false },
+    { label: nb, data: pb.map(function (p) { return Math.round(p / pb[0] * 10000) / 100; }), borderColor: '#60A5FA', borderWidth: 1.5, pointRadius: 0, fill: false }
+  ] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 6 } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7, color: '#8892a4', font: { size: 10 } } }, y: { grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { color: '#8892a4', font: { size: 10 } } } } } });
+  var sim = [g.ha.src !== 'live' ? na : null, g.hb.src !== 'live' ? nb : null].filter(Boolean);
+  var refFund = [g.qa, g.qb].some(function (q) { return q && q.fundSrc !== 'live'; }); // atToday results carry no fundSrc
+  $('cmp-note').textContent = (sim.length ? 'SIMULATED DATA for ' + sim.join(' and ') + ': live prices were unavailable. ' : '')
+    + 'Both start at 100 on ' + al.dates[0] + ' and run to ' + al.dates[al.dates.length - 1] + ' (' + st.days + ' daily returns on the days both traded), using dividend-adjusted closes where Yahoo provides them. '
+    + 'A correlation near 1 means they mostly move together, so holding both adds little diversification. '
+    + (refFund ? 'P/E, dividend yield and market cap apply the terminal\'s built-in earnings, dividend and share-count figures to today\'s price. Those figures are not live and may be out of date; "--" means none is available. ' : '')
+    + 'Past performance says little about the future.';
+  $('cmp-main').style.display = 'block';
+}
+
 // ---------- WALK-FORWARD TEST ----------
 
 var wfSeq = 0;
@@ -1580,6 +1742,10 @@ document.addEventListener('DOMContentLoaded', function () {
   $('al-cond').addEventListener('change', onAlertCondChange);
   $('bt-run-btn').addEventListener('click', doBacktest);
   $('bt-wf-btn').addEventListener('click', doWalkForward);
+  $('wl-add-btn').addEventListener('click', addWatch);
+  $('wl-sym').addEventListener('keydown', function (e) { if (e.key === 'Enter') addWatch(); });
+  $('wl-refresh-btn').addEventListener('click', function () { loadWatchData(); });
+  $('cmp-btn').addEventListener('click', doCompare);
   $('bt-ai-btn').addEventListener('click', doAI_BT);
   $('p-add-btn').addEventListener('click', addPos);
   $('p-type').addEventListener('change', onPortTypeChange);
@@ -1599,6 +1765,7 @@ document.addEventListener('DOMContentLoaded', function () {
   renderEarnings();
   loadNews();
   txns = loadTxns();
+  watch = loadWatch();
   alerts = loadStored(STORE_KEYS.alerts, sanitizeAlerts);
   renderAlerts();
   $('p-date').value = istDateStamp(); $('p-date').max = istDateStamp();

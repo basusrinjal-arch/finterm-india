@@ -33,6 +33,7 @@
         <button class="tab" data-tab="al">Alerts</button>
         <button class="tab" data-tab="bt">Backtest</button>
         <button class="tab" data-tab="port">Portfolio</button>
+        <button class="tab" data-tab="wl">Watchlist</button>
         <button class="tab" data-tab="sc">Screener</button>
       </div>
     </div>
@@ -333,6 +334,37 @@
       <div class="note">Enter each buy and sale with its date; holdings, average cost and realised P&amp;L follow from them, first in first out. Include brokerage in the price if you want it counted. XIRR is your annual return allowing for when money went in and came out, with today's value as the last cash flow. Mutual funds are valued at AMFI's latest NAV (via mfapi.in). Everything is saved in this browser only (localStorage); nothing is sent to a server. SIM marks a price that came from simulated data because the live quote failed.</div>
       <button class="xbtn" style="margin-top:9px" id="p-ai-btn">Ask AI to analyze my portfolio</button>
       <div class="ai-box" id="p-ai" style="display:none"></div>
+    </div>
+
+    <!-- WATCHLIST -->
+    <div class="scr" id="scr-wl">
+      <div class="r">
+        <input id="wl-sym" placeholder="Add a symbol, e.g. INFY.NS" list="stock-list" aria-label="Symbol to watch"/>
+        <button class="btn p" id="wl-add-btn"><i class="ti ti-plus" aria-hidden="true"></i> Add</button>
+        <button class="btn" id="wl-refresh-btn"><i class="ti ti-refresh" aria-hidden="true"></i> Refresh</button>
+      </div>
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr><th>Symbol</th><th>Price</th><th>Day</th><th>Past year</th><th>From 1-year high</th><th>Above 1-year low</th><th></th></tr></thead>
+          <tbody id="wl-body"></tbody>
+        </table>
+      </div>
+      <div class="hm-src" id="wl-src" style="margin-top:6px"></div>
+      <div class="ic" style="margin-top:10px"><div class="ict">Compare two</div>
+        <div class="r">
+          <input id="cmp-a" value="TCS.NS" list="stock-list" aria-label="First symbol"/>
+          <input id="cmp-b" value="INFY.NS" list="stock-list" aria-label="Second symbol"/>
+          <select id="cmp-per" aria-label="Period"><option value="1y" selected>1 year</option><option value="2y">2 years</option><option value="5y">5 years</option></select>
+          <button class="btn p" id="cmp-btn"><i class="ti ti-arrows-left-right" aria-hidden="true"></i> Compare</button>
+        </div>
+        <div class="load" id="cmp-load" style="display:none">Loading...</div>
+        <div class="err" id="cmp-err" style="display:none"></div>
+        <div id="cmp-main" style="display:none">
+          <div class="cw" style="height:200px"><canvas id="cmp-c" role="img" aria-label="Relative performance of the two symbols, both starting at 100">Comparison chart</canvas></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th id="cmp-ha"></th><th id="cmp-hb"></th></tr></thead><tbody id="cmp-body"></tbody></table></div>
+          <div class="note" id="cmp-note"></div>
+        </div>
+      </div>
     </div>
 
     <!-- SCREENER -->
