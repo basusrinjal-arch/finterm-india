@@ -12,7 +12,7 @@ A live financial terminal for Indian equity markets, built from scratch with van
 - **Options** — Black-Scholes options pricer for NIFTY and BANKNIFTY with live Greeks (Delta, Gamma, Theta, Vega), using the RBI repo rate as the risk-free rate and NSE-style strike spacing
 - **Macro** — RBI repo rate, CPI, GDP, FII/DII flows, G-Sec yields, INR/USD, India VIX
 - **Earnings** — upcoming quarterly results calendar with EPS estimates
-- **Heatmap** — sector, NIFTY 50, Indian indices, and global market views
+- **Heatmap** — live day changes for sector, NIFTY 50, Indian indices, and global market views (any tile whose live price can't be loaded shows an example value marked "sample")
 - **News** — curated headlines with sentiment tagging
 - **Alerts** — price alerts checked against live quotes (every 30s while NSE is open, every 10 min when closed), saved in the browser, with a browser notification when one triggers. Alerts never trigger on simulated prices.
 - **Backtest** — SMA crossover, RSI, Bollinger bounce, MACD crossover, and buy & hold strategies with Sharpe ratio and max drawdown. Signals fill at the next session's open (no same-bar look-ahead), costs are charged per side (default 15 bp, editable), prices are dividend-adjusted, Sharpe is in excess of the RBI repo rate, and the buy-and-hold comparison pays the same costs. Trades export to CSV.
@@ -86,7 +86,7 @@ GitHub Pages only serves static files, so the proxy needs a separate host that c
 
 For a hard ceiling, set a monthly spend limit for the key in the Anthropic Console.
 
-Until this is deployed, the AI buttons show an honest "AI unavailable" message rather than failing silently or exposing a key — the rest of the terminal (live data, technical analysis, forecasting, options pricing, backtesting) works fully without it.
+Until this is deployed (or while its API key isn't working), the AI buttons tell visitors that AI analysis is coming soon, with the technical reason logged to the browser console, rather than failing silently or exposing a key — the rest of the terminal (live data, technical analysis, forecasting, options pricing, backtesting) works fully without it.
 
 ## Running locally
 
