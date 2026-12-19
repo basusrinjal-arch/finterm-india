@@ -1618,6 +1618,39 @@ function exportPortCSV() {
   downloadCSV('finterm-portfolio-' + istDateStamp() + '.csv', rows);
 }
 
+// ---------- BACKUP + RESTORE ----------
+// Everything this site saves lives in this browser's localStorage, so clearing site
+// data loses it. A backup is one JSON file with the transactions, alerts and watchlist.
+
+function downloadBackup() {
+  var data = makeBackup({ txns: txns, alerts: alerts, watch: watch }, new Date().toISOString());
+  var blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'finterm-backup-' + istDateStamp() + '.json';
+  document.body.appendChild(a); a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  pMsg('Backup saved: ' + txns.length + ' transactions, ' + alerts.length + ' alerts and ' + watch.length + ' watchlist symbols. Keep the file somewhere safe; Restore loads it back.');
+}
+function restoreBackup(file) {
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) { pMsg('That file is too large to be a FINTERM INDIA backup.'); return; }
+  var reader = new FileReader();
+  reader.onload = function () {
+    var b;
+    try { b = readBackup(JSON.parse(String(reader.result))); }
+    catch (e) { pMsg('Not restored. ' + (e instanceof SyntaxError ? 'The file is not valid JSON.' : e.message)); return; }
+    var what = b.txns.length + ' transactions, ' + b.alerts.length + ' alerts and ' + b.watch.length + ' watchlist symbols';
+    if (!confirm('Replace everything saved in this browser (' + txns.length + ' transactions, ' + alerts.length + ' alerts, ' + watch.length + ' watchlist symbols) with this backup (' + what + ')?')) return;
+    txns = b.txns; alerts = b.alerts; watch = b.watch;
+    wlUpdated = 0; // so the Watchlist tab fetches prices for restored symbols when next opened
+    saveAlerts(); saveWatch(); portChanged(); renderAlerts(); renderWatch();
+    pMsg('Restored ' + what + '.' + (b.dropped ? ' ' + b.dropped + ' invalid entr' + (b.dropped === 1 ? 'y was' : 'ies were') + ' skipped.' : ''));
+    refreshP(); lastAlertCheck = 0; checkAlerts();
+  };
+  reader.onerror = function () { pMsg('Could not read that file.'); };
+  reader.readAsText(file);
+}
+
 function exportBtCSV() {
   if (!btResult || !btResult.fills) { alert('Run a backtest first.'); return; }
   var r = btResult, c = r.costBps / 10000;
@@ -1880,6 +1913,9 @@ document.addEventListener('DOMContentLoaded', function () {
   $('p-risk-btn').addEventListener('click', doRisk);
   $('p-stress-btn').addEventListener('click', doStress);
   $('pl-run-btn').addEventListener('click', doPlan);
+  $('p-backup-btn').addEventListener('click', downloadBackup);
+  $('p-restore-btn').addEventListener('click', function () { $('p-restore-file').value = ''; $('p-restore-file').click(); });
+  $('p-restore-file').addEventListener('change', function () { restoreBackup(this.files && this.files[0]); });
   $('p-csv-btn').addEventListener('click', exportPortCSV);
   $('bt-csv-btn').addEventListener('click', exportBtCSV);
   $('sc-run-btn').addEventListener('click', doSc);

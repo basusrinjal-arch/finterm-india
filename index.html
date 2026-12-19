@@ -314,6 +314,9 @@
         <button class="btn" id="p-risk-btn"><i class="ti ti-chart-dots" aria-hidden="true"></i> Risk &amp; allocation</button>
         <button class="btn" id="p-stress-btn" title="What today's holdings would have lost in past Indian sell-offs"><i class="ti ti-trending-down" aria-hidden="true"></i> Stress test</button>
         <button class="btn" id="p-csv-btn"><i class="ti ti-download" aria-hidden="true"></i> Export CSV</button>
+        <button class="btn" id="p-backup-btn" title="Save your transactions, alerts and watchlist to a file"><i class="ti ti-database-export" aria-hidden="true"></i> Back up</button>
+        <button class="btn" id="p-restore-btn" title="Load a backup file, replacing what is saved in this browser"><i class="ti ti-database-import" aria-hidden="true"></i> Restore</button>
+        <input type="file" id="p-restore-file" accept=".json,application/json" style="display:none" aria-label="Backup file"/>
       </div>
       <div class="load" id="p-risk-load" style="display:none"></div>
       <div class="err" id="p-risk-err" style="display:none"></div>
@@ -342,7 +345,7 @@
         <div class="ic"><div class="ict">Each holding</div><div class="tbl-wrap" id="p-st-each"></div></div>
         <div class="note" id="p-stress-note"></div>
       </div>
-      <div class="note">Enter each buy and sale with its date; holdings, average cost and realised P&amp;L follow from them, first in first out. Include brokerage in the price if you want it counted. XIRR is your annual return allowing for when money went in and came out, with today's value as the last cash flow. Mutual funds are valued at AMFI's latest NAV (via mfapi.in). Everything is saved in this browser only (localStorage); nothing is sent to a server. SIM marks a price that came from simulated data because the live quote failed.</div>
+      <div class="note">Enter each buy and sale with its date; holdings, average cost and realised P&amp;L follow from them, first in first out. Include brokerage in the price if you want it counted. XIRR is your annual return allowing for when money went in and came out, with today's value as the last cash flow. Mutual funds are valued at AMFI's latest NAV (via mfapi.in). Everything is saved in this browser only (localStorage); nothing is sent to a server, and clearing site data deletes it, so use Back up to keep a copy in a file. SIM marks a price that came from simulated data because the live quote failed.</div>
       <button class="xbtn" style="margin-top:9px" id="p-ai-btn">Ask AI to analyze my portfolio</button>
       <div class="ai-box" id="p-ai" style="display:none"></div>
     </div>
