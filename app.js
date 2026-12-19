@@ -1522,14 +1522,14 @@ function finishStress(held, hists, bench, fail) {
   var results = scen.map(function (s) { return stressEstimate(items, s); });
   $('p-st-body').innerHTML = scen.map(function (s, k) {
     var r = results[k], how = [];
-    if (r.actual) how.push(r.actual + ' own price' + (r.actual > 1 ? 's' : ''));
-    if (r.est) how.push(r.est + ' beta estimate' + (r.est > 1 ? 's' : ''));
+    if (r.actual) how.push(r.actual + ' actual');
+    if (r.est) how.push(r.est + ' by beta*');
     var left = held.length - r.actual - r.est;
     if (left) how.push(left + ' left out');
     return '<tr><td style="font-weight:700">' + escapeHTML(s.name) + '<div style="font-size:9px;color:#8892a4;font-weight:400">' + escapeHTML(s.peakDate) + ' to ' + escapeHTML(s.troughDate) + '</div></td>'
       + '<td class="dn">' + pct(s.fall) + '</td>'
       + (r.pct == null ? '<td>--</td><td>--</td>' : '<td class="' + (r.pct >= 0 ? 'up' : 'dn') + '">' + pct(r.pct) + '</td><td class="' + (r.change >= 0 ? 'up' : 'dn') + '">' + signedIN(r.change) + '</td>')
-      + '<td style="color:#8892a4">' + escapeHTML(how.join(', ')) + '</td></tr>';
+      + '<td style="color:#8892a4;white-space:normal">' + escapeHTML(how.join(', ')) + '</td></tr>';
   }).join('');
   var t = '<table class="tbl"><thead><tr><th>Holding</th><th>Beta (1 year)</th>' + scen.map(function (s) { return '<th>' + escapeHTML(s.name.replace(/^(\d{4}(-\d{2})?) .*$/, '$1')) + '</th>'; }).join('') + '</tr></thead><tbody>';
   held.forEach(function (p, i) {
