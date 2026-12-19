@@ -214,6 +214,157 @@
       '"a,b","say ""hi""",-12.5,"\'=HYPERLINK(""x"")",-3,\r\n');
   });
 
+  // ---------- transactions + XIRR ----------
+  test('FIFO: holdings, average cost of what is left, realised profit', function () {
+    var t = L.sanitizeTxns([
+      { id: 1, sym: 'tcs.ns', side: 'buy', qty: 10, price: 100, date: '2024-01-10' },
+      { id: 2, sym: 'TCS.NS', side: 'buy', qty: 10, price: 200, date: '2024-06-10' },
+      { id: 3, sym: 'TCS.NS', side: 'sell', qty: 15, price: 300, date: '2025-01-10' }
+    ]);
+    var b = L.buildHoldings(t);
+    eq(b.errors.length, 0); eq(b.holdings.length, 1);
+    eq(b.holdings[0].qty, 5); near(b.holdings[0].cost, 200, 1e-9, 'oldest lot sold first');
+    near(b.realised, 15 * 300 - (10 * 100 + 5 * 200), 1e-9);
+  });
+  test('a sale larger than the holding is refused, and a full sale closes it', function () {
+    var b = L.buildHoldings(L.sanitizeTxns([
+      { sym: 'A.NS', side: 'buy', qty: 2, price: 10, date: '2024-01-01' },
+      { sym: 'A.NS', side: 'sell', qty: 3, price: 12, date: '2024-02-01' },
+      { sym: 'B.NS', side: 'sell', qty: 1, price: 5, date: '2023-01-01' },
+      { sym: 'B.NS', side: 'buy', qty: 1, price: 4, date: '2023-06-01' },
+      { sym: 'C.NS', side: 'buy', qty: 1, price: 4, date: '2023-06-01' },
+      { sym: 'C.NS', side: 'sell', qty: 1, price: 6, date: '2023-07-01' }
+    ]));
+    eq(b.errors.length, 2, 'oversell and sell-before-buy');
+    eq(b.holdings.map(function (h) { return h.sym; }).sort().join(), 'A.NS,B.NS');
+    near(b.realised, 2, 1e-9);
+  });
+  test('transactions are validated; old positions become undated buys', function () {
+    var t = L.sanitizeTxns([{ id: 5, sym: '122639', typ: 'mf', side: 'buy', qty: 1.5, price: 80, date: '2024-02-30', name: 'Fund' },
+      { id: 5, sym: '<x>', side: 'buy', qty: 1, price: 1 }, { sym: 'TCS.NS', side: 'hold', qty: 1, price: 1 },
+      { sym: 'TCS.NS', side: 'buy', qty: 1, price: 1 }]);
+    eq(t.length, 2); eq(t[0].date, null, 'impossible date dropped'); eq(t[0].name, 'Fund'); eq(t[1].id, 6, 'missing id assigned');
+    var legacy = L.legacyToTxns([{ sym: 'INFY.NS', qty: 3, cost: 1500, typ: 'stock' }]);
+    eq(legacy[0].side, 'buy'); eq(legacy[0].price, 1500); eq(legacy[0].date, null);
+  });
+  test('XIRR matches known answers', function () {
+    near(L.xirr([{ date: '2021-01-01', amt: -1000 }, { date: '2022-01-01', amt: 1100 }]), 0.10, 1e-9);
+    near(L.xirr([{ date: '2021-01-01', amt: -1000 }, { date: '2022-01-01', amt: 800 }]), -0.20, 1e-9);
+    // two buys a year apart, worth 2310 two years after the first: 10% a year on both
+    near(L.xirr([{ date: '2021-01-01', amt: -1000 }, { date: '2022-01-01', amt: -1000 }, { date: '2023-01-01', amt: 1210 + 1100 }]), 0.10, 1e-6);
+    eq(L.xirr([{ date: '2021-01-01', amt: -1000 }]), null);
+    eq(L.xirr([{ date: '2021-01-01', amt: -1000 }, { date: '2021-01-01', amt: 1000 }]), null);
+  });
+  test('XIRR cash flows need dates and prices', function () {
+    var tx = [{ side: 'buy', qty: 1, price: 100, date: '2024-01-01' }];
+    eq(L.portfolioCashflows(tx, [{ qty: 1, price: null }], '2025-01-01').reason, 'prices');
+    eq(L.portfolioCashflows([{ side: 'buy', qty: 1, price: 100, date: null }], [], '2025-01-01').reason, 'undated');
+    var cf = L.portfolioCashflows(tx, [{ qty: 1, price: 110 }], '2025-01-01');
+    eq(cf.flows.length, 2); near(cf.years, 366 / 365, 1e-9);
+  });
+
+  // ---------- mutual funds ----------
+  test('mfapi NAV history is parsed oldest first', function () {
+    var m = L.parseMfapi({ meta: { scheme_name: 'X Fund - Direct - Growth', scheme_code: 122639 },
+      data: [{ date: '18-12-2026', nav: '90.50' }, { date: '17-12-2026', nav: '90.00' }, { date: 'bad', nav: '1' }, { date: '16-12-2026', nav: 'NaN' }] });
+    eq(m.dates.join(), '2026-12-17,2026-12-18'); eq(m.prices[1], 90.5); eq(m.code, '122639');
+    eq(L.parseMfapi({ status: 'error' }), null);
+    ok(L.isMfCode('122639') && !L.isMfCode('TCS.NS'));
+  });
+
+  // ---------- indicator alerts ----------
+  test('indicator alerts read RSI, moving averages and volume', function () {
+    var down = ramp(40, 200, -2), up = ramp(250, 100, 1);
+    ok(L.indicatorReading('rsi_below', 30, { prices: down }).state, 'steady fall: RSI under 30');
+    ok(!L.indicatorReading('rsi_above', 70, { prices: down }).state);
+    ok(L.indicatorReading('ma_up', 200, { prices: up }).state, 'rising price is above its 200-day average');
+    eq(L.indicatorReading('ma_up', 200, { prices: down }), null, 'not enough history');
+    var vols = []; for (var i = 0; i < 25; i++) vols.push(1000); vols[24] = 2500;
+    var v = L.indicatorReading('vol_spike', 2, { prices: ramp(25, 100, 1), volumes: vols });
+    near(v.value, 2.5, 1e-9); ok(v.state);
+  });
+  test('crossing alerts arm first, then fire; level alerts fire at once', function () {
+    var a = { cond: 'ma_up', armed: false };
+    eq(L.stepAlert(a, true).fire, false, 'already above: does not fire');
+    var s = L.stepAlert(a, false); eq(s.armed, true);
+    a.armed = true; eq(L.stepAlert(a, true).fire, true, 'crossed');
+    eq(L.stepAlert({ cond: 'rsi_below' }, true).fire, true);
+    ok(L.alertValueOk('rsi_below', 30) && !L.alertValueOk('rsi_below', 120) && !L.alertValueOk('ma_up', 500) && !L.alertValueOk('vol_spike', 1));
+    var kept = L.sanitizeAlerts([{ id: 1, sym: 'TCS.NS', cond: 'ma_down', val: 50, armed: true }, { id: 2, sym: 'TCS.NS', cond: 'rsi_above', val: 0 }]);
+    eq(kept.length, 1); eq(kept[0].armed, true);
+  });
+
+  // ---------- walk-forward ----------
+  test('default strategy settings give the same signals as before', function () {
+    var closes = ramp(60, 200, -1).concat(ramp(60, 141, 2));
+    eq(JSON.stringify(L.strategySignals(closes, 'sma_cross', { fast: 20, slow: 50 })), JSON.stringify(L.strategySignals(closes, 'sma_cross')));
+    eq(L.strategyParamLabel('rsi_ob'), 'RSI 30/70');
+    L.STRATEGY_GRID.sma_cross.forEach(function (p) { ok(p.fast < p.slow, 'fast below slow'); });
+  });
+  test('walk-forward trades only days after its tuning window', function () {
+    var closes = [];
+    for (var i = 0; i < 700; i++) closes.push(100 + 20 * Math.sin(i / 15) + i * 0.05);
+    var w = L.walkForward(closes, 'sma_cross', 100000, { costBps: 10, train: 252, test: 126 });
+    eq(w.from, 252); eq(w.windows[0].from, 252); eq(w.windows[w.windows.length - 1].to, 699);
+    eq(w.wf.equity.length, 700 - 252); eq(w.bh.equity.length, 700 - 252);
+    ok(w.hindsight.res.ret >= w.def.ret - 1e-9, 'hindsight pick is at least as good as the default on the same days');
+    eq(L.walkForward(closes.slice(0, 300), 'sma_cross', 1e5, {}), null, 'too short');
+    eq(L.walkForward(closes, 'buy_hold', 1e5, {}), null, 'nothing to tune');
+  });
+
+  // ---------- watchlist, comparison ----------
+  test('watchlist stats, sparkline and comparison', function () {
+    var s = L.watchStats([100, 120, null, 90, 108]);
+    near(s.fromHi, -0.1, 1e-12); near(s.fromLo, 0.2, 1e-12);
+    eq(L.sparkPoints([1, 2], 10, 10), '0.0,9.0 10.0,1.0');
+    eq(L.sanitizeWatch(['tcs.ns', 'TCS.NS', '<b>', 'INFY.NS']).join(), 'TCS.NS,INFY.NS');
+    var c = L.compareStats([100, 110, 99, 121], [50, 55, 49.5, 60.5]);
+    near(c.a.ret, 0.21, 1e-12); near(c.corr, 1, 1e-9); near(c.a.dd, 0.1, 1e-12);
+  });
+
+  // ---------- planner ----------
+  test('SIP: required amount reaches the goal exactly', function () {
+    var need = L.sipRequired(1e6, 10, 0.12, 50000, 0.1);
+    near(L.sipPath(need, 120, 0.12, 0.1, 50000).pop(), 1e6, 1e-6);
+    eq(L.sipRequired(1e5, 10, 0.12, 1e5, 0), 0, 'savings already enough');
+    near(L.sipPath(1000, 12, 0, 0, 0).pop(), 12000, 1e-9, 'zero return: just the deposits');
+  });
+  test('goal simulation is repeatable and centred on the expected return', function () {
+    var o = { monthly: 0, existing: 1e5, years: 10, mean: 0.10, vol: 0.15, paths: 4000, seed: 7 };
+    var a = L.goalSimulation(o), b = L.goalSimulation(o);
+    eq(a[100], b[100], 'same seed, same answer');
+    var avg = a.reduce(function (s, x) { return s + x; }, 0) / a.length;
+    near(avg / (1e5 * Math.pow(1.1, 10)), 1, 0.05, 'mean outcome near 10% a year');
+    near(L.percentile([1, 2, 3, 4], 0.5), 2.5, 1e-12);
+  });
+
+  // ---------- stress test ----------
+  test('stress test: worst fall, actual moves, beta fallback', function () {
+    var d = ['2020-01-01', '2020-01-02', '2020-01-03', '2020-01-06', '2020-01-07'];
+    var f = L.worstFall(d, [100, 120, 90, 60, 80], '2020-01-01', '2020-12-31');
+    near(f.fall, -0.5, 1e-12); eq(f.peakDate, '2020-01-02'); eq(f.troughDate, '2020-01-06');
+    var r = L.stressEstimate([
+      { value: 1000, hist: { dates: d, prices: [10, 10, 9, 8, 9] }, beta: 1 },
+      { value: 1000, hist: null, beta: 0.5 },
+      { value: 1000, hist: null, beta: null }
+    ], f);
+    near(r.per[0].move, -0.2, 1e-12); eq(r.per[0].how, 'actual'); near(r.per[1].move, -0.25, 1e-12);
+    eq(r.per[2].move, null); near(r.pct, -0.225, 1e-12); eq(r.actual, 1); eq(r.est, 1);
+    eq(L.valueOnOrBefore(d, [1, 2, 3, 4, 5], '2020-03-01', 7), null, 'too far from the last price');
+  });
+
+  // ---------- backup ----------
+  test('backup round trip, and bad files are rejected with a reason', function () {
+    var data = { txns: L.sanitizeTxns([{ sym: 'TCS.NS', side: 'buy', qty: 1, price: 10, date: '2024-01-01' }]),
+      alerts: L.sanitizeAlerts([{ id: 1, sym: 'TCS.NS', cond: 'above', val: 5 }]), watch: ['INFY.NS'] };
+    var back = L.readBackup(JSON.parse(JSON.stringify(L.makeBackup(data, '2026-12-19T00:00:00Z'))));
+    eq(back.txns.length, 1); eq(back.alerts.length, 1); eq(back.watch[0], 'INFY.NS'); eq(back.dropped, 0);
+    function msg(o) { try { L.readBackup(o); return ''; } catch (e) { return e.message; } }
+    ok(/not a FINTERM/.test(msg({ hello: 1 })));
+    ok(/version/.test(msg({ app: 'finterm-india', version: 9 })));
+    ok(/sale of 1 on 2024-01-01 is more than the 0 held/.test(msg({ app: 'finterm-india', version: 1, transactions: [{ sym: 'A.NS', side: 'sell', qty: 1, price: 1, date: '2024-01-01' }] })));
+  });
+
   // ---------- day change ----------
   test('day change: rupee and % always agree, never measured from range start', function () {
     // Yahoo's real shape for TMPV.NS: percent only, chartPreviousClose three months back

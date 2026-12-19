@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FINTERM INDIA — NSE/BSE Financial Terminal</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -33,7 +33,9 @@
         <button class="tab" data-tab="al">Alerts</button>
         <button class="tab" data-tab="bt">Backtest</button>
         <button class="tab" data-tab="port">Portfolio</button>
+        <button class="tab" data-tab="wl">Watchlist</button>
         <button class="tab" data-tab="sc">Screener</button>
+        <button class="tab" data-tab="plan">Planner</button>
       </div>
     </div>
   </div>
@@ -207,13 +209,18 @@
     <!-- ALERTS -->
     <div class="scr" id="scr-al">
       <div class="r">
-        <input id="al-sym" placeholder="Symbol" style="width:90px"/>
-        <select id="al-cond"><option value="above">Price above</option><option value="below">Price below</option></select>
-        <input id="al-val" placeholder="Value" type="number" style="width:80px"/>
+        <input id="al-sym" placeholder="Symbol" style="width:90px" list="stock-list"/>
+        <select id="al-cond" aria-label="Condition">
+          <option value="above">Price above</option><option value="below">Price below</option>
+          <option value="rsi_below">RSI (14) below</option><option value="rsi_above">RSI (14) above</option>
+          <option value="ma_up">Price crosses above its moving average (days)</option><option value="ma_down">Price crosses below its moving average (days)</option>
+          <option value="vol_spike">Volume at least this many times its 20-day average</option>
+        </select>
+        <input id="al-val" placeholder="Price" type="number" step="any" style="width:80px" aria-label="Alert value"/>
         <button class="btn p" id="al-add-btn"><i class="ti ti-bell" aria-hidden="true"></i> Add alert</button>
       </div>
       <div id="al-list"></div>
-      <div class="note">Alerts check live quotes every 30 seconds while NSE is open (every 10 minutes when closed) and only trigger on live prices, never simulated ones. They are saved in this browser and survive a reload. Allow notifications to be told when one triggers; this tab has to stay open.</div>
+      <div class="note">Alerts check live quotes every 30 seconds while NSE is open (every 10 minutes when closed) and only trigger on live data, never simulated. RSI, moving-average and volume alerts use daily prices refreshed every 10 minutes, with today's session as the latest bar, so today's volume is the volume so far. A crossing alert only fires after it has seen the price on the other side of the average first. Alerts are saved in this browser and survive a reload. Allow notifications to be told when one triggers; this tab has to stay open.</div>
     </div>
 
     <!-- BACKTEST -->
@@ -231,6 +238,7 @@
         <input id="bt-capital" placeholder="Capital" type="number" value="100000" style="width:90px"/>
         <input id="bt-cost" placeholder="Cost bp/side" type="number" value="15" min="0" max="500" step="1" style="width:70px" title="Trading cost in basis points per side: about 10bp STT on delivery trades plus stamp duty, exchange fees and slippage" aria-label="Trading cost, basis points per side"/>
         <button class="btn p" id="bt-run-btn"><i class="ti ti-player-play" aria-hidden="true"></i> Run</button>
+        <button class="btn" id="bt-wf-btn" title="Re-tune the strategy on each past year and trade it only on the months after"><i class="ti ti-arrows-shuffle" aria-hidden="true"></i> Walk-forward</button>
       </div>
       <div class="load" id="bt-load" style="display:none">Running backtest...</div>
       <div class="err" id="bt-err" style="display:none"></div>
@@ -252,34 +260,63 @@
         <button class="xbtn" id="bt-ai-btn">Ask AI to interpret these backtest results</button>
         <div class="ai-box" id="bt-ai" style="display:none"></div>
       </div>
+      <div class="load" id="bt-wf-load" style="display:none">Running walk-forward test...</div>
+      <div class="err" id="bt-wf-err" style="display:none"></div>
+      <div id="bt-wf" style="display:none;margin-top:10px">
+        <div class="ic"><div class="ict" id="bt-wf-title">Walk-forward test</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Over the same unseen days</th><th>Return</th><th>Worst fall</th><th>Sharpe</th><th>Trades</th></tr></thead><tbody id="bt-wf-sum"></tbody></table></div>
+        </div>
+        <div class="cw" style="height:200px"><canvas id="bt-wf-c" role="img" aria-label="Walk-forward equity curves">Walk-forward chart</canvas></div>
+        <div class="ic"><div class="ict">Setting chosen for each window</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Traded from</th><th>to</th><th>Setting picked</th><th>Its return in the year before</th><th>Return in the window</th></tr></thead><tbody id="bt-wf-win"></tbody></table></div>
+        </div>
+        <div class="note" id="bt-wf-note"></div>
+      </div>
     </div>
 
     <!-- PORTFOLIO -->
     <div class="scr" id="scr-port">
       <div class="r">
-        <input id="p-sym" placeholder="Symbol e.g. TCS.NS" style="width:130px" list="stock-list"/>
-        <input id="p-qty" placeholder="Qty" type="number" style="width:60px"/>
-        <input id="p-cost" placeholder="Avg price" type="number" style="width:85px"/>
-        <select id="p-type" style="width:90px"><option value="stock">Stock</option><option value="etf">ETF</option><option value="bond">G-Sec</option></select>
+        <select id="p-type" style="width:105px" aria-label="Asset type"><option value="stock">Stock</option><option value="etf">ETF</option><option value="bond">G-Sec</option><option value="mf">Mutual fund</option></select>
+        <input id="p-sym" placeholder="Symbol e.g. TCS.NS" style="width:170px" list="stock-list" aria-label="Symbol or fund"/>
+        <select id="p-side" style="width:68px" aria-label="Buy or sell"><option value="buy">Buy</option><option value="sell">Sell</option></select>
+        <input id="p-qty" placeholder="Qty" type="number" step="any" min="0" style="width:70px" aria-label="Quantity or units"/>
+        <input id="p-cost" placeholder="Price" type="number" step="any" min="0" style="width:85px" aria-label="Price per share or NAV"/>
+        <input id="p-date" type="date" style="width:132px" aria-label="Trade date"/>
         <button class="btn p" id="p-add-btn"><i class="ti ti-plus" aria-hidden="true"></i> Add</button>
         <button class="btn" id="p-refresh-btn"><i class="ti ti-refresh" aria-hidden="true"></i> Refresh</button>
       </div>
+      <datalist id="mf-list"></datalist>
+      <div class="note" id="p-msg" style="display:none;margin-bottom:8px"></div>
       <div class="kg">
         <div class="kc"><div class="kl">Total value</div><div class="kv" id="p-tv">Rs 0</div></div>
-        <div class="kc"><div class="kl">Total P&amp;L</div><div class="kv" id="p-pnl">--</div><div class="ks" id="p-pnlp">--</div></div>
+        <div class="kc"><div class="kl">Unrealised P&amp;L</div><div class="kv" id="p-pnl">--</div><div class="ks" id="p-pnlp">--</div></div>
         <div class="kc"><div class="kl">Day change</div><div class="kv" id="p-day">--</div></div>
-        <div class="kc"><div class="kl">Positions</div><div class="kv" id="p-cnt">0</div></div>
+        <div class="kc"><div class="kl">Holdings</div><div class="kv" id="p-cnt">0</div></div>
+      </div>
+      <div class="kg3">
+        <div class="kc"><div class="kl">Realised P&amp;L</div><div class="kv" id="p-real">--</div><div class="ks">from sales, first in first out</div></div>
+        <div class="kc"><div class="kl">XIRR (annual return)</div><div class="kv" id="p-xirr">--</div><div class="ks" id="p-xirr-note"></div></div>
+        <div class="kc"><div class="kl">Invested in holdings</div><div class="kv" id="p-inv">--</div></div>
       </div>
       <div class="tbl-wrap">
         <table class="tbl">
-          <thead><tr><th>Symbol</th><th>Type</th><th>Qty</th><th>Price</th><th>Value</th><th>P&L</th><th>P&L%</th><th></th></tr></thead>
+          <thead><tr><th>Holding</th><th>Type</th><th>Qty</th><th>Avg cost</th><th>Price</th><th>Value</th><th>P&L</th><th>P&L%</th><th></th></tr></thead>
           <tbody id="p-body"></tbody>
         </table>
       </div>
+      <details class="ic" id="p-tx-wrap" style="margin-top:9px">
+        <summary class="ict" id="p-tx-sum" style="cursor:pointer">Transactions</summary>
+        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Side</th><th>Holding</th><th>Qty</th><th>Price</th><th>Value</th><th></th></tr></thead><tbody id="p-tx-body"></tbody></table></div>
+      </details>
       <div id="p-cw" style="display:none;margin-top:9px"><div class="cw" style="height:160px"><canvas id="p-d" role="img" aria-label="Portfolio allocation donut">Allocation</canvas></div></div>
       <div class="r" style="margin-top:9px">
         <button class="btn" id="p-risk-btn"><i class="ti ti-chart-dots" aria-hidden="true"></i> Risk &amp; allocation</button>
+        <button class="btn" id="p-stress-btn" title="What today's holdings would have lost in past Indian sell-offs"><i class="ti ti-trending-down" aria-hidden="true"></i> Stress test</button>
         <button class="btn" id="p-csv-btn"><i class="ti ti-download" aria-hidden="true"></i> Export CSV</button>
+        <button class="btn" id="p-backup-btn" title="Save your transactions, alerts and watchlist to a file"><i class="ti ti-database-export" aria-hidden="true"></i> Back up</button>
+        <button class="btn" id="p-restore-btn" title="Load a backup file, replacing what is saved in this browser"><i class="ti ti-database-import" aria-hidden="true"></i> Restore</button>
+        <input type="file" id="p-restore-file" accept=".json,application/json" style="display:none" aria-label="Backup file"/>
       </div>
       <div class="load" id="p-risk-load" style="display:none"></div>
       <div class="err" id="p-risk-err" style="display:none"></div>
@@ -299,9 +336,49 @@
         </div>
         <div class="note" id="p-risk-note"></div>
       </div>
-      <div class="note">Positions are saved in this browser only (localStorage) and survive a reload; nothing is sent to a server. SIM marks a price that came from simulated data because the live quote failed.</div>
+      <div class="load" id="p-stress-load" style="display:none"></div>
+      <div class="err" id="p-stress-err" style="display:none"></div>
+      <div id="p-stress" style="display:none">
+        <div class="ic"><div class="ict">Stress test: today's holdings in past sell-offs</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Sell-off</th><th>Nifty 50 fall</th><th>Your holdings</th><th>Loss on today's value</th><th>Holdings measured</th></tr></thead><tbody id="p-st-body"></tbody></table></div>
+        </div>
+        <div class="ic"><div class="ict">Each holding</div><div class="tbl-wrap" id="p-st-each"></div></div>
+        <div class="note" id="p-stress-note"></div>
+      </div>
+      <div class="note">Enter each buy and sale with its date; holdings, average cost and realised P&amp;L follow from them, first in first out. Include brokerage in the price if you want it counted. XIRR is your annual return allowing for when money went in and came out, with today's value as the last cash flow. Mutual funds are valued at AMFI's latest NAV (via mfapi.in). Everything is saved in this browser only (localStorage); nothing is sent to a server, and clearing site data deletes it, so use Back up to keep a copy in a file. SIM marks a price that came from simulated data because the live quote failed.</div>
       <button class="xbtn" style="margin-top:9px" id="p-ai-btn">Ask AI to analyze my portfolio</button>
       <div class="ai-box" id="p-ai" style="display:none"></div>
+    </div>
+
+    <!-- WATCHLIST -->
+    <div class="scr" id="scr-wl">
+      <div class="r">
+        <input id="wl-sym" placeholder="Add a symbol, e.g. INFY.NS" list="stock-list" aria-label="Symbol to watch"/>
+        <button class="btn p" id="wl-add-btn"><i class="ti ti-plus" aria-hidden="true"></i> Add</button>
+        <button class="btn" id="wl-refresh-btn"><i class="ti ti-refresh" aria-hidden="true"></i> Refresh</button>
+      </div>
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr><th>Symbol</th><th>Price</th><th>Day</th><th>Past year</th><th>From 1-year high</th><th>Above 1-year low</th><th></th></tr></thead>
+          <tbody id="wl-body"></tbody>
+        </table>
+      </div>
+      <div class="hm-src" id="wl-src" style="margin-top:6px"></div>
+      <div class="ic" style="margin-top:10px"><div class="ict">Compare two</div>
+        <div class="r">
+          <input id="cmp-a" value="TCS.NS" list="stock-list" aria-label="First symbol"/>
+          <input id="cmp-b" value="INFY.NS" list="stock-list" aria-label="Second symbol"/>
+          <select id="cmp-per" aria-label="Period"><option value="1y" selected>1 year</option><option value="2y">2 years</option><option value="5y">5 years</option></select>
+          <button class="btn p" id="cmp-btn"><i class="ti ti-arrows-left-right" aria-hidden="true"></i> Compare</button>
+        </div>
+        <div class="load" id="cmp-load" style="display:none">Loading...</div>
+        <div class="err" id="cmp-err" style="display:none"></div>
+        <div id="cmp-main" style="display:none">
+          <div class="cw" style="height:200px"><canvas id="cmp-c" role="img" aria-label="Relative performance of the two symbols, both starting at 100">Comparison chart</canvas></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th></th><th id="cmp-ha"></th><th id="cmp-hb"></th></tr></thead><tbody id="cmp-body"></tbody></table></div>
+          <div class="note" id="cmp-note"></div>
+        </div>
+      </div>
     </div>
 
     <!-- SCREENER -->
@@ -324,6 +401,35 @@
       </div>
       <button class="xbtn" style="margin-top:8px" id="sc-ai-btn">Ask AI to rank results</button>
       <div class="ai-box" id="sc-ai" style="display:none"></div>
+    </div>
+
+    <!-- PLANNER -->
+    <div class="scr" id="scr-plan">
+      <div class="ict" style="margin-bottom:8px">Goal and SIP planner</div>
+      <div class="pg">
+        <label>Goal, in today's rupees<input id="pl-goal" type="number" min="0" step="any" value="5000000"/></label>
+        <label>Years to go<input id="pl-years" type="number" min="1" max="50" step="1" value="15"/></label>
+        <label>Inflation, % a year<input id="pl-infl" type="number" min="0" max="20" step="any" value="6"/></label>
+        <label>Already saved, Rs<input id="pl-have" type="number" min="0" step="any" value="0"/></label>
+        <label>Raise the SIP each year by, %<input id="pl-step" type="number" min="0" max="50" step="any" value="0"/></label>
+        <label>Return, cautious, % a year<input id="pl-lo" type="number" min="-10" max="40" step="any" value="8"/></label>
+        <label>Return, middle, % a year<input id="pl-mid" type="number" min="-10" max="40" step="any" value="11"/></label>
+        <label>Return, hopeful, % a year<input id="pl-hi" type="number" min="-10" max="40" step="any" value="14"/></label>
+        <label>Ups and downs (volatility), % a year<input id="pl-vol" type="number" min="0" max="60" step="any" value="15"/></label>
+      </div>
+      <div class="r" style="margin-top:8px"><button class="btn p" id="pl-run-btn"><i class="ti ti-calculator" aria-hidden="true"></i> Calculate</button></div>
+      <div class="err" id="pl-err" style="display:none"></div>
+      <div id="pl-main" style="display:none">
+        <div class="kg3">
+          <div class="kc"><div class="kl" id="pl-k-lo">Monthly SIP needed</div><div class="kv" id="pl-sip-lo">--</div></div>
+          <div class="kc"><div class="kl" id="pl-k-mid">Monthly SIP needed</div><div class="kv" id="pl-sip-mid">--</div></div>
+          <div class="kc"><div class="kl" id="pl-k-hi">Monthly SIP needed</div><div class="kv" id="pl-sip-hi">--</div></div>
+        </div>
+        <div class="note" id="pl-goal-note" style="margin-bottom:8px"></div>
+        <div class="cw" style="height:210px"><canvas id="pl-c" role="img" aria-label="Savings growth under three return assumptions against the goal">Planner chart</canvas></div>
+        <div class="ic"><div class="ict">With markets that go up and down</div><div id="pl-sim" style="font-size:12px;line-height:1.6"></div></div>
+        <div class="note" id="pl-note"></div>
+      </div>
     </div>
 
   </div>
