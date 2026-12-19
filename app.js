@@ -1622,6 +1622,11 @@ function exportPortCSV() {
 // Everything this site saves lives in this browser's localStorage, so clearing site
 // data loses it. A backup is one JSON file with the transactions, alerts and watchlist.
 
+function countOf(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+// e.g. "3 transactions, 1 alert and 5 watchlist symbols"
+function backupContents(t, a, w, joiner) {
+  return countOf(t.length, 'transaction', 'transactions') + ', ' + countOf(a.length, 'alert', 'alerts') + joiner + countOf(w.length, 'watchlist symbol', 'watchlist symbols');
+}
 function downloadBackup() {
   var data = makeBackup({ txns: txns, alerts: alerts, watch: watch }, new Date().toISOString());
   var blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
@@ -1629,7 +1634,7 @@ function downloadBackup() {
   a.href = URL.createObjectURL(blob); a.download = 'finterm-backup-' + istDateStamp() + '.json';
   document.body.appendChild(a); a.click();
   setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-  pMsg('Backup saved: ' + txns.length + ' transactions, ' + alerts.length + ' alerts and ' + watch.length + ' watchlist symbols. Keep the file somewhere safe; Restore loads it back.');
+  pMsg('Backup saved: ' + backupContents(txns, alerts, watch, ' and ') + '. Keep the file somewhere safe; Restore loads it back.');
 }
 function restoreBackup(file) {
   if (!file) return;
@@ -1639,8 +1644,8 @@ function restoreBackup(file) {
     var b;
     try { b = readBackup(JSON.parse(String(reader.result))); }
     catch (e) { pMsg('Not restored. ' + (e instanceof SyntaxError ? 'The file is not valid JSON.' : e.message)); return; }
-    var what = b.txns.length + ' transactions, ' + b.alerts.length + ' alerts and ' + b.watch.length + ' watchlist symbols';
-    if (!confirm('Replace everything saved in this browser (' + txns.length + ' transactions, ' + alerts.length + ' alerts, ' + watch.length + ' watchlist symbols) with this backup (' + what + ')?')) return;
+    var what = backupContents(b.txns, b.alerts, b.watch, ' and ');
+    if (!confirm('Replace everything saved in this browser (' + backupContents(txns, alerts, watch, ', ') + ') with this backup (' + what + ')?')) return;
     txns = b.txns; alerts = b.alerts; watch = b.watch;
     wlUpdated = 0; // so the Watchlist tab fetches prices for restored symbols when next opened
     saveAlerts(); saveWatch(); portChanged(); renderAlerts(); renderWatch();
