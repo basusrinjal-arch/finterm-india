@@ -144,6 +144,9 @@ body {
 .be { background: #15263d; color: #6FB3F0; }
 .bb { background: #3d2f15; color: #F0C36F; }
 .bm { background: #2c1f3d; color: #C29CF0; }
+.pg { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.pg label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: #8892a4; }
+.pg input { width: 100%; }
 .r input[type="date"] { flex: 0 0 auto; min-width: 128px; }
 .bco { background: #3d1f1f; color: #F09C9C; }
 

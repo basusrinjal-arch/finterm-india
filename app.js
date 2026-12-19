@@ -168,6 +168,29 @@ function fetchQuote(symbol, callback) {
     });
 }
 
+// Daily bars from Yahoo's chart endpoint. Throws if there are none.
+function parseChartHistory(d) {
+  if (!d || !d.chart || !d.chart.result || !d.chart.result.length) throw new Error('no data');
+  var res = d.chart.result[0], ts = res.timestamp || [], qd = res.indicators.quote[0] || {};
+  var rawCloses = qd.close || [], rawOpens = qd.open || [], rawVols = qd.volume || [];
+  var rawAdj = (res.indicators.adjclose && res.indicators.adjclose[0] && res.indicators.adjclose[0].adjclose) || null;
+  // prices: as traded (charts, indicators). adjPrices: dividend-adjusted (backtests,
+  // so strategy and buy-and-hold both include dividends). Rows with no close are
+  // dropped from every array together, so they stay aligned.
+  var prices = [], dates = [], opens = [], adj = [], volumes = [];
+  for (var i = 0; i < rawCloses.length; i++) {
+    if (rawCloses[i] != null) {
+      prices.push(Math.round(rawCloses[i] * 100) / 100);
+      dates.push(new Date(ts[i] * 1000).toISOString().slice(0, 10));
+      opens.push(rawOpens[i] != null ? rawOpens[i] : null);
+      adj.push(rawAdj && rawAdj[i] != null ? rawAdj[i] : rawCloses[i]);
+      volumes.push(rawVols[i] != null ? rawVols[i] : null);
+    }
+  }
+  if (!prices.length) throw new Error('empty series');
+  return { prices: prices, dates: dates, volumes: volumes, opens: opens, adjPrices: adj, adjusted: !!rawAdj, src: 'live' };
+}
+
 function fetchHistory(symbol, rangeKey, callback) {
   if (!LIVE_MODE) {
     var seeded = getSeededHistory(symbol, rangeKey);
@@ -177,28 +200,7 @@ function fetchHistory(symbol, rangeKey, callback) {
     return;
   }
   fetchJSON(YF1 + encodeURIComponent(symbol) + '?interval=1d&range=' + rangeKey + '&includePrePost=false', TTL.history)
-    .then(function (d) {
-      if (!d || !d.chart || !d.chart.result || !d.chart.result.length) throw new Error('no data');
-      var res = d.chart.result[0], ts = res.timestamp || [], qd = res.indicators.quote[0] || {};
-      var rawCloses = qd.close || [], rawOpens = qd.open || [], rawVols = qd.volume || [];
-      var rawAdj = (res.indicators.adjclose && res.indicators.adjclose[0] && res.indicators.adjclose[0].adjclose) || null;
-      // prices: as traded (charts, indicators). adjPrices: dividend-adjusted (backtests,
-      // so strategy and buy-and-hold both include dividends). Rows with no close are
-      // dropped from every array together, so they stay aligned.
-      var prices = [], dates = [], opens = [], adj = [], volumes = [];
-      for (var i = 0; i < rawCloses.length; i++) {
-        if (rawCloses[i] != null) {
-          prices.push(Math.round(rawCloses[i] * 100) / 100);
-          dates.push(new Date(ts[i] * 1000).toISOString().slice(0, 10));
-          opens.push(rawOpens[i] != null ? rawOpens[i] : null);
-          adj.push(rawAdj && rawAdj[i] != null ? rawAdj[i] : rawCloses[i]);
-          volumes.push(rawVols[i] != null ? rawVols[i] : null);
-        }
-      }
-      if (!prices.length) throw new Error('empty series');
-      callback({ prices: prices, dates: dates, volumes: volumes, opens: opens, adjPrices: adj,
-        adjusted: !!rawAdj, src: 'live' }, null);
-    })
+    .then(function (d) { callback(parseChartHistory(d), null); })
     .catch(function (e) {
       console.warn('Live history fetch failed for ' + symbol + ', falling back to seeded data:', e.message);
       var seeded = getSeededHistory(symbol, rangeKey);
@@ -255,6 +257,7 @@ function sw(n) {
   // live data for these tabs is fetched only when someone looks at them
   if (n === 'hm') buildHeatmap();
   if (n === 'wl') openWatch();
+  if (n === 'plan' && $('pl-main').style.display === 'none') doPlan();
 }
 
 // ---------- ANALYSE ----------
@@ -1469,6 +1472,128 @@ function finishRisk(held, hists, bench) {
   $('p-risk').style.display = 'block';
 }
 
+// ---------- STRESS TEST ----------
+// Daily history back to December 2007 for each holding and the Nifty 50, one request
+// each, one at a time. The Nifty's own peak and trough set the dates of each sell-off.
+
+var STRESS_FROM = Math.floor(Date.UTC(2007, 11, 1) / 1000), stressBusy = false;
+function fetchLongHistory(p, cb) {
+  if (p.typ === 'mf') { fetchMfHistory(p.sym, cb); return; }
+  if (!LIVE_MODE) { cb(null, new Error('live mode is off')); return; }
+  var to = Math.floor(Date.now() / 86400000) * 86400; // whole days, so the cache key holds for the day
+  fetchJSON(YF1 + encodeURIComponent(p.sym) + '?interval=1d&period1=' + STRESS_FROM + '&period2=' + to + '&includePrePost=false', TTL.history)
+    .then(function (d) { cb(parseChartHistory(d), null); })
+    .catch(function (e) { cb(null, e); });
+}
+function doStress() {
+  if (stressBusy) return;
+  var held = port.slice(), err = $('p-stress-err'), load = $('p-stress-load');
+  hideStress();
+  function fail(m) { load.style.display = 'none'; err.style.display = 'block'; err.textContent = m; }
+  if (!held.length) { fail('Add at least one holding first.'); return; }
+  if (!LIVE_MODE) { fail('The stress test needs real price history: switch live mode on.'); return; }
+  if (held.some(function (p) { return !(p.price > 0); })) { fail('Waiting for prices: press Refresh, then run the stress test again.'); return; }
+  stressBusy = true;
+  var items = held.concat([{ sym: '^NSEI', typ: 'index' }]), got = [], i = 0;
+  load.style.display = 'block';
+  function next() {
+    if (i >= items.length) {
+      stressBusy = false; load.style.display = 'none';
+      try { finishStress(held, got.slice(0, held.length), got[held.length], fail); }
+      catch (e) { console.error(e); fail('The stress test failed: ' + e.message); }
+      return;
+    }
+    load.textContent = 'Loading daily prices since 2007: ' + (items[i].sym === '^NSEI' ? 'Nifty 50' : dispName(items[i], 30)) + ' (' + (i + 1) + ' of ' + items.length + ')...';
+    fetchLongHistory(items[i], function (h) { got.push(h && h.prices && h.prices.length > 1 ? h : null); i++; next(); });
+  }
+  next();
+}
+function finishStress(held, hists, bench, fail) {
+  if (!bench) { fail('Nifty 50 history could not be loaded, so there is nothing to measure against. Try again in a minute.'); return; }
+  var bser = { dates: bench.dates, prices: bench.adjPrices || bench.prices };
+  var scen = STRESS_WINDOWS.map(function (w) { var f = worstFall(bser.dates, bser.prices, w.from, w.to); return f ? { name: w.name, fall: f.fall, peakDate: f.peakDate, troughDate: f.troughDate } : null; }).filter(Boolean);
+  if (!scen.length) { fail('The Nifty 50 history that loaded does not cover any of the past sell-offs.'); return; }
+  var total = 0;
+  var items = held.map(function (p, i) {
+    var h = hists[i], s = h ? { dates: h.dates, prices: h.adjPrices || h.prices } : null, v = p.qty * p.price;
+    total += v;
+    return { value: v, hist: s, beta: s ? betaAgainst(s, bser, 252) : null };
+  });
+  var results = scen.map(function (s) { return stressEstimate(items, s); });
+  $('p-st-body').innerHTML = scen.map(function (s, k) {
+    var r = results[k], how = [];
+    if (r.actual) how.push(r.actual + ' own price' + (r.actual > 1 ? 's' : ''));
+    if (r.est) how.push(r.est + ' beta estimate' + (r.est > 1 ? 's' : ''));
+    var left = held.length - r.actual - r.est;
+    if (left) how.push(left + ' left out');
+    return '<tr><td style="font-weight:700">' + escapeHTML(s.name) + '<div style="font-size:9px;color:#8892a4;font-weight:400">' + escapeHTML(s.peakDate) + ' to ' + escapeHTML(s.troughDate) + '</div></td>'
+      + '<td class="dn">' + pct(s.fall) + '</td>'
+      + (r.pct == null ? '<td>--</td><td>--</td>' : '<td class="' + (r.pct >= 0 ? 'up' : 'dn') + '">' + pct(r.pct) + '</td><td class="' + (r.change >= 0 ? 'up' : 'dn') + '">' + signedIN(r.change) + '</td>')
+      + '<td style="color:#8892a4">' + escapeHTML(how.join(', ')) + '</td></tr>';
+  }).join('');
+  var t = '<table class="tbl"><thead><tr><th>Holding</th><th>Beta (1 year)</th>' + scen.map(function (s) { return '<th>' + escapeHTML(s.name.replace(/^(\d{4}(-\d{2})?) .*$/, '$1')) + '</th>'; }).join('') + '</tr></thead><tbody>';
+  held.forEach(function (p, i) {
+    t += '<tr><td style="font-weight:700">' + escapeHTML(dispName(p, 22)) + '</td><td>' + (items[i].beta == null ? '--' : f2(items[i].beta)) + '</td>'
+      + results.map(function (r) { var m = r.per[i]; return m.move == null ? '<td>--</td>' : '<td class="' + (m.move >= 0 ? 'up' : 'dn') + '">' + pct(m.move) + (m.how === 'beta' ? '*' : '') + '</td>'; }).join('') + '</tr>';
+  });
+  $('p-st-each').innerHTML = t + '</tbody></table>';
+  var noData = held.filter(function (p, i) { return !items[i].hist; }).map(function (p) { return dispName(p, 20); });
+  $('p-stress-note').textContent = 'For each sell-off, the Nifty 50\'s highest and lowest closes inside the period mark its start and end. '
+    + 'A holding\'s move is its own dividend-adjusted price change between those two days when it was trading then; otherwise it is its beta to the Nifty over the past year times the Nifty\'s fall (marked *). '
+    + 'Beta estimates assume a holding behaves in a crash as it did last year, which often understates the damage, because shares tend to fall together in a sell-off. '
+    + (noData.length ? 'No price history for ' + noData.join(', ') + ', so ' + (noData.length > 1 ? 'they are' : 'it is') + ' left out. ' : '')
+    + 'The loss is applied to today\'s value of ' + fIN(total) + '; "Your holdings" is the fall of the holdings that could be measured. This shows what today\'s holdings would have lost, not what you lost, and past sell-offs are no forecast of the next one.';
+  $('p-stress').style.display = 'block';
+}
+
+// ---------- PLANNER (goal + SIP) ----------
+
+function pctTxt(r) { return (Math.round(r * 1000) / 10) + '%'; }
+function doPlan() {
+  function num(id) { return parseFloat($(id).value); }
+  var goal = num('pl-goal'), years = num('pl-years'), infl = num('pl-infl') / 100, have = num('pl-have'), step = num('pl-step') / 100, vol = num('pl-vol') / 100;
+  var rates = [num('pl-lo'), num('pl-mid'), num('pl-hi')].map(function (x) { return x / 100; });
+  var err = $('pl-err');
+  function fail(m) { $('pl-main').style.display = 'none'; err.style.display = 'block'; err.textContent = m; }
+  err.style.display = 'none';
+  if (!(goal > 0)) { fail('Enter a goal above zero.'); return; }
+  if (!(years >= 1 && years <= 50 && Math.round(years) === years)) { fail('Enter a whole number of years from 1 to 50.'); return; }
+  if (!(infl >= 0 && infl <= 0.2)) { fail('Enter inflation between 0% and 20%.'); return; }
+  if (!(have >= 0)) { fail('Enter how much is already saved (0 if nothing).'); return; }
+  if (!(step >= 0 && step <= 0.5)) { fail('Enter a yearly SIP increase between 0% and 50%.'); return; }
+  if (!rates.every(function (r) { return r >= -0.1 && r <= 0.4; })) { fail('Enter returns between -10% and 40% a year.'); return; }
+  if (!(rates[0] <= rates[1] && rates[1] <= rates[2])) { fail('Put the returns in order: cautious, then middle, then hopeful.'); return; }
+  if (!(vol >= 0 && vol <= 0.6)) { fail('Enter volatility between 0% and 60%.'); return; }
+
+  var months = years * 12, target = goal * Math.pow(1 + infl, years);
+  var sips = rates.map(function (r) { return sipRequired(target, years, r, have, step); });
+  ['lo', 'mid', 'hi'].forEach(function (k, i) {
+    $('pl-k-' + k).textContent = 'Monthly SIP at ' + pctTxt(rates[i]) + ' a year';
+    $('pl-sip-' + k).textContent = sips[i] > 0 ? fIN(Math.ceil(sips[i])) : 'Rs 0: savings suffice';
+  });
+  $('pl-goal-note').textContent = 'Your goal of ' + fIN(goal) + ' in today\'s money will cost ' + fIN(target) + ' in ' + years + ' years if prices rise ' + pctTxt(infl) + ' a year, so that is the target. '
+    + (step > 0 ? 'Each amount is the first year\'s SIP; it then rises ' + pctTxt(step) + ' every year. ' : '')
+    + 'A higher return assumption needs a smaller SIP, but is less likely to come true.';
+
+  var mid = sips[1], labels = [], cols = ['#F87171', '#FF9933', '#4ADE80'];
+  for (var y = 0; y <= years; y++) labels.push(y === 0 ? 'Now' : y + 'y');
+  var ds = rates.map(function (r, i) {
+    var path = sipPath(mid, months, r, step, have);
+    return { label: 'At ' + pctTxt(r) + ' a year', data: labels.map(function (l, y) { return Math.round(path[y * 12]); }), borderColor: cols[i], borderWidth: 1.5, pointRadius: 0, fill: false };
+  });
+  ds.push({ label: 'Target', data: labels.map(function () { return Math.round(target); }), borderColor: '#8892a4', borderWidth: 1, pointRadius: 0, fill: false, borderDash: [5, 3] });
+  dC('pl-c');
+  CH['pl-c'] = new Chart($('pl-c').getContext('2d'), { type: 'line', data: { labels: labels, datasets: ds }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 6 } }, title: { display: true, text: 'Saving ' + fIN(Math.ceil(mid)) + ' a month (the middle figure)', color: '#8892a4', font: { size: 10 } } }, scales: { x: { grid: { display: false }, ticks: { color: '#8892a4', font: { size: 10 }, maxTicksLimit: 11 } }, y: { grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { color: '#8892a4', font: { size: 10 }, callback: function (v) { return fIN(v); } } } } } });
+
+  var sims = goalSimulation({ monthly: mid, years: years, mean: rates[1], vol: vol, existing: have, stepUp: step, paths: 2000, seed: 42 });
+  var hit = sims.filter(function (v) { return v >= target; }).length / sims.length;
+  $('pl-sim').innerHTML = escapeHTML('Investing ' + fIN(Math.ceil(mid)) + ' a month (the middle figure) in 2,000 simulated markets that average ' + pctTxt(rates[1]) + ' a year with ' + pctTxt(vol) + ' volatility, the target of ' + fIN(target) + ' is reached in ')
+    + '<b>' + Math.round(hit * 100) + '%</b>' + escapeHTML(' of them. The middle outcome is ' + fIN(percentile(sims, 0.5)) + '; 1 in 10 ends below ' + fIN(percentile(sims, 0.1)) + ' and 1 in 10 above ' + fIN(percentile(sims, 0.9)) + '.')
+    + (vol > 0 && hit < 0.5 ? escapeHTML(' Even though the average return is exactly the middle one, the goal is reached less than half the time: ups and downs pull the typical outcome below the average.') : '');
+  $('pl-note').textContent = 'Figures are before tax and fund expenses, which reduce returns. The return, inflation and volatility figures are assumptions you can change, not forecasts; equity returns are far less predictable than any of them. SIPs are assumed to go in at the start of each month. An educational calculator, not financial advice.';
+  $('pl-main').style.display = 'block';
+}
+
 // ---------- CSV EXPORT ----------
 
 function downloadCSV(name, rows) {
@@ -1753,6 +1878,8 @@ document.addEventListener('DOMContentLoaded', function () {
   $('p-refresh-btn').addEventListener('click', refreshP);
   $('p-ai-btn').addEventListener('click', doAI_P);
   $('p-risk-btn').addEventListener('click', doRisk);
+  $('p-stress-btn').addEventListener('click', doStress);
+  $('pl-run-btn').addEventListener('click', doPlan);
   $('p-csv-btn').addEventListener('click', exportPortCSV);
   $('bt-csv-btn').addEventListener('click', exportBtCSV);
   $('sc-run-btn').addEventListener('click', doSc);

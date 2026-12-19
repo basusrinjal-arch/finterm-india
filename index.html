@@ -35,6 +35,7 @@
         <button class="tab" data-tab="port">Portfolio</button>
         <button class="tab" data-tab="wl">Watchlist</button>
         <button class="tab" data-tab="sc">Screener</button>
+        <button class="tab" data-tab="plan">Planner</button>
       </div>
     </div>
   </div>
@@ -311,6 +312,7 @@
       <div id="p-cw" style="display:none;margin-top:9px"><div class="cw" style="height:160px"><canvas id="p-d" role="img" aria-label="Portfolio allocation donut">Allocation</canvas></div></div>
       <div class="r" style="margin-top:9px">
         <button class="btn" id="p-risk-btn"><i class="ti ti-chart-dots" aria-hidden="true"></i> Risk &amp; allocation</button>
+        <button class="btn" id="p-stress-btn" title="What today's holdings would have lost in past Indian sell-offs"><i class="ti ti-trending-down" aria-hidden="true"></i> Stress test</button>
         <button class="btn" id="p-csv-btn"><i class="ti ti-download" aria-hidden="true"></i> Export CSV</button>
       </div>
       <div class="load" id="p-risk-load" style="display:none"></div>
@@ -330,6 +332,15 @@
           <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Symbol</th><th>Current</th><th>Equal</th><th>Min volatility</th><th>Risk parity</th></tr></thead><tbody id="p-al-body"></tbody></table></div>
         </div>
         <div class="note" id="p-risk-note"></div>
+      </div>
+      <div class="load" id="p-stress-load" style="display:none"></div>
+      <div class="err" id="p-stress-err" style="display:none"></div>
+      <div id="p-stress" style="display:none">
+        <div class="ic"><div class="ict">Stress test: today's holdings in past sell-offs</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Sell-off</th><th>Nifty 50 fall</th><th>Your holdings</th><th>Loss on today's value</th><th>Measured from</th></tr></thead><tbody id="p-st-body"></tbody></table></div>
+        </div>
+        <div class="ic"><div class="ict">Each holding</div><div class="tbl-wrap" id="p-st-each"></div></div>
+        <div class="note" id="p-stress-note"></div>
       </div>
       <div class="note">Enter each buy and sale with its date; holdings, average cost and realised P&amp;L follow from them, first in first out. Include brokerage in the price if you want it counted. XIRR is your annual return allowing for when money went in and came out, with today's value as the last cash flow. Mutual funds are valued at AMFI's latest NAV (via mfapi.in). Everything is saved in this browser only (localStorage); nothing is sent to a server. SIM marks a price that came from simulated data because the live quote failed.</div>
       <button class="xbtn" style="margin-top:9px" id="p-ai-btn">Ask AI to analyze my portfolio</button>
@@ -387,6 +398,35 @@
       </div>
       <button class="xbtn" style="margin-top:8px" id="sc-ai-btn">Ask AI to rank results</button>
       <div class="ai-box" id="sc-ai" style="display:none"></div>
+    </div>
+
+    <!-- PLANNER -->
+    <div class="scr" id="scr-plan">
+      <div class="ict" style="margin-bottom:8px">Goal and SIP planner</div>
+      <div class="pg">
+        <label>Goal, in today's rupees<input id="pl-goal" type="number" min="0" step="any" value="5000000"/></label>
+        <label>Years to go<input id="pl-years" type="number" min="1" max="50" step="1" value="15"/></label>
+        <label>Inflation, % a year<input id="pl-infl" type="number" min="0" max="20" step="any" value="6"/></label>
+        <label>Already saved, Rs<input id="pl-have" type="number" min="0" step="any" value="0"/></label>
+        <label>Raise the SIP each year by, %<input id="pl-step" type="number" min="0" max="50" step="any" value="0"/></label>
+        <label>Return, cautious, % a year<input id="pl-lo" type="number" min="-10" max="40" step="any" value="8"/></label>
+        <label>Return, middle, % a year<input id="pl-mid" type="number" min="-10" max="40" step="any" value="11"/></label>
+        <label>Return, hopeful, % a year<input id="pl-hi" type="number" min="-10" max="40" step="any" value="14"/></label>
+        <label>Ups and downs (volatility), % a year<input id="pl-vol" type="number" min="0" max="60" step="any" value="15"/></label>
+      </div>
+      <div class="r" style="margin-top:8px"><button class="btn p" id="pl-run-btn"><i class="ti ti-calculator" aria-hidden="true"></i> Calculate</button></div>
+      <div class="err" id="pl-err" style="display:none"></div>
+      <div id="pl-main" style="display:none">
+        <div class="kg3">
+          <div class="kc"><div class="kl" id="pl-k-lo">Monthly SIP needed</div><div class="kv" id="pl-sip-lo">--</div></div>
+          <div class="kc"><div class="kl" id="pl-k-mid">Monthly SIP needed</div><div class="kv" id="pl-sip-mid">--</div></div>
+          <div class="kc"><div class="kl" id="pl-k-hi">Monthly SIP needed</div><div class="kv" id="pl-sip-hi">--</div></div>
+        </div>
+        <div class="note" id="pl-goal-note" style="margin-bottom:8px"></div>
+        <div class="cw" style="height:210px"><canvas id="pl-c" role="img" aria-label="Savings growth under three return assumptions against the goal">Planner chart</canvas></div>
+        <div class="ic"><div class="ict">With markets that go up and down</div><div id="pl-sim" style="font-size:12px;line-height:1.6"></div></div>
+        <div class="note" id="pl-note"></div>
+      </div>
     </div>
 
   </div>
