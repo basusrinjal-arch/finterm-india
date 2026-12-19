@@ -105,11 +105,9 @@ function fetchQuote(symbol, callback) {
       if (!cd || !cd.chart || !cd.chart.result || !cd.chart.result.length) throw new Error('no data for ' + symbol);
       var res = cd.chart.result[0], meta = res.meta;
       var price = meta.regularMarketPrice || meta.previousClose || meta.chartPreviousClose || 0;
-      var prev = meta.previousClose || meta.chartPreviousClose || price;
-      var chg = meta.regularMarketChange != null ? meta.regularMarketChange : (price - prev);
-      var chgPct = meta.regularMarketChangePercent != null ? meta.regularMarketChangePercent : ((chg / prev) * 100);
+      var dc = quoteDayChange(price, meta, res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close);
       var quote = {
-        sym: symbol, name: meta.longName || meta.shortName || symbol, price: price, chg: chg, chgPct: chgPct,
+        sym: symbol, name: meta.longName || meta.shortName || symbol, price: price, chg: dc.chg, chgPct: dc.chgPct,
         mcap: meta.marketCap, volume: meta.regularMarketVolume,
         lo52: meta.fiftyTwoWeekLow, hi52: meta.fiftyTwoWeekHigh, src: 'live'
       };
@@ -209,12 +207,10 @@ function fetchPriceOnly(symbol, callback) {
   fetchJSON(YF1 + encodeURIComponent(symbol) + '?interval=1d&range=5d&includePrePost=false')
     .then(function (cd) {
       if (!cd || !cd.chart || !cd.chart.result || !cd.chart.result.length) throw new Error('no data for ' + symbol);
-      var meta = cd.chart.result[0].meta;
+      var res = cd.chart.result[0], meta = res.meta;
       var price = meta.regularMarketPrice || meta.previousClose || meta.chartPreviousClose || 0;
-      var prev = meta.previousClose || meta.chartPreviousClose || price;
-      var chg = meta.regularMarketChange != null ? meta.regularMarketChange : (price - prev);
-      var chgPct = meta.regularMarketChangePercent != null ? meta.regularMarketChangePercent : ((chg / prev) * 100);
-      callback({ sym: symbol, price: price, chg: chg, chgPct: chgPct, src: 'live' }, null);
+      var dc = quoteDayChange(price, meta, res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close);
+      callback({ sym: symbol, price: price, chg: dc.chg, chgPct: dc.chgPct, src: 'live' }, null);
     })
     .catch(function (e) {
       var seeded = getSeededQuote(symbol);

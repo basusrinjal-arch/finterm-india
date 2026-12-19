@@ -336,6 +336,27 @@ function csvCell(x) {
 }
 function toCSV(rows) { return rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n') + '\r\n'; }
 
+// ---------- DAY CHANGE ----------
+
+// Day change for a quote from Yahoo's chart endpoint, as a consistent rupee/% pair.
+// Yahoo often sends regularMarketChangePercent without regularMarketChange or
+// previousClose; chartPreviousClose is NOT a day-earlier price (it is the close before
+// the requested range, e.g. three months back), so it is never used here.
+function quoteDayChange(price, meta, closes) {
+  function num(x) { return typeof x === 'number' && isFinite(x); }
+  meta = meta || {};
+  if (!(price > 0)) return { chg: null, chgPct: null };
+  var pct = meta.regularMarketChangePercent, chg = meta.regularMarketChange;
+  if (num(pct) && pct > -100) {
+    return { chg: num(chg) ? chg : price - price / (1 + pct / 100), chgPct: pct };
+  }
+  var c = (closes || []).filter(num);
+  var prev = meta.previousClose > 0 ? meta.previousClose : num(chg) ? price - chg : c.length >= 2 ? c[c.length - 2] : null;
+  if (!(prev > 0)) return { chg: null, chgPct: null };
+  if (!num(chg)) chg = price - prev;
+  return { chg: chg, chgPct: chg / prev * 100 };
+}
+
 // ---------- HEATMAP (live day changes) ----------
 
 // Yahoo symbol behind each heatmap tile. NSE stocks not listed here are KEY.NS.
@@ -399,7 +420,7 @@ if (typeof module !== 'undefined' && module.exports) {
     historicalVaR: historicalVaR, maxDrawdown: maxDrawdown, portfolioRisk: portfolioRisk,
     projectCappedSimplex: projectCappedSimplex, equalWeights: equalWeights,
     minVarianceWeights: minVarianceWeights, minVolCap: minVolCap, riskParityWeights: riskParityWeights, csvCell: csvCell, toCSV: toCSV,
-    heatmapYahooSymbol: heatmapYahooSymbol, sparkDayChange: sparkDayChange, sparkBatches: sparkBatches,
+    quoteDayChange: quoteDayChange, heatmapYahooSymbol: heatmapYahooSymbol, sparkDayChange: sparkDayChange, sparkBatches: sparkBatches,
     aiErrorMessage: aiErrorMessage
   };
 }

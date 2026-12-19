@@ -214,6 +214,21 @@
       '"a,b","say ""hi""",-12.5,"\'=HYPERLINK(""x"")",-3,\r\n');
   });
 
+  // ---------- day change ----------
+  test('day change: rupee and % always agree, never measured from range start', function () {
+    // Yahoo's real shape for TMPV.NS: percent only, chartPreviousClose three months back
+    var d = L.quoteDayChange(257.1, { regularMarketChangePercent: 1.22, chartPreviousClose: 303.8 }, [254, 257.1]);
+    near(d.chgPct, 1.22, 1e-9); near(d.chg, 257.1 - 257.1 / 1.0122, 1e-9); ok(d.chg > 0, 'same sign as percent');
+    var both = L.quoteDayChange(100, { regularMarketChange: -2, regularMarketChangePercent: -1.96 });
+    eq(both.chg, -2); eq(both.chgPct, -1.96);
+    var prev = L.quoteDayChange(105, { previousClose: 100, chartPreviousClose: 50 });
+    near(prev.chg, 5, 1e-9); near(prev.chgPct, 5, 1e-9);
+    var bars = L.quoteDayChange(102, { chartPreviousClose: 50 }, [90, 100, 102]);
+    near(bars.chgPct, 2, 1e-9);
+    var none = L.quoteDayChange(102, { chartPreviousClose: 50 }, [102]);
+    eq(none.chg, null); eq(none.chgPct, null);
+  });
+
   // ---------- heatmap + AI messages ----------
   test('heatmap tiles map to the right Yahoo symbols', function () {
     eq(L.heatmapYahooSymbol('RELIANCE'), 'RELIANCE.NS');
