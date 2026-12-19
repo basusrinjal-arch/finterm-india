@@ -90,7 +90,7 @@ function sma(d, n) { var out = []; for (var i = 0; i < d.length; i++) { if (i < 
 function ema(d, n) { var k = 2 / (n + 1), p = null, out = []; for (var i = 0; i < d.length; i++) { var v = d[i]; if (v == null) { out.push(null); continue; } if (p == null) { p = v; out.push(v); continue; } p = Math.round((v * k + p * (1 - k)) * 100) / 100; out.push(p); } return out; }
 function boll(d, n, m) { n = n || 20; m = m || 2; var out = []; for (var i = 0; i < d.length; i++) { if (i < n - 1) { out.push({ u: null, l: null }); continue; } var s = []; for (var j = i - n + 1; j <= i; j++) { if (d[j] != null) s.push(d[j]); } var mn = s.reduce(function (a, b) { return a + b; }, 0) / s.length; var sd = Math.sqrt(s.reduce(function (a, b) { return a + Math.pow(b - mn, 2); }, 0) / s.length); out.push({ u: Math.round((mn + m * sd) * 100) / 100, l: Math.round((mn - m * sd) * 100) / 100 }); } return out; }
 function rsiCalc(d, n) { n = n || 14; var g = [], l = [], out = [null]; for (var i = 1; i < d.length; i++) { var diff = d[i] - d[i - 1]; g.push(diff > 0 ? diff : 0); l.push(diff < 0 ? -diff : 0); if (i < n) { out.push(null); continue; } var ag = 0, al = 0; for (var j = g.length - n; j < g.length; j++) { ag += g[j]; al += l[j]; } ag /= n; al /= n; out.push(al === 0 ? 100 : Math.round((100 - 100 / (1 + ag / al)) * 100) / 100); } return out; }
-function macdCalc(d) { var e12 = ema(d, 12), e26 = ema(d, 26); var line = []; for (var i = 0; i < d.length; i++) { line.push((e12[i] != null && e26[i] != null) ? Math.round((e12[i] - e26[i]) * 100) / 100 : null); } var vals = []; for (var j = 0; j < line.length; j++) { if (line[j] != null) vals.push(line[j]); } var sig = ema(vals, 9); var si = 0, sigFull = []; for (var k = 0; k < line.length; k++) { if (line[k] == null) { sigFull.push(null); } else { sigFull.push(sig[si] != null ? sig[si] : null); si++; } } return { line: line, signal: sigFull }; }
+function macdCalc(d, fast, slow, sigN) { var e12 = ema(d, fast || 12), e26 = ema(d, slow || 26); var line = []; for (var i = 0; i < d.length; i++) { line.push((e12[i] != null && e26[i] != null) ? Math.round((e12[i] - e26[i]) * 100) / 100 : null); } var vals = []; for (var j = 0; j < line.length; j++) { if (line[j] != null) vals.push(line[j]); } var sig = ema(vals, sigN || 9); var si = 0, sigFull = []; for (var k = 0; k < line.length; k++) { if (line[k] == null) { sigFull.push(null); } else { sigFull.push(sig[si] != null ? sig[si] : null); si++; } } return { line: line, signal: sigFull }; }
 function atrCalc(d, n) { n = n || 14; var tr = []; for (var i = 0; i < d.length; i++) { tr.push(i === 0 ? 0 : Math.abs(d[i] - (d[i - 1] || 0))); } return sma(tr, n); }
 function lastVal(arr) { for (var i = arr.length - 1; i >= 0; i--) { if (arr[i] != null) return arr[i]; } return null; }
 
@@ -126,15 +126,38 @@ function bsm(S, K, T, r, sigma, type) {
 // - An open position at the end is valued net of the cost of selling it.
 // - Sharpe is on daily returns in excess of rfAnnual (simple daily rate rf/252).
 
-function strategySignals(closes, strat) {
+// Settings each strategy uses by default, and the ranges the walk-forward test tunes over.
+var STRATEGY_DEFAULTS = { sma_cross: { fast: 20, slow: 50 }, rsi_ob: { lo: 30, hi: 70 }, bb_bounce: { n: 20, k: 2 }, macd_cross: { fast: 12, slow: 26, sig: 9 } };
+var STRATEGY_GRID = (function () {
+  var g = { sma_cross: [], rsi_ob: [], bb_bounce: [], macd_cross: [] };
+  [10, 20, 30, 50].forEach(function (f) { [50, 100, 150, 200].forEach(function (s) { if (f < s) g.sma_cross.push({ fast: f, slow: s }); }); });
+  [20, 25, 30, 35].forEach(function (lo) { [65, 70, 75, 80].forEach(function (hi) { g.rsi_ob.push({ lo: lo, hi: hi }); }); });
+  [10, 20, 30].forEach(function (n) { [1.5, 2, 2.5].forEach(function (k) { g.bb_bounce.push({ n: n, k: k }); }); });
+  [[8, 21], [12, 26], [19, 39]].forEach(function (fs) { [5, 9].forEach(function (s) { g.macd_cross.push({ fast: fs[0], slow: fs[1], sig: s }); }); });
+  return g;
+})();
+function strategyParamLabel(strat, p) {
+  p = p || STRATEGY_DEFAULTS[strat];
+  if (!p) return '';
+  if (strat === 'sma_cross') return 'SMA ' + p.fast + '/' + p.slow;
+  if (strat === 'rsi_ob') return 'RSI ' + p.lo + '/' + p.hi;
+  if (strat === 'bb_bounce') return 'BB ' + p.n + ', ' + p.k + ' sd';
+  if (strat === 'macd_cross') return 'MACD ' + p.fast + '/' + p.slow + '/' + p.sig;
+  return '';
+}
+
+function strategySignals(closes, strat, params) {
   var n = closes.length, sig = new Array(n).fill(0); // +1 buy, -1 sell, 0 nothing
-  var s20 = sma(closes, 20), s50 = sma(closes, 50), r = rsiCalc(closes), bb = boll(closes);
-  var macdR = macdCalc(closes), ml = macdR.line, ms = macdR.signal;
   if (strat === 'buy_hold') { if (n > 1) sig[0] = 1; return sig; }
+  var P = params || STRATEGY_DEFAULTS[strat] || {};
+  // Only the indicator the strategy needs is computed (the walk-forward test runs dozens of settings).
+  var s20 = strat === 'sma_cross' ? sma(closes, P.fast) : null, s50 = strat === 'sma_cross' ? sma(closes, P.slow) : null;
+  var r = strat === 'rsi_ob' ? rsiCalc(closes) : null, bb = strat === 'bb_bounce' ? boll(closes, P.n, P.k) : null;
+  var macdR = strat === 'macd_cross' ? macdCalc(closes, P.fast, P.slow, P.sig) : null, ml = macdR && macdR.line, ms = macdR && macdR.signal;
   for (var k = 1; k < n; k++) {
     var p = closes[k], prev = closes[k - 1], buy = false, sell = false;
     if (strat === 'sma_cross') { var s2 = s20[k], s5 = s50[k], ps2 = s20[k - 1], ps5 = s50[k - 1]; if (s2 && s5 && ps2 && ps5) { if (ps2 <= ps5 && s2 > s5) buy = true; if (ps2 >= ps5 && s2 < s5) sell = true; } }
-    else if (strat === 'rsi_ob') { var rv = r[k], rp = r[k - 1]; if (rv != null && rp != null) { if (rp >= 30 && rv < 30) buy = true; if (rp <= 70 && rv > 70) sell = true; } }
+    else if (strat === 'rsi_ob') { var rv = r[k], rp = r[k - 1]; if (rv != null && rp != null) { if (rp >= P.lo && rv < P.lo) buy = true; if (rp <= P.hi && rv > P.hi) sell = true; } }
     else if (strat === 'bb_bounce') { var bv = bb[k], bp = bb[k - 1]; if (bv && bp && bv.u != null && bp.u != null) { if (prev <= bp.l && p > bv.l) buy = true; if (prev >= bp.u && p < bv.u) sell = true; } }
     else if (strat === 'macd_cross') { var mv = ml[k], sv = ms[k], mp = ml[k - 1], sp = ms[k - 1]; if (mv != null && sv != null && mp != null && sp != null) { if (mp <= sp && mv > sv) buy = true; if (mp >= sp && mv < sv) sell = true; } }
     sig[k] = buy ? 1 : (sell ? -1 : 0);
@@ -147,7 +170,7 @@ function runBacktest(closes, strat, capital, opts) {
   var c = (opts.costBps == null ? 15 : opts.costBps) / 10000;
   var rf = opts.rfAnnual || 0;
   var opens = opts.opens && opts.opens.length === closes.length ? opts.opens : null;
-  var n = closes.length, sig = strategySignals(closes, strat);
+  var n = closes.length, sig = opts.signals && opts.signals.length === n ? opts.signals : strategySignals(closes, strat, opts.params);
   var cash = capital, shares = 0, entryCost = 0, pending = n > 0 ? sig[0] : 0; // day-0 signal fills on day 1
   var closedTrades = 0, wins = 0, costsPaid = 0, daysIn = 0;
   var equity = [capital], fills = [];
@@ -183,6 +206,41 @@ function runBacktest(closes, strat, capital, opts) {
   };
 }
 
+// Walk-forward test: the history is cut into test windows of `test` days. Before each
+// one, every setting in the strategy's grid is backtested on the `train` days just
+// before it, and the best (highest return after costs) trades the window. The windows
+// are traded as one continuous account, so a position can run from one into the next.
+// Also returns, over exactly the same unseen days: the best single setting picked with
+// hindsight, the default setting, and buy-and-hold.
+function walkForward(closes, strat, capital, opts) {
+  opts = opts || {};
+  var grid = STRATEGY_GRID[strat];
+  var n = closes.length, train = opts.train || 252, test = opts.test || 126;
+  if (!grid || n < train + test) return null;
+  var opens = opts.opens && opts.opens.length === n ? opts.opens : null;
+  function run(sig, from, to, s) {
+    return runBacktest(closes.slice(from, to + 1), s || strat, capital, { costBps: opts.costBps, rfAnnual: opts.rfAnnual,
+      opens: opens ? opens.slice(from, to + 1) : null, signals: sig ? sig.slice(from, to + 1) : null });
+  }
+  var sigs = grid.map(function (p) { return strategySignals(closes, strat, p); });
+  var combined = new Array(n).fill(0), windows = [];
+  for (var s = train; s < n - 1; s += test) {
+    var e = Math.min(n - 1, s + test - 1), best = 0, bestRet = -Infinity;
+    for (var g = 0; g < grid.length; g++) { var tr = run(sigs[g], s - train, s - 1).ret; if (tr > bestRet) { bestRet = tr; best = g; } }
+    for (var k = s; k <= e; k++) combined[k] = sigs[best][k];
+    windows.push({ from: s, to: e, params: grid[best], trainRet: bestRet });
+  }
+  var s0 = train, wf = run(combined, s0, n - 1);
+  windows.forEach(function (w) {
+    var a = w.from === s0 ? wf.equity[0] : wf.equity[w.from - s0 - 1], b = wf.equity[w.to - s0];
+    w.testRet = (b / a - 1) * 100;
+  });
+  var hind = null;
+  grid.forEach(function (p, g) { var r = run(sigs[g], s0, n - 1); if (!hind || r.ret > hind.res.ret) hind = { params: p, res: r }; });
+  return { from: s0, windows: windows, wf: wf, hindsight: hind, gridSize: grid.length,
+    def: run(strategySignals(closes, strat), s0, n - 1), bh: run(null, s0, n - 1, 'buy_hold') };
+}
+
 // Dividend-adjust opens with the same factor Yahoo applies to the close that day.
 function adjustOpens(opens, closes, adjCloses) {
   if (!opens || !adjCloses) return null;
@@ -201,12 +259,350 @@ function sanitizePortfolio(arr) {
 }
 function sanitizeAlerts(arr) {
   if (!Array.isArray(arr)) return [];
-  return arr.filter(function (a) { return a && normSymbol(a.sym) && (a.cond === 'above' || a.cond === 'below') && finitePos(a.val); })
+  return arr.filter(function (a) { return a && normSymbol(a.sym) && alertValueOk(a.cond, a.val); })
     .slice(0, 200)
     .map(function (a) {
+      var num = function (x) { return typeof x === 'number' && isFinite(x) ? x : null; };
       return { id: typeof a.id === 'number' ? a.id : Date.now() + Math.random(), sym: normSymbol(a.sym), cond: a.cond, val: a.val,
-        triggered: !!a.triggered, hitPrice: finitePos(a.hitPrice) ? a.hitPrice : null, hitAt: typeof a.hitAt === 'number' ? a.hitAt : null };
+        triggered: !!a.triggered, hitPrice: finitePos(a.hitPrice) ? a.hitPrice : null, hitAt: typeof a.hitAt === 'number' ? a.hitAt : null,
+        armed: !!a.armed, hitValue: num(a.hitValue), last: num(a.last) };
     });
+}
+
+// ---------- TRANSACTIONS (FIFO) + XIRR ----------
+// The portfolio is a list of dated buys and sells. Holdings, average cost and realised
+// profit are derived from it with first-in-first-out matching (the order Indian tax
+// rules use for shares and fund units). Positions saved before transactions existed
+// become undated buys.
+
+var ASSET_TYPES = { stock: 1, etf: 1, bond: 1, mf: 1 };
+function isISODate(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  var d = new Date(s + 'T00:00:00Z');
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+function isMfCode(s) { return /^\d{3,8}$/.test(String(s == null ? '' : s)); }
+// Mutual funds are identified by their AMFI scheme code; everything else by Yahoo symbol.
+function assetSym(sym, typ) { return typ === 'mf' ? (isMfCode(sym) ? String(sym) : null) : normSymbol(sym); }
+function round6(x) { return Math.round(x * 1e6) / 1e6; }
+
+function sanitizeTxns(arr) {
+  if (!Array.isArray(arr)) return [];
+  var out = [], seen = {}, maxId = 0;
+  arr.forEach(function (t) {
+    if (!t || out.length >= 2000) return;
+    var typ = ASSET_TYPES[t.typ] ? t.typ : 'stock', sym = assetSym(t.sym, typ);
+    if (!sym || (t.side !== 'buy' && t.side !== 'sell') || !finitePos(t.qty) || !finitePos(t.price)) return;
+    var id = typeof t.id === 'number' && isFinite(t.id) && t.id > 0 && !seen[t.id] ? t.id : null;
+    if (id != null) { seen[id] = 1; maxId = Math.max(maxId, id); }
+    out.push({ id: id, sym: sym, typ: typ, side: t.side, qty: t.qty, price: t.price,
+      date: isISODate(t.date) ? t.date : null,
+      name: typ === 'mf' && typeof t.name === 'string' ? t.name.slice(0, 150) : null });
+  });
+  out.forEach(function (t) { if (t.id == null) t.id = ++maxId; });
+  return out;
+}
+// Positions saved by older versions ({sym, qty, cost, typ}) become undated buys.
+function legacyToTxns(arr) {
+  return sanitizePortfolio(arr).map(function (p, i) {
+    return { id: i + 1, sym: p.sym, typ: p.typ, side: 'buy', qty: p.qty, price: p.cost, date: null, name: null };
+  });
+}
+// Undated (legacy) transactions sort first, then by date, then in the order entered.
+function cmpTxn(a, b) {
+  var da = a.date || '', db = b.date || '';
+  return da < db ? -1 : da > db ? 1 : a.id - b.id;
+}
+function holdingKey(t) { return t.typ === 'mf' ? 'mf:' + t.sym : t.sym; }
+
+// Returns { holdings: [{key, sym, typ, name, qty, cost, invested, realised, nTx}],
+//           realised, errors: [{id, sym, msg}] }. A sell larger than the holding at
+// that date is reported in errors and ignored.
+function buildHoldings(txns) {
+  var book = {}, order = [], realised = 0, errors = [];
+  txns.slice().sort(cmpTxn).forEach(function (t) {
+    var k = holdingKey(t), h = book[k];
+    if (!h) { h = book[k] = { key: k, sym: t.sym, typ: t.typ, name: null, lots: [], realised: 0, nTx: 0 }; order.push(k); }
+    h.nTx++;
+    if (t.name) h.name = t.name;
+    if (t.typ !== 'mf') h.typ = t.typ;
+    if (t.side === 'buy') { h.lots.push({ qty: t.qty, price: t.price }); return; }
+    var held = h.lots.reduce(function (s, l) { return s + l.qty; }, 0);
+    if (t.qty > held + 1e-9) {
+      errors.push({ id: t.id, sym: t.sym, msg: 'sells ' + round6(t.qty) + ' but only ' + round6(held) + ' were held' + (t.date ? ' on ' + t.date : '') });
+      return;
+    }
+    var left = t.qty, costOut = 0;
+    while (left > 1e-12 && h.lots.length) {
+      var lot = h.lots[0], use = Math.min(lot.qty, left);
+      costOut += use * lot.price; lot.qty -= use; left -= use;
+      if (lot.qty <= 1e-9) h.lots.shift();
+    }
+    var gain = t.qty * t.price - costOut;
+    h.realised += gain; realised += gain;
+  });
+  var holdings = [];
+  order.forEach(function (k) {
+    var h = book[k], qty = 0, invested = 0;
+    h.lots.forEach(function (l) { qty += l.qty; invested += l.qty * l.price; });
+    if (qty > 1e-9) holdings.push({ key: k, sym: h.sym, typ: h.typ, name: h.name, qty: round6(qty), cost: invested / qty, invested: invested, realised: h.realised, nTx: h.nTx });
+  });
+  return { holdings: holdings, realised: realised, errors: errors };
+}
+
+// Annualised internal rate of return of dated cash flows [{date, amt}] (money paid in
+// is negative). Bisection on NPV, so it converges whenever the answer is bracketed;
+// null when there is no sign change (e.g. no money out, or everything on one day).
+function yearFrac(d0, d) { return (Date.parse(d + 'T00:00:00Z') - Date.parse(d0 + 'T00:00:00Z')) / (365 * 86400000); }
+function xirr(flows) {
+  var f = (flows || []).filter(function (x) { return x && isISODate(x.date) && typeof x.amt === 'number' && isFinite(x.amt) && x.amt !== 0; });
+  if (f.length < 2 || !f.some(function (x) { return x.amt < 0; }) || !f.some(function (x) { return x.amt > 0; })) return null;
+  var d0 = f.reduce(function (m, x) { return x.date < m ? x.date : m; }, f[0].date);
+  var t = f.map(function (x) { return yearFrac(d0, x.date); });
+  if (Math.max.apply(null, t) === 0) return null; // all on one day: no time, no rate
+  function npv(r) { var s = 0; for (var i = 0; i < f.length; i++) s += f[i].amt / Math.pow(1 + r, t[i]); return s; }
+  var lo = -0.9999, hi = 1, flo = npv(lo), fhi = npv(hi);
+  while (fhi * flo > 0 && hi < 1e6) { hi *= 4; fhi = npv(hi); }
+  if (!isFinite(flo) || !isFinite(fhi) || flo * fhi > 0) return null;
+  for (var it = 0; it < 300; it++) {
+    var mid = (lo + hi) / 2, fm = npv(mid);
+    if (fm === 0 || hi - lo < 1e-12) return mid;
+    if (fm * flo > 0) { lo = mid; flo = fm; } else { hi = mid; }
+  }
+  return (lo + hi) / 2;
+}
+// Cash flows for XIRR: each buy (out), each sell (in), and today's value of what is
+// still held (in). Needs every transaction dated and every holding priced.
+function portfolioCashflows(txns, holdings, today) {
+  if (!txns.length) return { flows: null, reason: 'empty' };
+  if (txns.some(function (t) { return !t.date; })) return { flows: null, reason: 'undated' };
+  if (holdings.some(function (h) { return !(h.price > 0); })) return { flows: null, reason: 'prices' };
+  var flows = txns.map(function (t) { return { date: t.date, amt: (t.side === 'buy' ? -1 : 1) * t.qty * t.price }; });
+  var tv = holdings.reduce(function (s, h) { return s + h.qty * h.price; }, 0);
+  if (tv > 0) flows.push({ date: today, amt: tv });
+  var first = txns.reduce(function (m, t) { return t.date < m ? t.date : m; }, txns[0].date);
+  return { flows: flows, firstDate: first, years: yearFrac(first, today) };
+}
+
+// ---------- MUTUAL FUNDS (AMFI NAVs via mfapi.in) ----------
+// mfapi.in republishes AMFI's daily NAV file as JSON: { meta: {scheme_name, ...},
+// data: [{date: 'dd-mm-yyyy', nav: '123.45'}, newest first] }.
+function parseMfapi(d) {
+  if (!d || !d.meta || !Array.isArray(d.data)) return null;
+  var rows = [];
+  d.data.forEach(function (r) {
+    var m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(r && r.date), v = parseFloat(r && r.nav);
+    if (m && v > 0 && isFinite(v)) rows.push({ date: m[3] + '-' + m[2] + '-' + m[1], nav: v });
+  });
+  rows.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  rows = rows.filter(function (r, i) { return i === 0 || r.date !== rows[i - 1].date; });
+  if (!rows.length) return null;
+  return { name: String(d.meta.scheme_name || '').slice(0, 150), code: String(d.meta.scheme_code || ''),
+    dates: rows.map(function (r) { return r.date; }), prices: rows.map(function (r) { return r.nav; }) };
+}
+
+// ---------- INDICATOR ALERTS ----------
+// price above/below a level; RSI(14) below/above a level; price crossing its N-day
+// moving average; today's volume at least X times its 20-day average.
+var ALERT_CONDS = { above: 'price', below: 'price', rsi_below: 'rsi', rsi_above: 'rsi', ma_up: 'ma', ma_down: 'ma', vol_spike: 'vol' };
+function alertValueOk(cond, val) {
+  var k = ALERT_CONDS[cond];
+  if (!k || !finitePos(val)) return false;
+  if (k === 'rsi') return val < 100;
+  if (k === 'ma') return val >= 5 && val <= 200 && Math.round(val) === val;
+  if (k === 'vol') return val > 1 && val <= 20;
+  return true;
+}
+function isCrossAlert(cond) { return cond === 'ma_up' || cond === 'ma_down'; }
+// Reading of an indicator alert on daily history {prices, volumes} (latest bar last).
+// Returns { value, state } where state is whether the condition holds now, or null
+// when there isn't enough data.
+function indicatorReading(cond, val, hist) {
+  var p = (hist && hist.prices) || [], k = ALERT_CONDS[cond];
+  if (k === 'rsi') {
+    if (p.length < 16) return null;
+    var r = lastVal(rsiCalc(p, 14));
+    return r == null ? null : { value: r, state: cond === 'rsi_below' ? r < val : r > val };
+  }
+  if (k === 'ma') {
+    if (p.length < val + 1) return null;
+    var m = lastVal(sma(p, val)), last = p[p.length - 1];
+    return m == null ? null : { value: m, price: last, state: cond === 'ma_up' ? last > m : last < m };
+  }
+  if (k === 'vol') {
+    var v = (hist && hist.volumes) || [], n = v.length;
+    if (n < 21 || !(v[n - 1] > 0)) return null;
+    var prev = v.slice(n - 21, n - 1).filter(function (x) { return x > 0; });
+    if (prev.length < 15) return null;
+    var avg = mean(prev), ratio = v[n - 1] / avg;
+    return { value: ratio, state: ratio >= val };
+  }
+  return null;
+}
+// A crossing alert has to see the condition false once ("armed") before it can fire, so
+// "crosses above the 200-day average" doesn't fire just because the price is already above.
+function stepAlert(a, state) {
+  if (isCrossAlert(a.cond) && !a.armed) return { armed: !state, fire: false };
+  return { armed: true, fire: !!state };
+}
+
+// ---------- WATCHLIST + COMPARISON ----------
+
+function sanitizeWatch(arr) {
+  if (!Array.isArray(arr)) return [];
+  var out = [];
+  arr.forEach(function (s) { var n = normSymbol(s); if (n && out.indexOf(n) < 0 && out.length < 50) out.push(n); });
+  return out;
+}
+// Price against its range over the closes given (closing prices, not intraday extremes).
+function watchStats(closes) {
+  var c = (closes || []).filter(function (x) { return typeof x === 'number' && isFinite(x) && x > 0; });
+  if (!c.length) return null;
+  var last = c[c.length - 1], hi = Math.max.apply(null, c), lo = Math.min.apply(null, c);
+  return { price: last, hi: hi, lo: lo, fromHi: last / hi - 1, fromLo: last / lo - 1 };
+}
+// SVG polyline points for a sparkline w x h pixels.
+function sparkPoints(values, w, h) {
+  var v = (values || []).filter(function (x) { return typeof x === 'number' && isFinite(x); });
+  if (v.length < 2) return '';
+  var lo = Math.min.apply(null, v), hi = Math.max.apply(null, v), span = hi - lo || 1;
+  return v.map(function (x, i) { return (i * w / (v.length - 1)).toFixed(1) + ',' + (h - 1 - (x - lo) / span * (h - 2)).toFixed(1); }).join(' ');
+}
+// Two aligned price series: total return, annualised volatility and worst fall of
+// each, and the correlation of their daily returns.
+function compareStats(pa, pb) {
+  function one(p) { var r = simpleReturns(p); return { ret: p[p.length - 1] / p[0] - 1, vol: stdev(r) * Math.sqrt(252), dd: maxDrawdown(p), r: r }; }
+  var a = one(pa), b = one(pb), va = covar(a.r, a.r), vb = covar(b.r, b.r);
+  var corr = va > 0 && vb > 0 ? covar(a.r, b.r) / Math.sqrt(va * vb) : null;
+  return { a: { ret: a.ret, vol: a.vol, dd: a.dd }, b: { ret: b.ret, vol: b.vol, dd: b.dd }, corr: corr, days: a.r.length };
+}
+
+// ---------- SIP / GOAL PLANNER ----------
+// Contributions go in at the start of each month; a step-up raises the monthly amount
+// once a year. Returns are compounded monthly at the rate equivalent to the annual one.
+
+function monthlyRate(annual) { return Math.pow(1 + annual, 1 / 12) - 1; }
+// Corpus at the end of each month, [0] = starting amount.
+function sipPath(monthly, months, annual, stepUp, existing) {
+  var r = monthlyRate(annual), v = existing || 0, amt = monthly, path = [v];
+  for (var m = 0; m < months; m++) {
+    if (m > 0 && m % 12 === 0) amt *= 1 + (stepUp || 0);
+    v = (v + amt) * (1 + r); path.push(v);
+  }
+  return path;
+}
+// Monthly amount (in the first year) needed to reach `target` rupees in `years`.
+function sipRequired(target, years, annual, existing, stepUp) {
+  var months = Math.round(years * 12);
+  var gap = target - sipPath(0, months, annual, 0, existing).pop();
+  if (gap <= 0) return 0;
+  return gap / sipPath(1, months, annual, stepUp, 0).pop();
+}
+// Seeded random numbers, so a simulation gives the same answer every time it runs.
+function mulberry32(seed) {
+  var a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    var t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+// Final corpus in `paths` simulated markets with monthly lognormal returns whose
+// expected annual return is `mean` and annual volatility `vol`. Sorted ascending.
+function goalSimulation(o) {
+  var rnd = mulberry32(o.seed || 1), months = Math.round(o.years * 12), paths = o.paths || 2000;
+  var sm = o.vol / Math.sqrt(12), mu = Math.log(1 + o.mean) / 12 - sm * sm / 2, out = [];
+  for (var p = 0; p < paths; p++) {
+    var v = o.existing || 0, amt = o.monthly;
+    for (var m = 0; m < months; m++) {
+      if (m > 0 && m % 12 === 0) amt *= 1 + (o.stepUp || 0);
+      var z = Math.sqrt(-2 * Math.log(rnd() || 1e-12)) * Math.cos(2 * Math.PI * rnd());
+      v = (v + amt) * Math.exp(mu + sm * z);
+    }
+    out.push(v);
+  }
+  return out.sort(function (a, b) { return a - b; });
+}
+function percentile(sorted, q) {
+  if (!sorted.length) return null;
+  var pos = q * (sorted.length - 1), lo = Math.floor(pos), hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+// ---------- STRESS TEST ----------
+// Past Indian sell-offs. The exact peak and trough are found in the Nifty 50's own daily
+// closes inside each window, not assumed.
+var STRESS_WINDOWS = [
+  { name: '2008 global financial crisis', from: '2008-01-01', to: '2008-12-31' },
+  { name: '2020 Covid crash', from: '2020-01-01', to: '2020-06-30' },
+  { name: '2021-22 rate-hike sell-off', from: '2021-10-01', to: '2022-07-31' },
+  { name: '2024-25 correction', from: '2024-09-01', to: '2025-04-30' }
+];
+// Largest peak-to-trough fall within [from, to]: { fall (negative), peakDate, troughDate }.
+function worstFall(dates, prices, from, to) {
+  var peak = null, peakD = null, best = null;
+  for (var i = 0; i < dates.length; i++) {
+    if (dates[i] < from || dates[i] > to || !(prices[i] > 0)) continue;
+    if (peak == null || prices[i] > peak) { peak = prices[i]; peakD = dates[i]; }
+    var dd = prices[i] / peak - 1;
+    if (!best || dd < best.fall) best = { fall: dd, peakDate: peakD, troughDate: dates[i] };
+  }
+  return best && best.fall < 0 ? best : null;
+}
+// Price on the last date <= d, if that date is no more than tolDays earlier.
+function valueOnOrBefore(dates, prices, d, tolDays) {
+  for (var i = dates.length - 1; i >= 0; i--) {
+    if (dates[i] <= d) {
+      return (Date.parse(d + 'T00:00:00Z') - Date.parse(dates[i] + 'T00:00:00Z')) / 86400000 <= tolDays && prices[i] > 0 ? prices[i] : null;
+    }
+  }
+  return null;
+}
+// items: [{ value, hist: {dates, prices} | null, beta | null }]. Each holding's own move
+// between the Nifty's peak and trough when it has prices for both days, otherwise its
+// beta times the Nifty's fall. pct is over the holdings that could be measured.
+function stressEstimate(items, scen) {
+  var covered = 0, change = 0, actual = 0, est = 0, per = [];
+  items.forEach(function (it) {
+    var m = null, how = null;
+    if (it.hist) {
+      var a = valueOnOrBefore(it.hist.dates, it.hist.prices, scen.peakDate, 7), b = valueOnOrBefore(it.hist.dates, it.hist.prices, scen.troughDate, 7);
+      if (a && b) { m = b / a - 1; how = 'actual'; }
+    }
+    if (m == null && it.beta != null && isFinite(it.beta)) { m = it.beta * scen.fall; how = 'beta'; }
+    if (m != null) { covered += it.value; change += it.value * m; if (how === 'actual') actual++; else est++; }
+    per.push({ move: m, how: how });
+  });
+  return { change: change, pct: covered > 0 ? change / covered : null, covered: covered, actual: actual, est: est, per: per };
+}
+// Beta of an asset against a benchmark over their last `days` common daily returns.
+function betaAgainst(asset, bench, days) {
+  var al = alignSeries([asset, bench]);
+  var n = al.dates.length;
+  if (n < 60) return null;
+  var from = Math.max(0, n - 1 - (days || 252));
+  var ra = simpleReturns(al.prices[0].slice(from)), rb = simpleReturns(al.prices[1].slice(from)), vb = covar(rb, rb);
+  return vb > 0 ? covar(ra, rb) / vb : null;
+}
+
+// ---------- BACKUP ----------
+
+var BACKUP_APP = 'finterm-india';
+function makeBackup(data, nowIso) {
+  return { app: BACKUP_APP, version: 1, exportedAt: nowIso, transactions: data.txns || [], alerts: data.alerts || [], watchlist: data.watch || [] };
+}
+// Validates a parsed backup file. Throws an Error with a readable message if it can't be used.
+function readBackup(obj) {
+  if (!obj || typeof obj !== 'object' || obj.app !== BACKUP_APP) throw new Error('This file is not a FINTERM INDIA backup.');
+  if (obj.version !== 1) throw new Error('This backup was made by a different version of FINTERM INDIA (version ' + obj.version + ').');
+  var txns = sanitizeTxns(obj.transactions), alerts = sanitizeAlerts(obj.alerts), watch = sanitizeWatch(obj.watchlist);
+  function len(a) { return Array.isArray(a) ? a.length : 0; }
+  var bad = buildHoldings(txns).errors;
+  if (bad.length) throw new Error('The backup has a sale of ' + bad[0].sym + ' that ' + bad[0].msg + '.');
+  return { txns: txns, alerts: alerts, watch: watch,
+    dropped: len(obj.transactions) - txns.length + len(obj.alerts) - alerts.length + len(obj.watchlist) - watch.length };
 }
 
 // ---------- PORTFOLIO RISK ----------
@@ -421,6 +817,14 @@ if (typeof module !== 'undefined' && module.exports) {
     projectCappedSimplex: projectCappedSimplex, equalWeights: equalWeights,
     minVarianceWeights: minVarianceWeights, minVolCap: minVolCap, riskParityWeights: riskParityWeights, csvCell: csvCell, toCSV: toCSV,
     quoteDayChange: quoteDayChange, heatmapYahooSymbol: heatmapYahooSymbol, sparkDayChange: sparkDayChange, sparkBatches: sparkBatches,
-    aiErrorMessage: aiErrorMessage
+    aiErrorMessage: aiErrorMessage,
+    STRATEGY_DEFAULTS: STRATEGY_DEFAULTS, STRATEGY_GRID: STRATEGY_GRID, strategyParamLabel: strategyParamLabel, walkForward: walkForward,
+    isISODate: isISODate, isMfCode: isMfCode, sanitizeTxns: sanitizeTxns, legacyToTxns: legacyToTxns, buildHoldings: buildHoldings,
+    xirr: xirr, portfolioCashflows: portfolioCashflows, parseMfapi: parseMfapi,
+    ALERT_CONDS: ALERT_CONDS, alertValueOk: alertValueOk, indicatorReading: indicatorReading, stepAlert: stepAlert,
+    sanitizeWatch: sanitizeWatch, watchStats: watchStats, sparkPoints: sparkPoints, compareStats: compareStats,
+    sipPath: sipPath, sipRequired: sipRequired, goalSimulation: goalSimulation, percentile: percentile,
+    STRESS_WINDOWS: STRESS_WINDOWS, worstFall: worstFall, valueOnOrBefore: valueOnOrBefore, stressEstimate: stressEstimate, betaAgainst: betaAgainst,
+    makeBackup: makeBackup, readBackup: readBackup
   };
 }
