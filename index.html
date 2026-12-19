@@ -236,6 +236,7 @@
         <input id="bt-capital" placeholder="Capital" type="number" value="100000" style="width:90px"/>
         <input id="bt-cost" placeholder="Cost bp/side" type="number" value="15" min="0" max="500" step="1" style="width:70px" title="Trading cost in basis points per side: about 10bp STT on delivery trades plus stamp duty, exchange fees and slippage" aria-label="Trading cost, basis points per side"/>
         <button class="btn p" id="bt-run-btn"><i class="ti ti-player-play" aria-hidden="true"></i> Run</button>
+        <button class="btn" id="bt-wf-btn" title="Re-tune the strategy on each past year and trade it only on the months after"><i class="ti ti-arrows-shuffle" aria-hidden="true"></i> Walk-forward</button>
       </div>
       <div class="load" id="bt-load" style="display:none">Running backtest...</div>
       <div class="err" id="bt-err" style="display:none"></div>
@@ -256,6 +257,18 @@
         <div class="r"><button class="btn" id="bt-csv-btn"><i class="ti ti-download" aria-hidden="true"></i> Export trades CSV</button></div>
         <button class="xbtn" id="bt-ai-btn">Ask AI to interpret these backtest results</button>
         <div class="ai-box" id="bt-ai" style="display:none"></div>
+      </div>
+      <div class="load" id="bt-wf-load" style="display:none">Running walk-forward test...</div>
+      <div class="err" id="bt-wf-err" style="display:none"></div>
+      <div id="bt-wf" style="display:none;margin-top:10px">
+        <div class="ic"><div class="ict" id="bt-wf-title">Walk-forward test</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Over the same unseen days</th><th>Return</th><th>Worst fall</th><th>Sharpe</th><th>Trades</th></tr></thead><tbody id="bt-wf-sum"></tbody></table></div>
+        </div>
+        <div class="cw" style="height:200px"><canvas id="bt-wf-c" role="img" aria-label="Walk-forward equity curves">Walk-forward chart</canvas></div>
+        <div class="ic"><div class="ict">Setting chosen for each window</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Traded from</th><th>to</th><th>Setting picked</th><th>Its return in the year before</th><th>Return in the window</th></tr></thead><tbody id="bt-wf-win"></tbody></table></div>
+        </div>
+        <div class="note" id="bt-wf-note"></div>
       </div>
     </div>
 

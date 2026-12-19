@@ -888,9 +888,118 @@ function doBacktest() {
       + (hist.adjusted ? 'Prices adjusted for dividends. ' : 'Prices not dividend-adjusted (' + (hist.src === 'live' ? 'not provided' : 'simulated data') + '). ')
       + 'Sharpe is in excess of the ' + RBI_POLICY.repo.toFixed(2) + '% repo rate. Invested ' + f1(res.exposure) + '% of days. Buy and hold pays the same costs. Past results on one stock and one period say little about the future.';
     dC('bt-c');
+    addNiftyToBacktest(++btSeq, period, dates.slice(0, equity.length), capital);
     var bhEquity = bh.equity;
     CH['bt-c'] = new Chart($('bt-c').getContext('2d'), { type: 'line', data: { labels: dates.slice(0, equity.length), datasets: [{ label: 'Strategy', data: equity, borderColor: '#4ADE80', borderWidth: 1.5, pointRadius: 0, fill: false }, { label: 'Buy and hold', data: bhEquity, borderColor: '#8892a4', borderWidth: 1, pointRadius: 0, fill: false, borderDash: [5, 3] }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 6 } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7, color: '#8892a4', font: { size: 10 } } }, y: { grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { color: '#8892a4', font: { size: 10 }, callback: function (v) { return fIN(v); } } } } } });
   });
+}
+
+// Benchmark price on each of `dates`: the last close on or before that day (null before
+// the benchmark's first date).
+function alignToDates(dates, hist) {
+  var out = [], j = 0, last = null;
+  for (var i = 0; i < dates.length; i++) {
+    while (j < hist.dates.length && hist.dates[j] <= dates[i]) { if (hist.prices[j] > 0) last = hist.prices[j]; j++; }
+    out.push(last);
+  }
+  return out;
+}
+// Return, worst fall and Sharpe (excess of the repo rate) of holding a price series.
+function seriesStats(px) {
+  var ex = [];
+  for (var i = 1; i < px.length; i++) ex.push(px[i] / px[i - 1] - 1 - RBI_REPO / 252);
+  var sd = stdev(ex);
+  return { ret: (px[px.length - 1] / px[0] - 1) * 100, maxDD: maxDrawdown(px) * 100, sharpe: sd > 0 ? mean(ex) / sd * Math.sqrt(252) : 0 };
+}
+
+// Adds the Nifty 50 to the backtest chart and note once its prices arrive. seq drops
+// the answer if another backtest has started since.
+var btSeq = 0;
+function addNiftyToBacktest(seq, period, dates, capital) {
+  fetchHistory('^NSEI', period, function (h) {
+    if (seq !== btSeq || !h || !CH['bt-c']) return;
+    var px = alignToDates(dates, h), base = px[0];
+    if (!(base > 0)) return;
+    var sim = h.src !== 'live';
+    CH['bt-c'].data.datasets.push({ label: 'Nifty 50' + (sim ? ' (simulated)' : ''), data: px.map(function (p) { return p ? capital * p / base : null; }), borderColor: '#60A5FA', borderWidth: 1, pointRadius: 0, fill: false });
+    CH['bt-c'].update();
+    var nret = (px[px.length - 1] / base - 1) * 100;
+    if (btResult) btResult.niftyRet = nret;
+    $('bt-note').textContent += ' Over the same dates the Nifty 50 ' + (nret >= 0 ? 'rose ' : 'fell ') + f1(Math.abs(nret)) + '%' + (sim ? ' (SIMULATED data)' : '') + ' (a price index, so without dividends, and no costs).';
+  });
+}
+
+// ---------- WALK-FORWARD TEST ----------
+
+var wfSeq = 0;
+function doWalkForward() {
+  var sym = ($('bt-sym').value || 'RELIANCE.NS').toUpperCase().trim(), strat = $('bt-strat').value, period = $('bt-period').value;
+  var capital = parseFloat($('bt-capital').value) || 100000, costBps = parseFloat($('bt-cost').value);
+  if (!(costBps >= 0 && costBps <= 500)) costBps = 15;
+  var err = $('bt-wf-err'), load = $('bt-wf-load'), seq = ++wfSeq;
+  $('bt-wf').style.display = 'none'; err.style.display = 'none';
+  function fail(m) { load.style.display = 'none'; err.style.display = 'block'; err.textContent = m; }
+  if (!STRATEGY_GRID[strat]) { fail('Buy and hold has no settings to tune. Pick one of the other strategies.'); return; }
+  if (period === '1y') { fail('A walk-forward test needs at least 2 years: one to tune on, and the rest to test on. Pick 2 or 5 years.'); return; }
+  load.style.display = 'block'; load.textContent = 'Loading prices for ' + sym + ' and the Nifty 50...';
+  fetchHistory(sym, period, function (hist, e1) {
+    if (seq !== wfSeq) return;
+    if (e1 || !hist) { fail('Could not load data for ' + sym + '.'); return; }
+    fetchHistory('^NSEI', period, function (bench) {
+      if (seq !== wfSeq) return;
+      load.textContent = 'Testing ' + STRATEGY_GRID[strat].length + ' settings in each window...';
+      setTimeout(function () {
+        try { finishWalkForward(sym, strat, capital, costBps, hist, bench, fail); }
+        catch (e) { console.error(e); fail('The walk-forward test failed: ' + e.message); }
+      }, 20);
+    });
+  });
+}
+
+function finishWalkForward(sym, strat, capital, costBps, hist, bench, fail) {
+  var closes = hist.adjPrices || hist.prices, dates = hist.dates;
+  var opens = hist.opens ? adjustOpens(hist.opens, hist.prices, closes) : null;
+  var test = closes.length >= 1000 ? 126 : 63;
+  var w = walkForward(closes, strat, capital, { costBps: costBps, rfAnnual: RBI_REPO, opens: opens, train: 252, test: test });
+  if (!w) { fail('Not enough history for ' + sym + ': a walk-forward test needs at least ' + (252 + test) + ' trading days.'); return; }
+  $('bt-wf-load').style.display = 'none';
+  var oos = dates.slice(w.from), stratName = $('bt-strat').options[$('bt-strat').selectedIndex].text;
+  var npx = bench ? alignToDates(oos, bench) : null, nifty = npx && npx.every(function (x) { return x > 0; }) ? seriesStats(npx) : null;
+  var nSim = bench && bench.src !== 'live';
+
+  function pc(x) { return '<td class="' + (x >= 0 ? 'up' : 'dn') + '">' + (x >= 0 ? '+' : '') + f1(x) + '%</td>'; }
+  function row(label, r, trades, strong) {
+    return '<tr' + (strong ? ' style="font-weight:700"' : '') + '><td>' + escapeHTML(label) + '</td>' + pc(r.ret) + '<td class="dn">-' + f1(r.maxDD) + '%</td><td>' + f2(r.sharpe) + '</td><td>' + trades + '</td></tr>';
+  }
+  function trades(r) { return r.closedTrades + (r.openPosition ? ' + 1 open' : ''); }
+  $('bt-wf-title').textContent = 'Walk-forward test: ' + stratName + ' on ' + shortSym(sym);
+  $('bt-wf-sum').innerHTML =
+    row('Walk-forward: settings re-picked every ' + test + ' trading days from the year before', w.wf, trades(w.wf), true) +
+    row('Best single setting, picked with hindsight (' + strategyParamLabel(strat, w.hindsight.params) + ')', w.hindsight.res, trades(w.hindsight.res)) +
+    row('Default setting (' + strategyParamLabel(strat) + ')', w.def, trades(w.def)) +
+    row('Buy and hold ' + shortSym(sym), w.bh, trades(w.bh)) +
+    (nifty ? row('Nifty 50' + (nSim ? ' (SIMULATED)' : '') + ': price index, no costs', nifty, '--') : '');
+  $('bt-wf-win').innerHTML = w.windows.map(function (x) {
+    return '<tr><td>' + escapeHTML(dates[x.from]) + '</td><td>' + escapeHTML(dates[x.to]) + '</td><td>' + escapeHTML(strategyParamLabel(strat, x.params)) + '</td>' + pc(x.trainRet) + pc(x.testRet) + '</tr>';
+  }).join('');
+
+  dC('bt-wf-c');
+  var ds = [
+    { label: 'Walk-forward', data: w.wf.equity, borderColor: '#4ADE80', borderWidth: 1.5, pointRadius: 0, fill: false },
+    { label: 'Hindsight best', data: w.hindsight.res.equity, borderColor: '#FF9933', borderWidth: 1, pointRadius: 0, fill: false, borderDash: [4, 3] },
+    { label: 'Buy and hold', data: w.bh.equity, borderColor: '#8892a4', borderWidth: 1, pointRadius: 0, fill: false, borderDash: [5, 3] }
+  ];
+  if (nifty) ds.push({ label: 'Nifty 50', data: npx.map(function (p) { return capital * p / npx[0]; }), borderColor: '#60A5FA', borderWidth: 1, pointRadius: 0, fill: false });
+  CH['bt-wf-c'] = new Chart($('bt-wf-c').getContext('2d'), { type: 'line', data: { labels: oos, datasets: ds }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 6 } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7, color: '#8892a4', font: { size: 10 } } }, y: { grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { color: '#8892a4', font: { size: 10 }, callback: function (v) { return fIN(v); } } } } } });
+
+  var gap = w.hindsight.res.ret - w.wf.ret;
+  $('bt-wf-note').textContent = (hist.src !== 'live' ? 'SIMULATED DATA: live prices for ' + sym + ' were unavailable, so these results describe synthetic prices. ' : '')
+    + 'Unseen days: ' + oos[0] + ' to ' + oos[oos.length - 1] + ' (' + (oos.length - 1) + ' trading days). Before each window, all ' + w.gridSize + ' settings were backtested on the 252 trading days just before it and the one with the highest return after costs traded the window; the windows run as one account, so a position can carry from one into the next. '
+    + 'The best single setting did ' + f1(Math.abs(gap)) + ' percentage points ' + (gap >= 0 ? 'better' : 'worse') + ' than the walk-forward result, but it could only be chosen after the fact: '
+    + (gap >= 0 ? 'that gap is how much of an ordinary backtest\'s best result comes from hindsight. ' : 'here re-tuning happened to beat every fixed setting. ')
+    + 'Fills at the next session\'s ' + (opens ? 'open' : 'close') + ', ' + costBps + ' bp costs per side, ' + (hist.adjusted ? 'dividend-adjusted prices' : 'prices not adjusted for dividends') + '. Sharpe is in excess of the ' + RBI_POLICY.repo.toFixed(2) + '% repo rate. '
+    + 'One stock and one period say little about the future.';
+  $('bt-wf').style.display = 'block';
 }
 
 // ---------- PORTFOLIO ----------
@@ -1370,7 +1479,7 @@ function doAI_BT() {
   askAI('bt-ai', function () {
     if (!btResult) return null;
     var r = btResult;
-    return 'A backtest of the "' + r.strat + '" strategy on ' + r.sym + ' with starting capital Rs ' + r.capital + ' produced: final value Rs ' + r.finalVal.toFixed(0) + ', total return ' + r.ret.toFixed(1) + '%, max drawdown ' + r.maxDD.toFixed(1) + '%, ' + r.trades + ' closed trades' + (r.openPosition ? ' plus one still open' : '') + ', win rate ' + (r.winRate == null ? 'n/a' : r.winRate + '%') + ', Sharpe ratio ' + r.sharpe + ' (excess of the repo rate), vs buy-and-hold ' + (r.ret - r.bhRet).toFixed(1) + 'pp. Trades fill at the next session, with ' + r.costBps + ' bp costs per side. In under 120 words, interpret these results - is this a good strategy, and what is its biggest weakness?';
+    return 'A backtest of the "' + r.strat + '" strategy on ' + r.sym + ' with starting capital Rs ' + r.capital + ' produced: final value Rs ' + r.finalVal.toFixed(0) + ', total return ' + r.ret.toFixed(1) + '%, max drawdown ' + r.maxDD.toFixed(1) + '%, ' + r.trades + ' closed trades' + (r.openPosition ? ' plus one still open' : '') + ', win rate ' + (r.winRate == null ? 'n/a' : r.winRate + '%') + ', Sharpe ratio ' + r.sharpe + ' (excess of the repo rate), vs buy-and-hold ' + (r.ret - r.bhRet).toFixed(1) + 'pp' + (r.niftyRet != null ? ', Nifty 50 ' + r.niftyRet.toFixed(1) + '% over the same dates (price index)' : '') + '. Trades fill at the next session, with ' + r.costBps + ' bp costs per side. In under 120 words, interpret these results - is this a good strategy, and what is its biggest weakness?';
   });
 }
 function doAI_P() {
@@ -1470,6 +1579,7 @@ document.addEventListener('DOMContentLoaded', function () {
   $('al-add-btn').addEventListener('click', addAlert);
   $('al-cond').addEventListener('change', onAlertCondChange);
   $('bt-run-btn').addEventListener('click', doBacktest);
+  $('bt-wf-btn').addEventListener('click', doWalkForward);
   $('bt-ai-btn').addEventListener('click', doAI_BT);
   $('p-add-btn').addEventListener('click', addPos);
   $('p-type').addEventListener('change', onPortTypeChange);
