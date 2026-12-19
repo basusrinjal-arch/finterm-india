@@ -728,15 +728,49 @@ function loadNews() {
 function alertSymbol(sym) { return (sym.indexOf('.') > -1 || sym.indexOf('^') > -1 || sym.indexOf('=') > -1) ? sym : sym + '.NS'; }
 function isIndianListing(sym) { return /\.(NS|BO)$/.test(sym) || /^\^(NSE|BSE|CNX|INDIAVIX)/.test(sym); }
 
+var ALERT_HINT = {
+  price: { ph: 'Price', def: '', bad: 'Enter a price above zero.' },
+  rsi: { ph: 'RSI level', def: 30, bad: 'Enter an RSI level between 0 and 100, e.g. 30 or 70.' },
+  ma: { ph: 'Days', def: 200, bad: 'Enter a moving-average length of 5 to 200 days, e.g. 50 or 200.' },
+  vol: { ph: 'Times', def: 2, bad: 'Enter a multiple above 1 and up to 20, e.g. 2 for twice the average.' }
+};
+function onAlertCondChange() {
+  var cond = $('al-cond').value, h = ALERT_HINT[ALERT_CONDS[cond]];
+  $('al-val').placeholder = h.ph;
+  $('al-val').value = cond === 'rsi_above' ? 70 : h.def;
+}
+function alertCondText(a) {
+  var v = a.val.toLocaleString('en-IN');
+  switch (a.cond) {
+    case 'above': return 'price above Rs ' + v;
+    case 'below': return 'price below Rs ' + v;
+    case 'rsi_below': return 'RSI (14) below ' + v;
+    case 'rsi_above': return 'RSI (14) above ' + v;
+    case 'ma_up': return 'crosses above its ' + v + '-day average';
+    case 'ma_down': return 'crosses below its ' + v + '-day average';
+    case 'vol_spike': return 'volume ' + v + 'x its 20-day average';
+  }
+  return a.cond;
+}
+// The indicator value an alert reads, formatted for display.
+function alertReadingText(a, x) {
+  if (x == null) return '';
+  var k = ALERT_CONDS[a.cond];
+  if (k === 'rsi') return 'RSI ' + f1(x);
+  if (k === 'ma') return 'average Rs ' + x.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  if (k === 'vol') return f1(x) + 'x average volume';
+  return 'Rs ' + x.toLocaleString('en-IN');
+}
+
 function addAlert() {
   var sym = normSymbol($('al-sym').value);
   var cond = $('al-cond').value;
   var val = parseFloat($('al-val').value);
   if (!sym) { alert('Enter a valid symbol, e.g. TCS.NS or ^NSEI'); return; }
-  if (!(val > 0)) { alert('Enter a price above zero'); return; }
-  alerts.push({ id: Date.now(), sym: alertSymbol(sym), cond: cond, val: val, triggered: false, hitPrice: null, hitAt: null });
+  if (!alertValueOk(cond, val)) { alert(ALERT_HINT[ALERT_CONDS[cond]].bad); return; }
+  alerts.push({ id: Date.now(), sym: alertSymbol(sym), cond: cond, val: val, triggered: false, hitPrice: null, hitAt: null, armed: false, hitValue: null, last: null });
   saveAlerts(); renderAlerts();
-  $('al-sym').value = ''; $('al-val').value = '';
+  $('al-sym').value = ''; onAlertCondChange();
   // Ask for notification permission on this click (browsers only allow it from a user action).
   if (typeof Notification !== 'undefined' && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (e) {} }
   lastAlertCheck = 0; checkAlerts();
@@ -749,18 +783,20 @@ function renderAlerts() {
   for (var i = 0; i < alerts.length; i++) {
     var a = alerts[i];
     var cls = a.triggered ? 'alert-triggered' : 'alert-active';
-    var condTxt = a.cond === 'above' ? 'above Rs ' : 'below Rs ';
+    var isPrice = ALERT_CONDS[a.cond] === 'price', hitTxt = isPrice ? (a.hitPrice ? 'Rs ' + a.hitPrice.toLocaleString('en-IN') : '') : alertReadingText(a, a.hitValue);
     var status = a.triggered
-      ? '<span class="dn">Triggered' + (a.hitPrice ? ' at Rs ' + escapeHTML(a.hitPrice.toLocaleString('en-IN')) : '') + (a.hitAt ? ', ' + escapeHTML(fmtISTTime(new Date(a.hitAt))) : '') + '</span>'
-      : '<span class="up">Active</span>';
-    html += '<div class="alert-item ' + cls + '"><div><span style="font-weight:700">' + escapeHTML(a.sym) + '</span> <span style="color:#8892a4">' + condTxt + escapeHTML(a.val.toLocaleString('en-IN')) + '</span></div><div style="display:flex;align-items:center;gap:8px">' + status + '<button class="btn al-remove" style="padding:2px 6px;font-size:11px" data-id="' + escapeHTML(a.id) + '" aria-label="Remove alert"><i class="ti ti-trash" aria-hidden="true"></i></button></div></div>';
+      ? '<span class="dn">Triggered' + (hitTxt ? ' at ' + escapeHTML(hitTxt) : '') + (a.hitAt ? ', ' + escapeHTML(fmtISTTime(new Date(a.hitAt))) : '') + '</span>'
+      : isCrossAlert(a.cond) && !a.armed
+        ? '<span style="color:#F0C36F" title="A crossing needs the price on the other side of the average first">Waiting for the price to be ' + (a.cond === 'ma_up' ? 'below' : 'above') + ' the average first</span>'
+        : '<span class="up">Active' + (!isPrice && a.last != null ? ' (now ' + escapeHTML(alertReadingText(a, a.last)) + ')' : '') + '</span>';
+    html += '<div class="alert-item ' + cls + '"><div><span style="font-weight:700">' + escapeHTML(a.sym) + '</span> <span style="color:#8892a4">' + escapeHTML(alertCondText(a)) + '</span></div><div style="display:flex;align-items:center;gap:8px">' + status + '<button class="btn al-remove" style="padding:2px 6px;font-size:11px" data-id="' + escapeHTML(a.id) + '" aria-label="Remove alert"><i class="ti ti-trash" aria-hidden="true"></i></button></div></div>';
   }
   el.innerHTML = html;
   var btns = document.querySelectorAll('.al-remove');
   for (var j = 0; j < btns.length; j++) { btns[j].addEventListener('click', function () { removeAlert(parseFloat(this.getAttribute('data-id'))); }); }
 }
 function notifyAlert(a) {
-  var msg = a.sym + ' is ' + a.cond + ' Rs ' + a.val.toLocaleString('en-IN') + ' (now Rs ' + a.hitPrice.toLocaleString('en-IN') + ')';
+  var msg = a.sym + ': ' + alertCondText(a) + ' (' + (ALERT_CONDS[a.cond] === 'price' ? 'now Rs ' + a.hitPrice.toLocaleString('en-IN') : alertReadingText(a, a.hitValue) + ', price Rs ' + (a.hitPrice || 0).toLocaleString('en-IN')) + ')';
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     try { new Notification('FINTERM alert', { body: msg, tag: 'finterm-' + a.id }); } catch (e) {}
   }
@@ -785,20 +821,31 @@ function checkAlerts() {
   var open = nseSession(new Date()).open;
   if (!open && Date.now() - lastAlertCheck < 10 * 60000) return;
   lastAlertCheck = Date.now(); alertCheckBusy = true;
-  var checked = 0, changed = false;
-  pending.forEach(function (a) {
-    fetchPriceOnly(a.sym, function (q) {
-      checked++;
-      if (q && q.src === 'live' && q.price > 0) {
-        var hit = (a.cond === 'above' && q.price > a.val) || (a.cond === 'below' && q.price < a.val);
-        if (hit) { a.triggered = true; a.hitPrice = q.price; a.hitAt = Date.now(); changed = true; notifyAlert(a); }
+  var i = 0, changed = false;
+  function fire(a, price, value) { a.triggered = true; a.hitPrice = price; a.hitValue = value; a.hitAt = Date.now(); changed = true; notifyAlert(a); }
+  // One at a time, so a long alert list doesn't flood the CORS proxy.
+  function next() {
+    if (i >= pending.length) { alertCheckBusy = false; if (changed) { saveAlerts(); renderAlerts(); } return; }
+    var a = pending[i++];
+    if (ALERT_CONDS[a.cond] === 'price') {
+      fetchPriceOnly(a.sym, function (q) {
+        if (q && q.src === 'live' && q.price > 0 && ((a.cond === 'above' && q.price > a.val) || (a.cond === 'below' && q.price < a.val))) fire(a, q.price, null);
+        next();
+      });
+      return;
+    }
+    fetchHistory(a.sym, '1y', function (h) {
+      var rd = h && h.src === 'live' ? indicatorReading(a.cond, a.val, h) : null;
+      if (rd) {
+        var st = stepAlert(a, rd.state);
+        if (st.armed !== a.armed || a.last !== rd.value) changed = true;
+        a.armed = st.armed; a.last = rd.value;
+        if (st.fire) fire(a, h.prices[h.prices.length - 1], rd.value);
       }
-      if (checked === pending.length) {
-        alertCheckBusy = false;
-        if (changed) { saveAlerts(); renderAlerts(); }
-      }
+      next();
     });
-  });
+  }
+  next();
 }
 
 // ---------- BACKTEST ----------
@@ -1421,6 +1468,7 @@ document.addEventListener('DOMContentLoaded', function () {
   $('hm-ai-btn').addEventListener('click', doAI_HM);
   $('news-load-btn').addEventListener('click', loadNews);
   $('al-add-btn').addEventListener('click', addAlert);
+  $('al-cond').addEventListener('change', onAlertCondChange);
   $('bt-run-btn').addEventListener('click', doBacktest);
   $('bt-ai-btn').addEventListener('click', doAI_BT);
   $('p-add-btn').addEventListener('click', addPos);

@@ -207,13 +207,18 @@
     <!-- ALERTS -->
     <div class="scr" id="scr-al">
       <div class="r">
-        <input id="al-sym" placeholder="Symbol" style="width:90px"/>
-        <select id="al-cond"><option value="above">Price above</option><option value="below">Price below</option></select>
-        <input id="al-val" placeholder="Value" type="number" style="width:80px"/>
+        <input id="al-sym" placeholder="Symbol" style="width:90px" list="stock-list"/>
+        <select id="al-cond" aria-label="Condition">
+          <option value="above">Price above</option><option value="below">Price below</option>
+          <option value="rsi_below">RSI (14) below</option><option value="rsi_above">RSI (14) above</option>
+          <option value="ma_up">Price crosses above its moving average (days)</option><option value="ma_down">Price crosses below its moving average (days)</option>
+          <option value="vol_spike">Volume at least this many times its 20-day average</option>
+        </select>
+        <input id="al-val" placeholder="Price" type="number" step="any" style="width:80px" aria-label="Alert value"/>
         <button class="btn p" id="al-add-btn"><i class="ti ti-bell" aria-hidden="true"></i> Add alert</button>
       </div>
       <div id="al-list"></div>
-      <div class="note">Alerts check live quotes every 30 seconds while NSE is open (every 10 minutes when closed) and only trigger on live prices, never simulated ones. They are saved in this browser and survive a reload. Allow notifications to be told when one triggers; this tab has to stay open.</div>
+      <div class="note">Alerts check live quotes every 30 seconds while NSE is open (every 10 minutes when closed) and only trigger on live data, never simulated. RSI, moving-average and volume alerts use daily prices refreshed every 10 minutes, with today's session as the latest bar, so today's volume is the volume so far. A crossing alert only fires after it has seen the price on the other side of the average first. Alerts are saved in this browser and survive a reload. Allow notifications to be told when one triggers; this tab has to stay open.</div>
     </div>
 
     <!-- BACKTEST -->
