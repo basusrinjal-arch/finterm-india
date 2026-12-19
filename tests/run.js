@@ -362,7 +362,7 @@
     function msg(o) { try { L.readBackup(o); return ''; } catch (e) { return e.message; } }
     ok(/not a FINTERM/.test(msg({ hello: 1 })));
     ok(/version/.test(msg({ app: 'finterm-india', version: 9 })));
-    ok(/sale/.test(msg({ app: 'finterm-india', version: 1, transactions: [{ sym: 'A.NS', side: 'sell', qty: 1, price: 1, date: '2024-01-01' }] })));
+    ok(/sale of 1 on 2024-01-01 is more than the 0 held/.test(msg({ app: 'finterm-india', version: 1, transactions: [{ sym: 'A.NS', side: 'sell', qty: 1, price: 1, date: '2024-01-01' }] })));
   });
 
   // ---------- day change ----------

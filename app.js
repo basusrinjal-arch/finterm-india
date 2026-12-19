@@ -58,17 +58,28 @@ function fetchJSON(url, ttlMs, bestEffort) {
 }
 
 // ---------- LOCAL STORAGE (portfolio + alerts survive a reload) ----------
-var STORE_KEYS = { port: 'finterm.portfolio.v1', alerts: 'finterm.alerts.v1' };
+// port (finterm.portfolio.v1) is the pre-transactions format: read once to migrate, never written.
+var STORE_KEYS = { port: 'finterm.portfolio.v1', txns: 'finterm.txns.v1', alerts: 'finterm.alerts.v1', watch: 'finterm.watchlist.v1' };
 function loadStored(key, sanitize) {
   try { return sanitize(JSON.parse(localStorage.getItem(key) || '[]')); } catch (e) { return []; }
 }
 function saveStored(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { console.warn('Could not save ' + key + ':', e.message); }
 }
-function savePort() { saveStored(STORE_KEYS.port, port.map(function (p) { return { sym: p.sym, qty: p.qty, cost: p.cost, typ: p.typ }; })); }
+function saveTxns() { saveStored(STORE_KEYS.txns, txns); }
 function saveAlerts() { saveStored(STORE_KEYS.alerts, alerts); }
+function saveWatch() { saveStored(STORE_KEYS.watch, watch); }
+function loadTxns() {
+  var raw = null;
+  try { raw = localStorage.getItem(STORE_KEYS.txns); } catch (e) {}
+  if (raw != null) { try { return sanitizeTxns(JSON.parse(raw)); } catch (e) { return []; } }
+  var migrated = legacyToTxns(loadStored(STORE_KEYS.port, function (a) { return a; }));
+  if (migrated.length) saveStored(STORE_KEYS.txns, migrated);
+  return migrated;
+}
 
-var CH = {}, port = [], alerts = [], tdata = null, btResult = null, curA = null, lastForecast = null;
+// port: holdings derived from txns (see rebuildPort), with their latest prices.
+var CH = {}, port = [], txns = [], watch = [], alerts = [], tdata = null, btResult = null, curA = null, lastForecast = null;
 var inds = { sma: true, bb: false, rsi: false, macd: false, vol: false, ema: false, atr: false };
 
 function fIN(n) {
@@ -837,42 +848,143 @@ function doBacktest() {
 
 // ---------- PORTFOLIO ----------
 
-function addPos() {
-  var sym = normSymbol($('p-sym').value);
-  var qty = parseFloat($('p-qty').value);
-  var cost = parseFloat($('p-cost').value);
-  var typ = $('p-type').value;
-  if (!sym) { alert('Enter a valid symbol, e.g. TCS.NS'); return; }
-  if (!(qty > 0) || !(cost > 0)) { alert('Quantity and average price must be above zero'); return; }
-  var idx = -1; for (var i = 0; i < port.length; i++) { if (port[i].sym === sym) { idx = i; break; } }
-  if (idx >= 0) { port[idx].qty = qty; port[idx].cost = cost; port[idx].typ = typ; }
-  else { port.push({ sym: sym, qty: qty, cost: cost, typ: typ, price: null, dayChg: null }); }
-  $('p-sym').value = ''; $('p-qty').value = ''; $('p-cost').value = '';
-  hideRisk(); savePort(); renderP(); refreshP();
+// ---------- MUTUAL FUNDS (AMFI NAVs via mfapi.in, which allows cross-origin requests) ----------
+
+var MFAPI = 'https://api.mfapi.in/mf/';
+function fetchMfHistory(code, cb) {
+  if (!LIVE_MODE) { cb(null, new Error('fund NAVs are only loaded in live mode')); return; }
+  // bestEffort: a fund lookup failing must not pause the Yahoo data for the whole terminal
+  fetchJSON(MFAPI + encodeURIComponent(code), TTL.history, true)
+    .then(function (d) {
+      var m = parseMfapi(d);
+      if (!m) throw new Error('no NAV data for scheme ' + code);
+      m.adjPrices = m.prices; m.adjusted = true; m.src = 'live'; // growth-plan NAVs already include reinvested income
+      cb(m, null);
+    })
+    .catch(function (e) { cb(null, e); });
 }
-function delPos(sym) { port = port.filter(function (p) { return p.sym !== sym; }); hideRisk(); savePort(); renderP(); }
+function isoDaysAgo(n) { return new Date(Date.now() - n * 86400000).toISOString().slice(0, 10); }
+// Price history for any holding: Yahoo for listed symbols, AMFI NAVs for funds.
+function fetchAssetHistory(p, rangeKey, cb) {
+  if (p.typ !== 'mf') { fetchHistory(p.sym, rangeKey, cb); return; }
+  fetchMfHistory(p.sym, function (h, err) {
+    if (!h) { cb(null, err); return; }
+    var from = isoDaysAgo({ '1y': 366, '2y': 731, '5y': 1827 }[rangeKey] || 366), i = 0;
+    while (i < h.dates.length && h.dates[i] < from) i++;
+    cb({ dates: h.dates.slice(i), prices: h.prices.slice(i), adjPrices: h.prices.slice(i), adjusted: true, src: 'live', name: h.name }, null);
+  });
+}
+// Latest price and day change for any holding.
+function fetchAssetPrice(p, cb) {
+  if (p.typ !== 'mf') { fetchPriceOnly(p.sym, cb); return; }
+  fetchMfHistory(p.sym, function (h, err) {
+    if (!h) { cb(null, err); return; }
+    var n = h.prices.length, last = h.prices[n - 1], prev = n > 1 ? h.prices[n - 2] : null;
+    cb({ sym: p.sym, price: last, chg: prev ? last - prev : null, chgPct: prev ? (last / prev - 1) * 100 : null, src: 'live', asOf: h.dates[n - 1] }, null);
+  });
+}
+var mfSearchTimer = null, mfSearchSeq = 0;
+function mfSearch() {
+  var q = ($('p-sym').value || '').trim();
+  if ($('p-type').value !== 'mf' || q.length < 3 || isMfCode(q)) return;
+  clearTimeout(mfSearchTimer);
+  mfSearchTimer = setTimeout(function () {
+    var seq = ++mfSearchSeq;
+    fetchJSON(MFAPI + 'search?q=' + encodeURIComponent(q), 10 * 60000, true).then(function (list) {
+      if (seq !== mfSearchSeq || !Array.isArray(list)) return;
+      $('mf-list').innerHTML = list.slice(0, 40).map(function (f) {
+        return isMfCode(f.schemeCode) ? '<option value="' + escapeHTML(f.schemeCode) + '">' + escapeHTML(f.schemeName) + '</option>' : '';
+      }).join('');
+    }).catch(function (e) { console.warn('Fund search failed:', e.message); });
+  }, 350);
+}
+function onPortTypeChange() {
+  var mf = $('p-type').value === 'mf', s = $('p-sym');
+  s.setAttribute('list', mf ? 'mf-list' : 'stock-list');
+  s.placeholder = mf ? 'Fund name or AMFI code' : 'Symbol e.g. TCS.NS';
+  $('p-qty').placeholder = mf ? 'Units' : 'Qty';
+  $('p-cost').placeholder = mf ? 'NAV' : 'Price';
+  s.value = '';
+}
+
+// ---------- PORTFOLIO (transactions -> holdings) ----------
+
+var realisedTotal = 0, priceCache = {}; // priceCache: holding key -> { price, dayChg, src }
+function rebuildPort() {
+  var b = buildHoldings(txns);
+  realisedTotal = b.realised;
+  port = b.holdings.map(function (h) {
+    var c = priceCache[h.key] || {};
+    h.price = c.price || null; h.dayChg = c.dayChg != null ? c.dayChg : null; h.src = c.src; h.asOf = c.asOf;
+    return h;
+  });
+}
+function shortName(s, max) { max = max || 26; return s.length > max ? s.slice(0, max - 1) + '\u2026' : s; }
+function dispName(p, max) { return shortName(p.typ === 'mf' ? (p.name || 'Fund ' + p.sym) : shortSym(p.sym), max); }
+function pMsg(text) { var el = $('p-msg'); el.textContent = text || ''; el.style.display = text ? 'block' : 'none'; }
+function nextTxnId() { return txns.reduce(function (m, t) { return Math.max(m, t.id); }, 0) + 1; }
+// Holdings, risk and stress figures describe the transactions they were run on.
+function portChanged() { saveTxns(); hideRisk(); hideStress(); rebuildPort(); renderP(); }
+
+function addPos() {
+  var typ = $('p-type').value, side = $('p-side').value, raw = ($('p-sym').value || '').trim();
+  var sym = assetSym(raw, typ), qty = parseFloat($('p-qty').value), price = parseFloat($('p-cost').value), date = $('p-date').value;
+  if (!sym) { pMsg(typ === 'mf' ? 'Type part of the fund\'s name and pick it from the list (that fills in its AMFI scheme code), or enter the code itself.' : 'Enter a valid symbol, e.g. TCS.NS'); return; }
+  if (!(qty > 0) || !(price > 0)) { pMsg('Quantity and price must be above zero.'); return; }
+  if (!isISODate(date)) { pMsg('Enter the trade date.'); return; }
+  if (date > istDateStamp()) { pMsg('The trade date is in the future.'); return; }
+  var t = { id: nextTxnId(), sym: sym, typ: typ, side: side, qty: qty, price: price, date: date, name: null };
+  var bad = buildHoldings(txns.concat([t])).errors;
+  if (bad.length) { pMsg('Not added: for ' + bad[0].sym + ', ' + bad[0].msg + '.'); return; }
+  function commit(name) {
+    t.name = name; txns.push(t);
+    $('p-sym').value = ''; $('p-qty').value = ''; $('p-cost').value = '';
+    pMsg(''); portChanged(); refreshP();
+  }
+  if (typ !== 'mf') { commit(null); return; }
+  pMsg('Looking up AMFI scheme ' + sym + '...');
+  fetchMfHistory(sym, function (h, err) {
+    if (!h) { pMsg('Could not load AMFI scheme ' + sym + (err ? ' (' + err.message + ')' : '') + '. Check the code, or try again.'); return; }
+    commit(h.name);
+  });
+}
+function delPos(key) {
+  var p = port.filter(function (x) { return x.key === key; })[0];
+  var n = txns.filter(function (t) { return holdingKey(t) === key; }).length;
+  if (!p || !confirm('Remove ' + dispName(p, 60) + ' and its ' + n + ' transaction' + (n === 1 ? '' : 's') + '?')) return;
+  txns = txns.filter(function (t) { return holdingKey(t) !== key; });
+  pMsg(''); portChanged();
+}
+function delTxn(id) {
+  var rest = txns.filter(function (t) { return t.id !== id; });
+  var bad = buildHoldings(rest).errors;
+  if (bad.length) { pMsg('Delete the later sale first: without this purchase, for ' + bad[0].sym + ', ' + bad[0].msg + '.'); return; }
+  txns = rest; pMsg(''); portChanged();
+}
 // The risk panel describes the holdings it was run on, so it goes away when they change.
 function hideRisk() { $('p-risk').style.display = 'none'; $('p-risk-err').style.display = 'none'; }
+function hideStress() { var s = $('p-stress'); if (s) { s.style.display = 'none'; $('p-stress-err').style.display = 'none'; } }
 
 var refreshBusy = false;
 function refreshP() {
   if (refreshBusy) return;
   refreshBusy = true;
-  var i = 0;
+  var list = port.slice(), i = 0;
   function next() {
-    if (i >= port.length) { refreshBusy = false; renderP(); return; }
-    var p = port[i];
-    fetchPriceOnly(p.sym, function (q) {
-      if (q) { p.price = q.price; p.dayChg = q.chg; p.src = q.src; }
+    if (i >= list.length) { refreshBusy = false; rebuildPort(); renderP(); return; }
+    var p = list[i];
+    fetchAssetPrice(p, function (q) {
+      if (q && q.price > 0) priceCache[p.key] = { price: q.price, dayChg: q.chg, src: q.src, asOf: q.asOf };
       i++; next();
     });
   }
   next();
 }
 
+function signedIN(x) { return (x >= 0 ? '+' : '-') + fIN(Math.abs(x)); }
 function renderP() {
   var tbody = $('p-body'); var html = '';
-  var tv = 0, tc = 0, dayT = 0;
+  var tv = 0, tc = 0, dayT = 0, inv = 0, sim = false;
   for (var i = 0; i < port.length; i++) {
     var p = port[i];
     var val = p.price ? p.price * p.qty : null;
@@ -880,32 +992,65 @@ function renderP() {
     var pnl = val != null ? val - cT : null;
     var pnlP = val != null ? ((val / cT - 1) * 100) : null;
     var dc = (p.price && p.dayChg != null) ? p.dayChg * p.qty : 0;
+    inv += cT;
     // Totals only count positions that have a price, so P&L isn't distorted while
     // quotes are still loading (or if one fails).
-    if (val != null) { tv += val; tc += cT; dayT += dc; }
+    if (val != null) { tv += val; tc += cT; dayT += dc; if (p.src !== 'live') sim = true; }
     var up = pnl == null || pnl >= 0;
     var bk = 'b' + (p.typ ? p.typ.charAt(0) : 's');
     var simTag = (p.price && p.src && p.src !== 'live') ? ' <span class="src-badge src-sim" title="Live quote unavailable - simulated price">SIM</span>' : '';
-    html += '<tr><td style="font-weight:700">' + escapeHTML(p.sym.replace('.NS', '')) + '</td><td><span class="bdg ' + bk + '">' + escapeHTML(p.typ || 'stock') + '</span></td><td>' + escapeHTML(p.qty) + '</td><td>' + (p.price ? fINp(p.price) + simTag : '...') + '</td><td>' + (val != null ? fIN(val) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnl != null ? (up ? '+' : '-') + fIN(Math.abs(pnl)) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnlP != null ? (up ? '+' : '') + f1(pnlP) + '%' : '--') + '</td><td><button class="btn p-remove" style="padding:2px 5px;font-size:11px" data-sym="' + escapeHTML(p.sym) + '" aria-label="Remove"><i class="ti ti-trash" aria-hidden="true"></i></button></td></tr>';
+    var label = p.typ === 'mf' ? '<span title="' + escapeHTML((p.name || '') + ' (AMFI ' + p.sym + ')') + '">' + escapeHTML(dispName(p, 30)) + '</span>' : escapeHTML(dispName(p));
+    var priceCell = p.price ? fINp(p.price) + simTag + (p.asOf ? '<div style="font-size:9px;color:#8892a4">NAV ' + escapeHTML(p.asOf) + '</div>' : '') : '...';
+    html += '<tr><td style="font-weight:700">' + label + '</td><td><span class="bdg ' + bk + '">' + escapeHTML(p.typ === 'mf' ? 'fund' : (p.typ || 'stock')) + '</span></td><td>' + escapeHTML(p.qty) + '</td><td>' + fINp(p.cost) + '</td><td>' + priceCell + '</td><td>' + (val != null ? fIN(val) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnl != null ? signedIN(pnl) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnlP != null ? (up ? '+' : '') + f1(pnlP) + '%' : '--') + '</td><td><button class="btn p-remove" style="padding:2px 5px;font-size:11px" data-key="' + escapeHTML(p.key) + '" aria-label="Remove holding"><i class="ti ti-trash" aria-hidden="true"></i></button></td></tr>';
   }
-  tbody.innerHTML = html;
+  tbody.innerHTML = html || '<tr><td colspan="9" style="color:#8892a4">No holdings yet. Add a purchase above.</td></tr>';
   var btns = document.querySelectorAll('.p-remove');
-  for (var j = 0; j < btns.length; j++) { btns[j].addEventListener('click', function () { delPos(this.getAttribute('data-sym')); }); }
+  for (var j = 0; j < btns.length; j++) { btns[j].addEventListener('click', function () { delPos(this.getAttribute('data-key')); }); }
   var pnl = tv - tc, pnlP = tc ? (pnl / tc * 100) : 0, up = pnl >= 0, dup = dayT >= 0;
   $('p-tv').textContent = tv ? fIN(tv) : 'Rs 0';
-  var pe = $('p-pnl'); pe.textContent = tc ? (up ? '+' : '-') + fIN(Math.abs(pnl)) : '--'; pe.className = 'kv ' + (up ? 'up' : 'dn');
+  var pe = $('p-pnl'); pe.textContent = tc ? signedIN(pnl) : '--'; pe.className = 'kv ' + (up ? 'up' : 'dn');
   $('p-pnlp').textContent = tc ? (up ? '+' : '') + f1(pnlP) + '%' : ''; $('p-pnlp').className = 'ks ' + (up ? 'up' : 'dn');
-  var de = $('p-day'); de.textContent = tc ? (dup ? '+' : '-') + fIN(Math.abs(dayT)) : '--'; de.className = 'kv ' + (dup ? 'up' : 'dn');
+  var de = $('p-day'); de.textContent = tc ? signedIN(dayT) : '--'; de.className = 'kv ' + (dup ? 'up' : 'dn');
   $('p-cnt').textContent = port.length;
+  var re = $('p-real'); re.textContent = txns.some(function (t) { return t.side === 'sell'; }) ? signedIN(realisedTotal) : '--'; re.className = 'kv ' + (realisedTotal >= 0 ? 'up' : 'dn');
+  $('p-inv').textContent = inv ? fIN(inv) : '--';
+  renderXirr(sim);
+  renderTxns();
   dC('p-d');
   var hasPrices = port.filter(function (p) { return p.price; });
   if (hasPrices.length) {
     $('p-cw').style.display = 'block';
     var vals = hasPrices.map(function (p) { return Math.round(p.price * p.qty * 100) / 100; });
-    var syms = hasPrices.map(function (p) { return p.sym.replace('.NS', ''); });
+    var syms = hasPrices.map(function (p) { return dispName(p, 18); });
     var cols = ['#FF9933', '#4ADE80', '#60A5FA', '#C29CF0', '#F87171', '#FFB05C', '#6FE090', '#F0C36F'];
     CH['p-d'] = new Chart($('p-d').getContext('2d'), { type: 'doughnut', data: { labels: syms, datasets: [{ data: vals, backgroundColor: cols.slice(0, syms.length), borderWidth: 1, borderColor: 'rgba(136,146,164,0.15)' }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, position: 'right', labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 5 } } } } });
   } else { $('p-cw').style.display = 'none'; }
+}
+
+function renderXirr(sim) {
+  var el = $('p-xirr'), note = $('p-xirr-note'), cf = portfolioCashflows(txns, port, istDateStamp());
+  el.className = 'kv'; el.textContent = '--';
+  if (!cf.flows) {
+    note.textContent = cf.reason === 'undated' ? 'needs a date on every trade (older entries have none)'
+      : cf.reason === 'prices' ? 'waiting for prices' : '';
+    return;
+  }
+  var r = xirr(cf.flows);
+  if (r == null) { note.textContent = 'not enough history yet'; return; }
+  el.textContent = (r >= 0 ? '+' : '') + (r * 100).toFixed(1) + '% a year'; el.className = 'kv ' + (r >= 0 ? 'up' : 'dn');
+  note.textContent = (cf.years < 1 ? 'under a year of history, so this swings a lot' : 'since ' + cf.firstDate) + (sim ? '; uses simulated prices' : '');
+}
+
+function renderTxns() {
+  var list = txns.slice().sort(cmpTxn).reverse(), names = {};
+  port.forEach(function (p) { names[p.key] = p; });
+  $('p-tx-sum').textContent = 'Transactions (' + txns.length + ')';
+  $('p-tx-body').innerHTML = list.length ? list.map(function (t) {
+    var who = names[holdingKey(t)] || { typ: t.typ, sym: t.sym, name: t.name };
+    return '<tr><td>' + (t.date ? escapeHTML(t.date) : '<span style="color:#8892a4" title="Saved before trades had dates">no date</span>') + '</td><td class="' + (t.side === 'buy' ? 'up' : 'dn') + '">' + (t.side === 'buy' ? 'Buy' : 'Sell') + '</td><td>' + escapeHTML(dispName(who, 28)) + '</td><td>' + escapeHTML(t.qty) + '</td><td>' + fINp(t.price) + '</td><td>' + fIN(t.qty * t.price) + '</td><td><button class="btn tx-remove" style="padding:2px 5px;font-size:11px" data-id="' + t.id + '" aria-label="Delete transaction"><i class="ti ti-trash" aria-hidden="true"></i></button></td></tr>';
+  }).join('') : '<tr><td colspan="7" style="color:#8892a4">None yet.</td></tr>';
+  var btns = document.querySelectorAll('.tx-remove');
+  for (var j = 0; j < btns.length; j++) { btns[j].addEventListener('click', function () { delTxn(parseFloat(this.getAttribute('data-id'))); }); }
 }
 
 // ---------- PORTFOLIO RISK + ALLOCATION ----------
@@ -922,25 +1067,25 @@ function doRisk() {
   hideRisk();
   if (!held.length) { $('p-risk-err').style.display = 'block'; $('p-risk-err').textContent = 'Add at least one position first.'; return; }
   riskBusy = true;
-  var syms = held.map(function (p) { return p.sym; }).concat(['^NSEI']);
+  var items = held.concat([{ sym: '^NSEI', typ: 'index' }]);
   var got = [], i = 0, load = $('p-risk-load');
   load.style.display = 'block';
   function next() {
-    if (i >= syms.length) {
+    if (i >= items.length) {
       riskBusy = false; load.style.display = 'none';
       try { finishRisk(held, got.slice(0, held.length), got[held.length]); }
       catch (e) { console.error(e); $('p-risk-err').style.display = 'block'; $('p-risk-err').textContent = 'Could not calculate risk: ' + e.message; }
       return;
     }
-    load.textContent = 'Loading 1 year of prices: ' + shortSym(syms[i]) + ' (' + (i + 1) + ' of ' + syms.length + ')...';
-    fetchHistory(syms[i], '1y', function (h, err) { got.push(!err && h && h.prices && h.prices.length >= 60 ? h : null); i++; next(); });
+    load.textContent = 'Loading 1 year of prices: ' + (items[i].sym === '^NSEI' ? 'Nifty 50' : dispName(items[i], 30)) + ' (' + (i + 1) + ' of ' + items.length + ')...';
+    fetchAssetHistory(items[i], '1y', function (h, err) { got.push(!err && h && h.prices && h.prices.length >= 60 ? h : null); i++; next(); });
   }
   next();
 }
 
 function finishRisk(held, hists, bench) {
   var used = [], skipped = [];
-  for (var j = 0; j < held.length; j++) { if (hists[j]) used.push({ p: held[j], h: hists[j] }); else skipped.push(shortSym(held[j].sym)); }
+  for (var j = 0; j < held.length; j++) { if (hists[j]) used.push({ p: held[j], h: hists[j] }); else skipped.push(dispName(held[j], 20)); }
   if (!used.length) { $('p-risk-err').style.display = 'block'; $('p-risk-err').textContent = 'No price history could be loaded for these holdings.'; return; }
   var series = used.map(function (u) { return { dates: u.h.dates, prices: u.h.adjPrices || u.h.prices }; });
   if (bench) series.push({ dates: bench.dates, prices: bench.adjPrices || bench.prices });
@@ -948,7 +1093,7 @@ function finishRisk(held, hists, bench) {
   if (al.dates.length < 60) { $('p-risk-err').style.display = 'block'; $('p-risk-err').textContent = 'Only ' + al.dates.length + ' trading days are common to all holdings; need at least 60.'; return; }
   var prices = al.prices.slice(0, n), benchP = bench ? al.prices[n] : null;
   var risk = portfolioRisk(prices, used.map(function (u) { return u.p.qty; }), benchP);
-  var simulated = used.filter(function (u) { return u.h.src !== 'live'; }).map(function (u) { return shortSym(u.p.sym); });
+  var simulated = used.filter(function (u) { return u.h.src !== 'live'; }).map(function (u) { return dispName(u.p, 20); });
   if (bench && bench.src !== 'live') simulated.push('Nifty 50');
 
   $('p-r-vol').textContent = pct(risk.annVol);
@@ -960,11 +1105,11 @@ function finishRisk(held, hists, bench) {
   var rows = '';
   for (var k = 0; k < n; k++) {
     var heavy = risk.riskShare[k] > risk.weights[k] * 1.25 && n > 1;
-    rows += '<tr><td style="font-weight:700">' + escapeHTML(shortSym(used[k].p.sym)) + '</td><td>' + pct(risk.weights[k]) + '</td><td>' + pct(risk.assetVol[k]) + '</td><td' + (heavy ? ' class="dn" title="More risk than its weight"' : '') + '>' + pct(risk.riskShare[k]) + '</td></tr>';
+    rows += '<tr><td style="font-weight:700">' + escapeHTML(dispName(used[k].p, 20)) + '</td><td>' + pct(risk.weights[k]) + '</td><td>' + pct(risk.assetVol[k]) + '</td><td' + (heavy ? ' class="dn" title="More risk than its weight"' : '') + '>' + pct(risk.riskShare[k]) + '</td></tr>';
   }
   $('p-r-body').innerHTML = rows;
 
-  var labels = used.map(function (u) { return escapeHTML(shortSym(u.p.sym)); });
+  var labels = used.map(function (u) { return escapeHTML(dispName(u.p, 14)); });
   if (n >= 2) {
     var t = '<table class="tbl"><thead><tr><th></th>' + labels.map(function (l) { return '<th>' + l + '</th>'; }).join('') + '</tr></thead><tbody>';
     for (var a = 0; a < n; a++) {
@@ -1020,10 +1165,10 @@ function r2(x) { return x == null || !isFinite(x) ? null : Math.round(x * 100) /
 
 function exportPortCSV() {
   if (!port.length) { alert('No positions to export.'); return; }
-  var rows = [['Symbol', 'Type', 'Quantity', 'Average price (Rs)', 'Last price (Rs)', 'Price source', 'Value (Rs)', 'P&L (Rs)', 'P&L %']];
+  var rows = [['Symbol or AMFI code', 'Name', 'Type', 'Quantity', 'Average cost (Rs)', 'Last price (Rs)', 'Price source', 'Value (Rs)', 'Unrealised P&L (Rs)', 'P&L %']];
   port.forEach(function (p) {
     var val = p.price ? p.price * p.qty : null, cost = p.cost * p.qty;
-    rows.push([p.sym, p.typ || 'stock', p.qty, p.cost, p.price ? r2(p.price) : null,
+    rows.push([p.sym, p.typ === 'mf' ? p.name : '', p.typ === 'mf' ? 'mutual fund' : (p.typ || 'stock'), p.qty, r2(p.cost), p.price ? r2(p.price) : null,
       p.price ? (p.src === 'live' ? 'live' : 'simulated') : 'not loaded',
       r2(val), val != null ? r2(val - cost) : null, val != null ? r2((val / cost - 1) * 100) : null]);
   });
@@ -1184,7 +1329,7 @@ function doAI_BT() {
 function doAI_P() {
   askAI('p-ai', function () {
     if (!port.length) return null;
-    var lines = port.map(function (p) { return p.sym + ': ' + p.qty + ' @ avg Rs ' + p.cost + (p.price ? ', now Rs ' + p.price : ''); }).join('\n');
+    var lines = port.map(function (p) { return (p.typ === 'mf' ? 'Mutual fund ' + (p.name || p.sym) : p.sym) + ': ' + p.qty + ' @ avg Rs ' + r2(p.cost) + (p.price ? ', now Rs ' + p.price : ''); }).join('\n');
     return 'A retail investor holds this portfolio:\n' + lines + '\n\nTotal value: ' + $('p-tv').textContent + ', total P&L: ' + $('p-pnl').textContent + '. In under 120 words, comment on concentration risk and diversification - nothing that could be read as personalized investment advice, just structural observations.';
   });
 }
@@ -1279,6 +1424,8 @@ document.addEventListener('DOMContentLoaded', function () {
   $('bt-run-btn').addEventListener('click', doBacktest);
   $('bt-ai-btn').addEventListener('click', doAI_BT);
   $('p-add-btn').addEventListener('click', addPos);
+  $('p-type').addEventListener('change', onPortTypeChange);
+  $('p-sym').addEventListener('input', mfSearch);
   $('p-refresh-btn').addEventListener('click', refreshP);
   $('p-ai-btn').addEventListener('click', doAI_P);
   $('p-risk-btn').addEventListener('click', doRisk);
@@ -1293,9 +1440,11 @@ document.addEventListener('DOMContentLoaded', function () {
   initMacro();
   renderEarnings();
   loadNews();
-  port = loadStored(STORE_KEYS.port, sanitizePortfolio);
+  txns = loadTxns();
   alerts = loadStored(STORE_KEYS.alerts, sanitizeAlerts);
   renderAlerts();
+  $('p-date').value = istDateStamp(); $('p-date').max = istDateStamp();
+  rebuildPort();
   renderP();
   if (port.length) refreshP();
   doSc();

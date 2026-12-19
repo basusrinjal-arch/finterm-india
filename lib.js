@@ -329,7 +329,7 @@ function buildHoldings(txns) {
     if (t.side === 'buy') { h.lots.push({ qty: t.qty, price: t.price }); return; }
     var held = h.lots.reduce(function (s, l) { return s + l.qty; }, 0);
     if (t.qty > held + 1e-9) {
-      errors.push({ id: t.id, sym: t.sym, msg: 'sells ' + round6(t.qty) + ' but only ' + round6(held) + ' were held' + (t.date ? ' on ' + t.date : '') });
+      errors.push({ id: t.id, sym: t.sym, msg: 'a sale of ' + round6(t.qty) + (t.date ? ' on ' + t.date : '') + ' is more than the ' + round6(held) + ' held then' });
       return;
     }
     var left = t.qty, costOut = 0;
@@ -600,7 +600,7 @@ function readBackup(obj) {
   var txns = sanitizeTxns(obj.transactions), alerts = sanitizeAlerts(obj.alerts), watch = sanitizeWatch(obj.watchlist);
   function len(a) { return Array.isArray(a) ? a.length : 0; }
   var bad = buildHoldings(txns).errors;
-  if (bad.length) throw new Error('The backup has a sale of ' + bad[0].sym + ' that ' + bad[0].msg + '.');
+  if (bad.length) throw new Error('The backup can\'t be used: for ' + bad[0].sym + ', ' + bad[0].msg + '.');
   return { txns: txns, alerts: alerts, watch: watch,
     dropped: len(obj.transactions) - txns.length + len(obj.alerts) - alerts.length + len(obj.watchlist) - watch.length };
 }

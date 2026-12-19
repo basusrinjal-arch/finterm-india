@@ -143,6 +143,8 @@ body {
 .bs { background: #1a3320; color: #6FE090; }
 .be { background: #15263d; color: #6FB3F0; }
 .bb { background: #3d2f15; color: #F0C36F; }
+.bm { background: #2c1f3d; color: #C29CF0; }
+.r input[type="date"] { flex: 0 0 auto; min-width: 128px; }
 .bco { background: #3d1f1f; color: #F09C9C; }
 
 .sbar {
