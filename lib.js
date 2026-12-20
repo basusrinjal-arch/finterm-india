@@ -384,6 +384,53 @@ function portfolioCashflows(txns, holdings, today) {
   return { flows: flows, firstDate: first, years: yearFrac(first, today) };
 }
 
+// The portfolio's value on every Nifty trading day, next to the same cash flows put into the
+// Nifty 50. txns must all be dated; hists maps holdingKey -> {dates, prices} (ascending ISO
+// dates); holdings without one are left out, with their trades. The chart starts on the first
+// trade, or later if a history (or the Nifty's) starts later: anything held then counts as put in
+// at that day's value. A purchase puts its cost into the Nifty on the first trading day on or
+// after its date; a sale takes out the same fraction of the Nifty account as it took of the
+// portfolio's value that day, so neither side can go below zero.
+// Returns null without trades or prices, else { dates, value, nifty, invested, keys, left }.
+function growthSeries(txns, hists, bench) {
+  if (!bench || !bench.dates || bench.dates.length < 2) return null;
+  var tx = (txns || []).filter(function (t) { var h = hists[holdingKey(t)]; return t.date && h && h.dates && h.dates.length; }).sort(cmpTxn);
+  var left = [];
+  (txns || []).forEach(function (t) { var k = holdingKey(t); if (!hists[k] && left.indexOf(k) < 0) left.push(k); });
+  if (!tx.length) return null;
+  var keys = [];
+  tx.forEach(function (t) { var k = holdingKey(t); if (keys.indexOf(k) < 0) keys.push(k); });
+  var start = tx[0].date;
+  keys.forEach(function (k) { if (hists[k].dates[0] > start) start = hists[k].dates[0]; });
+  if (bench.dates[0] > start) start = bench.dates[0];
+  var axis = [], bp = [];
+  for (var i = 0; i < bench.dates.length; i++) if (bench.dates[i] >= start && bench.prices[i] > 0) { axis.push(bench.dates[i]); bp.push(bench.prices[i]); }
+  if (axis.length < 2) return null;
+  var qty = {}, ptr = {}, px = {};
+  keys.forEach(function (k) { qty[k] = 0; ptr[k] = 0; px[k] = null; });
+  function valueNow() { var v = 0; keys.forEach(function (k) { if (qty[k] && px[k]) v += qty[k] * px[k]; }); return v; }
+  var out = { dates: axis, value: [], nifty: [], invested: [], keys: keys, left: left };
+  var j = 0, units = 0, invested = 0;
+  // trades before the start become the opening position, valued on the first day
+  while (j < tx.length && tx[j].date < axis[0]) { var t0 = tx[j++], k0 = holdingKey(t0); qty[k0] += (t0.side === 'buy' ? 1 : -1) * t0.qty; }
+  for (var d = 0; d < axis.length; d++) {
+    var day = axis[d];
+    keys.forEach(function (k) { var h = hists[k]; while (ptr[k] < h.dates.length && h.dates[ptr[k]] <= day) { if (h.prices[ptr[k]] > 0) px[k] = h.prices[ptr[k]]; ptr[k]++; } });
+    if (d === 0) { invested = valueNow(); units = invested / bp[0]; }
+    while (j < tx.length && tx[j].date <= day) {
+      var t = tx[j++], k = holdingKey(t), amt = t.qty * t.price;
+      if (t.side === 'buy') { qty[k] += t.qty; invested += amt; units += amt / bp[d]; }
+      else {
+        var before = valueNow();
+        units *= 1 - (before > 0 ? Math.min(1, amt / before) : 1);
+        qty[k] = Math.max(0, qty[k] - t.qty); invested -= amt;
+      }
+    }
+    out.value.push(valueNow()); out.nifty.push(units * bp[d]); out.invested.push(invested);
+  }
+  return out;
+}
+
 // ---------- MUTUAL FUNDS (AMFI NAVs via mfapi.in) ----------
 // mfapi.in republishes AMFI's daily NAV file as JSON: { meta: {scheme_name, ...},
 // data: [{date: 'dd-mm-yyyy', nav: '123.45'}, newest first] }.
@@ -920,7 +967,7 @@ if (typeof module !== 'undefined' && module.exports) {
     aiErrorMessage: aiErrorMessage,
     STRATEGY_DEFAULTS: STRATEGY_DEFAULTS, STRATEGY_GRID: STRATEGY_GRID, strategyParamLabel: strategyParamLabel, walkForward: walkForward,
     isISODate: isISODate, isMfCode: isMfCode, sanitizeTxns: sanitizeTxns, legacyToTxns: legacyToTxns, buildHoldings: buildHoldings,
-    xirr: xirr, portfolioCashflows: portfolioCashflows, parseMfapi: parseMfapi,
+    xirr: xirr, portfolioCashflows: portfolioCashflows, growthSeries: growthSeries, parseMfapi: parseMfapi,
     fundWords: fundWords, editDistance: editDistance, prepareFunds: prepareFunds, prepareListed: prepareListed, searchFunds: searchFunds,
     ALERT_CONDS: ALERT_CONDS, alertValueOk: alertValueOk, indicatorReading: indicatorReading, stepAlert: stepAlert,
     sanitizeWatch: sanitizeWatch, watchStats: watchStats, sparkPoints: sparkPoints, compareStats: compareStats,
