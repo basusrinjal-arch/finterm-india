@@ -1204,28 +1204,102 @@ function fetchAssetPrice(p, cb) {
     cb({ sym: p.sym, price: last, chg: prev ? last - prev : null, chgPct: prev ? (last / prev - 1) * 100 : null, src: 'live', asOf: h.dates[n - 1] }, null);
   });
 }
-var mfSearchTimer = null, mfSearchSeq = 0;
-function mfSearch() {
-  var q = ($('p-sym').value || '').trim();
-  if ($('p-type').value !== 'mf' || q.length < 3 || isMfCode(q)) return;
+// ---------- FUND PICKER ----------
+// data/funds.json lists every AMFI scheme that published a NAV in the last month (rebuilt by
+// tools/update-fund-list.ps1). Typing a fund's name shows the closest matches in a list under
+// the box; picking one fills in its scheme code. Funds missing from that file (launched after
+// it was built, or if it fails to load) are looked up on mfapi.in instead.
+var fundList = null, fundListLoad = null, ddItems = [], ddIndex = -1, mfSearchTimer = null, mfSearchSeq = 0;
+function loadFundList() {
+  if (!fundListLoad) {
+    fundListLoad = fetch('data/funds.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) { fundList = prepareFunds(d && d.funds); return fundList; })
+      .catch(function (e) { console.warn('Fund list failed to load:', e.message); fundListLoad = null; return null; });
+  }
+  return fundListLoad;
+}
+function onFundInput() {
+  var s = $('p-sym');
+  delete s.dataset.code; s.title = '';
+  if ($('p-type').value !== 'mf') return;
+  var q = s.value.trim();
   clearTimeout(mfSearchTimer);
+  if (q.length < 2) { closeFundDD(); return; }
   mfSearchTimer = setTimeout(function () {
     var seq = ++mfSearchSeq;
-    fetchJSON(MFAPI + 'search?q=' + encodeURIComponent(q), 10 * 60000, true).then(function (list) {
-      if (seq !== mfSearchSeq || !Array.isArray(list)) return;
-      $('mf-list').innerHTML = list.slice(0, 40).map(function (f) {
-        return isMfCode(f.schemeCode) ? '<option value="' + escapeHTML(f.schemeCode) + '">' + escapeHTML(f.schemeName) + '</option>' : '';
-      }).join('');
-    }).catch(function (e) { console.warn('Fund search failed:', e.message); });
-  }, 350);
+    loadFundList().then(function (list) {
+      if (seq !== mfSearchSeq) return;
+      var hits = list ? searchFunds(list, q, 12) : [];
+      if (hits.length || isMfCode(q) || q.length < 3) { showFundDD(hits, q); return; }
+      showFundDD(null, q);
+      fetchJSON(MFAPI + 'search?q=' + encodeURIComponent(q), 10 * 60000, true).then(function (res) {
+        if (seq !== mfSearchSeq) return;
+        showFundDD((Array.isArray(res) ? res : []).filter(function (f) { return f && isMfCode(f.schemeCode) && f.schemeName; }).slice(0, 12)
+          .map(function (f) { return { code: String(f.schemeCode), name: String(f.schemeName), cat: '' }; }), q);
+      }).catch(function () { if (seq === mfSearchSeq) showFundDD([], q); });
+    });
+  }, 120);
+}
+// items: matches to list; null while searching mfapi.in
+function showFundDD(items, q) {
+  var dd = $('mf-dd'), s = $('p-sym');
+  ddItems = items || []; ddIndex = ddItems.length ? 0 : -1;
+  if (items === null) dd.innerHTML = '<li class="ac-empty">Not in the list of active funds; searching all AMFI schemes...</li>';
+  else if (!ddItems.length) dd.innerHTML = '<li class="ac-empty">' + escapeHTML(isMfCode(q)
+    ? 'No active fund has scheme code ' + q + '. Press Add to look it up anyway.'
+    : 'No fund matches "' + q + '". Try the fund house and one word, e.g. "parag flexi".') + '</li>';
+  else dd.innerHTML = ddItems.map(function (f, i) {
+    return '<li role="option" id="mf-opt-' + i + '" data-i="' + i + '" aria-selected="' + (i === ddIndex) + '">' + escapeHTML(f.name) +
+      '<span class="ac-sub">' + escapeHTML((f.cat ? f.cat + ' \u00b7 ' : '') + 'AMFI code ' + f.code) + '</span></li>';
+  }).join('');
+  // up to 520px wide, kept inside the terminal's frame: shifted left where the box sits near its right edge
+  var ft = s.closest('.ft'), box = s.getBoundingClientRect();
+  var fr = ft ? ft.getBoundingClientRect() : { left: 0, right: window.innerWidth };
+  var width = Math.max(200, Math.min(520, fr.right - fr.left - 24));
+  dd.style.width = Math.round(width) + 'px';
+  dd.style.left = Math.round(Math.max(fr.left + 12 - box.left, Math.min(0, fr.right - 12 - box.left - width))) + 'px';
+  dd.hidden = false; dd.scrollTop = 0;
+  s.setAttribute('aria-expanded', 'true');
+  if (ddIndex >= 0) s.setAttribute('aria-activedescendant', 'mf-opt-' + ddIndex); else s.removeAttribute('aria-activedescendant');
+}
+function closeFundDD() {
+  var s = $('p-sym');
+  $('mf-dd').hidden = true; ddItems = []; ddIndex = -1;
+  s.setAttribute('aria-expanded', 'false'); s.removeAttribute('aria-activedescendant');
+}
+function moveFundDD(step) {
+  if (!ddItems.length) return;
+  ddIndex = (ddIndex + step + ddItems.length) % ddItems.length;
+  [].forEach.call($('mf-dd').querySelectorAll('li[data-i]'), function (li) { li.setAttribute('aria-selected', String(+li.dataset.i === ddIndex)); });
+  var cur = $('mf-opt-' + ddIndex);
+  if (cur) { cur.scrollIntoView({ block: 'nearest' }); $('p-sym').setAttribute('aria-activedescendant', cur.id); }
+}
+function pickFund(i) {
+  var f = ddItems[i], s = $('p-sym');
+  if (!f) return;
+  s.value = f.name; s.dataset.code = f.code; s.title = f.name + ' (AMFI code ' + f.code + ')';
+  closeFundDD();
+  pMsg('Selected ' + f.name + ' (AMFI code ' + f.code + '). Now enter the units, the NAV you paid and the date.');
+  $('p-qty').focus();
+}
+function onFundKey(e) {
+  if ($('p-type').value !== 'mf') return;
+  var open = !$('mf-dd').hidden;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!open) onFundInput(); else moveFundDD(e.key === 'ArrowDown' ? 1 : -1);
+  } else if (e.key === 'Enter' && open && ddIndex >= 0) { e.preventDefault(); pickFund(ddIndex); }
+  else if (e.key === 'Escape' && open) { e.preventDefault(); closeFundDD(); }
 }
 function onPortTypeChange() {
   var mf = $('p-type').value === 'mf', s = $('p-sym');
-  s.setAttribute('list', mf ? 'mf-list' : 'stock-list');
-  s.placeholder = mf ? 'Fund name or AMFI code' : 'Symbol e.g. TCS.NS';
+  if (mf) { s.removeAttribute('list'); s.setAttribute('role', 'combobox'); loadFundList(); }
+  else { s.setAttribute('list', 'stock-list'); s.removeAttribute('role'); }
+  closeFundDD(); delete s.dataset.code; s.title = '';
+  s.placeholder = mf ? 'Fund name, e.g. parag flexi' : 'Symbol e.g. TCS.NS';
   $('p-qty').placeholder = mf ? 'Units' : 'Qty';
   $('p-cost').placeholder = mf ? 'NAV' : 'Price';
-  s.value = '';
+  s.value = ''; pMsg('');
 }
 
 // ---------- PORTFOLIO (transactions -> holdings) ----------
@@ -1249,8 +1323,13 @@ function portChanged() { saveTxns(); hideRisk(); hideStress(); rebuildPort(); re
 
 function addPos() {
   var typ = $('p-type').value, side = $('p-side').value, raw = ($('p-sym').value || '').trim();
+  if (typ === 'mf' && $('p-sym').dataset.code) raw = $('p-sym').dataset.code; // the fund picked from the list
   var sym = assetSym(raw, typ), qty = parseFloat($('p-qty').value), price = parseFloat($('p-cost').value), date = $('p-date').value;
-  if (!sym) { pMsg(typ === 'mf' ? 'Type part of the fund\'s name and pick it from the list (that fills in its AMFI scheme code), or enter the code itself.' : 'Enter a valid symbol, e.g. TCS.NS'); return; }
+  if (!sym) {
+    if (typ === 'mf' && raw) { pMsg('Pick the fund from the list under the box, so the right scheme is added.'); onFundInput(); $('p-sym').focus(); }
+    else pMsg(typ === 'mf' ? 'Type part of the fund\'s name and pick it from the list, or enter its AMFI scheme code.' : 'Enter a valid symbol, e.g. TCS.NS');
+    return;
+  }
   if (!(qty > 0) || !(price > 0)) { pMsg('Quantity and price must be above zero.'); return; }
   if (!isISODate(date)) { pMsg('Enter the trade date.'); return; }
   if (date > istDateStamp()) { pMsg('The trade date is in the future.'); return; }
@@ -1259,7 +1338,7 @@ function addPos() {
   if (bad.length) { pMsg('Not added: for ' + bad[0].sym + ', ' + bad[0].msg + '.'); return; }
   function commit(name) {
     t.name = name; txns.push(t);
-    $('p-sym').value = ''; $('p-qty').value = ''; $('p-cost').value = '';
+    $('p-sym').value = ''; delete $('p-sym').dataset.code; $('p-sym').title = ''; $('p-qty').value = ''; $('p-cost').value = '';
     pMsg(''); portChanged(); refreshP();
   }
   if (typ !== 'mf') { commit(null); return; }
@@ -1912,7 +1991,15 @@ document.addEventListener('DOMContentLoaded', function () {
   $('bt-ai-btn').addEventListener('click', doAI_BT);
   $('p-add-btn').addEventListener('click', addPos);
   $('p-type').addEventListener('change', onPortTypeChange);
-  $('p-sym').addEventListener('input', mfSearch);
+  $('p-sym').addEventListener('input', onFundInput);
+  $('p-sym').addEventListener('keydown', onFundKey);
+  $('p-sym').addEventListener('blur', function () { setTimeout(closeFundDD, 150); });
+  // mousedown, not click: picking must happen before the box loses focus
+  $('mf-dd').addEventListener('mousedown', function (e) {
+    e.preventDefault();
+    var li = e.target.closest('li[data-i]');
+    if (li) pickFund(+li.dataset.i);
+  });
   $('p-refresh-btn').addEventListener('click', refreshP);
   $('p-ai-btn').addEventListener('click', doAI_P);
   $('p-risk-btn').addEventListener('click', doRisk);

@@ -71,6 +71,21 @@ body {
 }
 .r input { flex: 1; min-width: 0; }
 
+/* fund picker: a list under the box, filled from data/funds.json */
+.ac { position: relative; display: flex; flex: 1.6 1 0; min-width: 150px; }
+.ac input { width: 100%; }
+#scr-port .r input[type=number] { min-width: 70px; }
+.ac-list {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 50;
+  width: 520px; max-height: 320px; overflow-y: auto; list-style: none; padding: 4px;
+  background: #161a24; border: 0.5px solid #3a4152; border-radius: 8px; box-shadow: 0 14px 34px rgba(0, 0, 0, .55);
+}
+.ac-list li { padding: 7px 9px; border-radius: 6px; cursor: pointer; font-size: 11px; line-height: 1.35; color: #e2e8f0; }
+.ac-list li[aria-selected="true"] { background: #262c3d; box-shadow: inset 2px 0 0 #FF9933; }
+.ac-list li:hover { background: #20263a; }
+.ac-list .ac-sub { display: block; margin-top: 2px; font-size: 10px; color: #8892a4; }
+.ac-list li.ac-empty { cursor: default; color: #8892a4; background: none; box-shadow: none; }
+
 .btn {
   font-size: 12px; padding: 6px 12px; border: 0.5px solid #2a2f3e;
   border-radius: 6px; background: #181c25; color: #e2e8f0;

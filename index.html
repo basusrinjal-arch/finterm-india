@@ -278,7 +278,10 @@
     <div class="scr" id="scr-port">
       <div class="r">
         <select id="p-type" style="width:105px" aria-label="Asset type"><option value="stock">Stock</option><option value="etf">ETF</option><option value="bond">G-Sec</option><option value="mf">Mutual fund</option></select>
-        <input id="p-sym" placeholder="Symbol e.g. TCS.NS" style="width:170px" list="stock-list" aria-label="Symbol or fund"/>
+        <div class="ac">
+          <input id="p-sym" placeholder="Symbol e.g. TCS.NS" list="stock-list" aria-label="Symbol or fund" autocomplete="off" aria-controls="mf-dd" aria-autocomplete="list" aria-expanded="false"/>
+          <ul class="ac-list" id="mf-dd" role="listbox" aria-label="Matching mutual funds" hidden></ul>
+        </div>
         <select id="p-side" style="width:68px" aria-label="Buy or sell"><option value="buy">Buy</option><option value="sell">Sell</option></select>
         <input id="p-qty" placeholder="Qty" type="number" step="any" min="0" style="width:70px" aria-label="Quantity or units"/>
         <input id="p-cost" placeholder="Price" type="number" step="any" min="0" style="width:85px" aria-label="Price per share or NAV"/>
@@ -286,7 +289,6 @@
         <button class="btn p" id="p-add-btn"><i class="ti ti-plus" aria-hidden="true"></i> Add</button>
         <button class="btn" id="p-refresh-btn"><i class="ti ti-refresh" aria-hidden="true"></i> Refresh</button>
       </div>
-      <datalist id="mf-list"></datalist>
       <div class="note" id="p-msg" style="display:none;margin-bottom:8px"></div>
       <div class="kg">
         <div class="kc"><div class="kl">Total value</div><div class="kv" id="p-tv">Rs 0</div></div>
