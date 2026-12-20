@@ -244,6 +244,9 @@
       { id: 5, sym: '<x>', side: 'buy', qty: 1, price: 1 }, { sym: 'TCS.NS', side: 'hold', qty: 1, price: 1 },
       { sym: 'TCS.NS', side: 'buy', qty: 1, price: 1 }]);
     eq(t.length, 2); eq(t[0].date, null, 'impossible date dropped'); eq(t[0].name, 'Fund'); eq(t[1].id, 6, 'missing id assigned');
+    var g = L.sanitizeTxns([{ sym: '726GS2033.NS', typ: 'bond', side: 'buy', qty: 10, price: 102, date: '2026-12-01', name: ' 7.26% GOI 2033 ' },
+      { sym: 'TCS.NS', typ: 'stock', side: 'buy', qty: 1, price: 1, date: '2026-12-01', name: '  ' }]);
+    eq(g[0].name, '7.26% GOI 2033', 'bonds keep their name'); eq(g[1].name, null, 'a blank name is dropped');
     var legacy = L.legacyToTxns([{ sym: 'INFY.NS', qty: 3, cost: 1500, typ: 'stock' }]);
     eq(legacy[0].side, 'buy'); eq(legacy[0].price, 1500); eq(legacy[0].date, null);
   });
@@ -309,6 +312,31 @@
     eq(L.editDistance('parekh', 'parikh', 1), 1);
     eq(L.editDistance('abcdef', 'uvwxyz', 2), 3, 'gives up past the limit');
     eq(L.fundWords('Large & Mid-Cap').join(), 'large,and,mid,cap');
+  });
+  test('ETF and government security search', function () {
+    var LISTED = L.prepareListed([
+      ['NIFTYBEES.NS', 'Nippon India Nifty 50 ETF', 'Equity ETF', 1795.22],
+      ['HDFCVALUE.NS', 'HDFC Nifty 50 Value 20 ETF', 'Equity ETF', 1.5],
+      ['SETFNIF50.NS', 'SBI Nifty 50 ETF', 'Equity ETF', 420],
+      ['GOLDBEES.NS', 'Nippon India Gold ETF', 'Gold ETF', 3111.66],
+      ['726GS2033.NS', '7.26% GOI 2033', 'G-Sec', 0.08, 102.21, '2026-12-17'],
+      ['766GJ32.NS', '7.66% Gujarat SDL 2032', 'State loan (SDL)', 0.03, 98.56, '2026-12-15'],
+      ['91D140127.NS', '91-day T-Bill, matures 14 Jan 2027', 'T-Bill', 0.12, 97.38, '2026-12-17'],
+      ['SGBJUN28.NS', 'SGB 2.50% 2028 Series III', 'Gold bond (SGB)', 2.91, 12398.18, '2026-12-18'],
+      ['bad symbol!', 'X', ''], ['OK.NS', '', '']
+    ]);
+    eq(LISTED.length, 8, 'rows without a valid symbol or a name are dropped');
+    eq(codes(L.searchFunds(LISTED, 'nifty 50')), 'NIFTYBEES.NS,SETFNIF50.NS,HDFCVALUE.NS', 'equal matches: most traded first');
+    eq(L.searchFunds(LISTED, 'niftybees')[0].code, 'NIFTYBEES.NS', 'by symbol');
+    eq(L.searchFunds(LISTED, 'gold')[0].code, 'GOLDBEES.NS');
+    eq(codes(L.searchFunds(LISTED, 'sgb')), 'SGBJUN28.NS', 'by category');
+    eq(codes(L.searchFunds(LISTED, 'tbill')), '91D140127.NS', 'T-Bill typed as one word');
+    eq(codes(L.searchFunds(LISTED, 'gujrat sdl')), '766GJ32.NS', 'state name with a typo');
+    var g = L.searchFunds(LISTED, '7.26 2033');
+    eq(g[0].code, '726GS2033.NS', 'coupon and year');
+    eq(g[0].close, 102.21); eq(g[0].date, '2026-12-17', 'the NSE close travels with the match');
+    eq(L.searchFunds(LISTED, 'nifty')[0].close, undefined, 'ETFs carry no stored close');
+    eq(codes(L.searchFunds(LISTED, '2033')), '726GS2033.NS', 'a number that is not a scheme code is matched as a word');
   });
 
   // ---------- indicator alerts ----------

@@ -297,7 +297,7 @@ function sanitizeTxns(arr) {
     if (id != null) { seen[id] = 1; maxId = Math.max(maxId, id); }
     out.push({ id: id, sym: sym, typ: typ, side: t.side, qty: t.qty, price: t.price,
       date: isISODate(t.date) ? t.date : null,
-      name: typ === 'mf' && typeof t.name === 'string' ? t.name.slice(0, 150) : null });
+      name: typeof t.name === 'string' && t.name.trim() ? t.name.trim().slice(0, 150) : null });
   });
   out.forEach(function (t) { if (t.id == null) t.id = ++maxId; });
   return out;
@@ -430,13 +430,27 @@ function prepareFunds(list) {
   return (Array.isArray(list) ? list : []).filter(function (f) { return Array.isArray(f) && isMfCode(f[0]) && f[1]; }).map(function (f) {
     var name = String(f[1]), words = fundWords(name), pairs = [];
     for (var i = 0; i + 1 < words.length; i++) pairs.push(words[i] + words[i + 1]);
-    return { code: String(f[0]), name: name, cat: String(f[2] || ''), words: words, pairs: pairs,
+    return { code: String(f[0]), name: name, cat: String(f[2] || ''), words: words, pairs: pairs, rank: 0,
       growth: /growth|cumulative/i.test(name) && !/idcw|dividend|bonus/i.test(name), direct: /direct/i.test(name) };
+  });
+}
+// NSE ETFs and government securities, rows as in data/exchange.json:
+// [symbol, name, category, traded value Rs cr, close?, close date?]. The symbol and the
+// category count as words too ("niftybees", "sgb", "t bill"), and busier ones rank first.
+function prepareListed(list) {
+  return (Array.isArray(list) ? list : []).filter(function (r) { return Array.isArray(r) && normSymbol(r[0]) && r[1]; }).map(function (r) {
+    var sym = normSymbol(r[0]), name = String(r[1]), cat = String(r[2] || '');
+    var words = fundWords(name).concat(fundWords(sym.replace(/\.(NS|BO)$/, '')), fundWords(cat)), pairs = [];
+    for (var i = 0; i + 1 < words.length; i++) pairs.push(words[i] + words[i + 1]);
+    var close = +r[4], item = { code: sym, name: name, cat: cat, words: words, pairs: pairs, rank: +r[3] || 0, growth: false, direct: false };
+    if (close > 0 && isISODate(r[5])) { item.close = close; item.date = r[5]; }
+    return item;
   });
 }
 // How well one typed word matches the fund: { s: score (0 = no match), at: first name word used, end: last }.
 function tokenMatch(tok, f) {
-  var m = { s: 0, at: -1, end: -1 }, typos = tok.length >= 7 ? 2 : tok.length >= 4 ? 1 : 0;
+  // no typos in numbers: 2032 is not a misspelt 2033, it is another bond
+  var m = { s: 0, at: -1, end: -1 }, typos = /^\d+$/.test(tok) ? 0 : tok.length >= 7 ? 2 : tok.length >= 4 ? 1 : 0;
   function take(s, at, end) { if (s > m.s) { m.s = s; m.at = at; m.end = end; } }
   for (var i = 0; i < f.words.length && m.s < 4; i++) {
     var w = f.words[i];
@@ -461,8 +475,9 @@ function searchFunds(prepared, query, limit) {
   var q = String(query == null ? '' : query).trim(), hits = [];
   if (!q) return [];
   if (/^\d+$/.test(q)) {
-    prepared.forEach(function (f) { if (f.code.indexOf(q) === 0) hits.push({ f: f, s: f.code === q ? 2 : 1 }); });
-  } else {
+    prepared.forEach(function (f) { if (isMfCode(f.code) && f.code.indexOf(q) === 0) hits.push({ f: f, s: f.code === q ? 2 : 1 }); });
+  }
+  if (!hits.length) {   // words; also numbers that are not scheme codes, like "2033"
     var toks = fundWords(q);
     if (!toks.length) return [];
     prepared.forEach(function (f) {
@@ -477,9 +492,13 @@ function searchFunds(prepared, query, limit) {
     });
   }
   hits.sort(function (a, b) {
-    return b.s - a.s || (b.f.growth - a.f.growth) || (b.f.direct - a.f.direct) || a.f.name.length - b.f.name.length || (a.f.name < b.f.name ? -1 : 1);
+    return b.s - a.s || b.f.rank - a.f.rank || (b.f.growth - a.f.growth) || (b.f.direct - a.f.direct) || a.f.name.length - b.f.name.length || (a.f.name < b.f.name ? -1 : 1);
   });
-  return hits.slice(0, limit).map(function (h) { return { code: h.f.code, name: h.f.name, cat: h.f.cat }; });
+  return hits.slice(0, limit).map(function (h) {
+    var r = { code: h.f.code, name: h.f.name, cat: h.f.cat };
+    if (h.f.close) { r.close = h.f.close; r.date = h.f.date; }
+    return r;
+  });
 }
 
 // ---------- INDICATOR ALERTS ----------
@@ -902,7 +921,7 @@ if (typeof module !== 'undefined' && module.exports) {
     STRATEGY_DEFAULTS: STRATEGY_DEFAULTS, STRATEGY_GRID: STRATEGY_GRID, strategyParamLabel: strategyParamLabel, walkForward: walkForward,
     isISODate: isISODate, isMfCode: isMfCode, sanitizeTxns: sanitizeTxns, legacyToTxns: legacyToTxns, buildHoldings: buildHoldings,
     xirr: xirr, portfolioCashflows: portfolioCashflows, parseMfapi: parseMfapi,
-    fundWords: fundWords, editDistance: editDistance, prepareFunds: prepareFunds, searchFunds: searchFunds,
+    fundWords: fundWords, editDistance: editDistance, prepareFunds: prepareFunds, prepareListed: prepareListed, searchFunds: searchFunds,
     ALERT_CONDS: ALERT_CONDS, alertValueOk: alertValueOk, indicatorReading: indicatorReading, stepAlert: stepAlert,
     sanitizeWatch: sanitizeWatch, watchStats: watchStats, sparkPoints: sparkPoints, compareStats: compareStats,
     sipPath: sipPath, sipRequired: sipRequired, goalSimulation: goalSimulation, percentile: percentile,
