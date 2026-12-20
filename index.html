@@ -313,12 +313,27 @@
       </details>
       <div id="p-cw" style="display:none;margin-top:9px"><div class="cw" style="height:160px"><canvas id="p-d" role="img" aria-label="Portfolio allocation donut">Allocation</canvas></div></div>
       <div class="r" style="margin-top:9px">
+        <button class="btn" id="p-growth-btn" title="Your portfolio's value since your first purchase, next to the same money in the Nifty 50"><i class="ti ti-chart-line" aria-hidden="true"></i> Growth vs Nifty 50</button>
         <button class="btn" id="p-risk-btn"><i class="ti ti-chart-dots" aria-hidden="true"></i> Risk &amp; allocation</button>
         <button class="btn" id="p-stress-btn" title="What today's holdings would have lost in past Indian sell-offs"><i class="ti ti-trending-down" aria-hidden="true"></i> Stress test</button>
         <button class="btn" id="p-csv-btn"><i class="ti ti-download" aria-hidden="true"></i> Export CSV</button>
         <button class="btn" id="p-backup-btn" title="Save your transactions, alerts and watchlist to a file"><i class="ti ti-database-export" aria-hidden="true"></i> Back up</button>
         <button class="btn" id="p-restore-btn" title="Load a backup file, replacing what is saved in this browser"><i class="ti ti-database-import" aria-hidden="true"></i> Restore</button>
         <input type="file" id="p-restore-file" accept=".json,application/json" style="display:none" aria-label="Backup file"/>
+      </div>
+      <div class="load" id="p-growth-load" style="display:none"></div>
+      <div class="err" id="p-growth-err" style="display:none"></div>
+      <div id="p-growth" style="display:none">
+        <div class="kg">
+          <div class="kc"><div class="kl">Your portfolio</div><div class="kv" id="p-g-val">--</div><div class="ks" id="p-g-valp"></div></div>
+          <div class="kc"><div class="kl">Same money in Nifty 50</div><div class="kv" id="p-g-nifty">--</div><div class="ks" id="p-g-niftyp"></div></div>
+          <div class="kc"><div class="kl">Difference</div><div class="kv" id="p-g-diff">--</div></div>
+          <div class="kc"><div class="kl">Money put in</div><div class="kv" id="p-g-inv">--</div><div class="ks" id="p-g-since"></div></div>
+        </div>
+        <div class="ic"><div class="ict" id="p-g-title">Portfolio value over time</div>
+          <div class="cw" style="height:230px"><canvas id="p-g-c" role="img" aria-label="Portfolio value over time against the same money in the Nifty 50">Portfolio value over time</canvas></div>
+        </div>
+        <div class="note" id="p-growth-note"></div>
       </div>
       <div class="load" id="p-risk-load" style="display:none"></div>
       <div class="err" id="p-risk-err" style="display:none"></div>

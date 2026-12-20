@@ -1365,14 +1365,21 @@ function rebuildPort() {
   });
 }
 function shortName(s, max) { max = max || 26; return s.length > max ? s.slice(0, max - 1) + '\u2026' : s; }
-// Funds and bonds by name ("7.26% GOI 2033" reads better than 726GS2033); stocks and ETFs by symbol.
-function dispName(p, max) { return shortName(p.typ === 'mf' ? (p.name || 'Fund ' + p.sym) : p.typ === 'bond' && p.name ? p.name : shortSym(p.sym), max); }
+// Funds, ETFs and bonds by name ("Nippon India Nifty 50 ETF" reads better than NIFTYBEES); stocks by
+// symbol. An ETF or bond saved without a name (typed in before the lists existed) takes it from them.
+function listedName(sym) { return listed && listed.bySym[sym] ? listed.bySym[sym].name : null; }
+function fullName(p) { return p.typ === 'mf' ? p.name : p.name || (p.typ === 'etf' || p.typ === 'bond' ? listedName(p.sym) : null); }
+function dispName(p, max) {
+  var n = fullName(p);
+  return shortName(p.typ === 'mf' ? (n || 'Fund ' + p.sym) : (p.typ === 'etf' || p.typ === 'bond') && n ? n : shortSym(p.sym), max);
+}
+var listedForNames = false;
 // A price that came from an exchange or AMFI: live quotes, NAVs and stored NSE closes. Anything else is simulated.
 function realPrice(src) { return src === 'live' || src === 'close'; }
 function pMsg(text) { var el = $('p-msg'); el.textContent = text || ''; el.style.display = text ? 'block' : 'none'; }
 function nextTxnId() { return txns.reduce(function (m, t) { return Math.max(m, t.id); }, 0) + 1; }
 // Holdings, risk and stress figures describe the transactions they were run on.
-function portChanged() { saveTxns(); hideRisk(); hideStress(); rebuildPort(); renderP(); }
+function portChanged() { saveTxns(); hideGrowth(); hideRisk(); hideStress(); rebuildPort(); renderP(); }
 
 function addPos() {
   var typ = $('p-type').value, side = $('p-side').value, raw = ($('p-sym').value || '').trim();
@@ -1442,6 +1449,10 @@ function refreshP() {
 
 function signedIN(x) { return (x >= 0 ? '+' : '-') + fIN(Math.abs(x)); }
 function renderP() {
+  // ETFs and bonds saved without a name show it once the exchange list has loaded (tried once)
+  if (!listed && !listedForNames && port.some(function (p) { return (p.typ === 'etf' || p.typ === 'bond') && !p.name; })) {
+    listedForNames = true; loadListed().then(function (l) { if (l) renderP(); });
+  }
   var tbody = $('p-body'); var html = '';
   var tv = 0, tc = 0, dayT = 0, inv = 0, sim = false;
   for (var i = 0; i < port.length; i++) {
@@ -1458,8 +1469,9 @@ function renderP() {
     var up = pnl == null || pnl >= 0;
     var bk = 'b' + (p.typ ? p.typ.charAt(0) : 's');
     var simTag = (p.price && p.src && !realPrice(p.src)) ? ' <span class="src-badge src-sim" title="Live quote unavailable - simulated price">SIM</span>' : '';
+    var full = fullName(p);
     var label = p.typ === 'mf' ? '<span title="' + escapeHTML((p.name || '') + ' (AMFI ' + p.sym + ')') + '">' + escapeHTML(dispName(p, 30)) + '</span>'
-      : p.name ? '<span title="' + escapeHTML(p.name + ' (NSE: ' + shortSym(p.sym) + ')') + '">' + escapeHTML(dispName(p, 30)) + '</span>' : escapeHTML(dispName(p));
+      : full ? '<span title="' + escapeHTML(full + ' (NSE: ' + shortSym(p.sym) + ')') + '">' + escapeHTML(dispName(p, 30)) + '</span>' : escapeHTML(dispName(p));
     var priceCell = p.price ? fINp(p.price) + simTag + (p.asOf ? '<div style="font-size:9px;color:#8892a4"' + (p.src === 'close' ? ' title="Last NSE close; no live quote for this security">NSE close ' : '>NAV ') + escapeHTML(p.asOf) + '</div>' : '') : '...';
     html += '<tr><td style="font-weight:700">' + label + '</td><td><span class="bdg ' + bk + '">' + escapeHTML(p.typ === 'mf' ? 'fund' : (p.typ || 'stock')) + '</span></td><td>' + escapeHTML(p.qty) + '</td><td>' + fINp(p.cost) + '</td><td>' + priceCell + '</td><td>' + (val != null ? fIN(val) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnl != null ? signedIN(pnl) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnlP != null ? (up ? '+' : '') + f1(pnlP) + '%' : '--') + '</td><td><button class="btn p-remove" style="padding:2px 5px;font-size:11px" data-key="' + escapeHTML(p.key) + '" aria-label="Remove holding"><i class="ti ti-trash" aria-hidden="true"></i></button></td></tr>';
   }
@@ -1513,10 +1525,93 @@ function renderTxns() {
   for (var j = 0; j < btns.length; j++) { btns[j].addEventListener('click', function () { delTxn(parseFloat(this.getAttribute('data-id'))); }); }
 }
 
+// ---------- GROWTH VS NIFTY 50 ----------
+// Replays every trade on its date over daily prices (Yahoo closes, AMFI NAVs) and puts the same
+// money into the Nifty 50 on the same days (growthSeries in lib.js). Holdings with no live price
+// history, such as bonds that only have an NSE close, are left out with their trades, and named.
+var growthBusy = false, growthSeq = 0;
+function hideGrowth() { growthSeq++; $('p-growth').style.display = 'none'; $('p-growth-err').style.display = 'none'; }
+function doGrowth() {
+  if (growthBusy) return;
+  hideGrowth();
+  var err = $('p-growth-err'), load = $('p-growth-load'), seq = growthSeq;
+  function fail(m) { load.style.display = 'none'; err.style.display = 'block'; err.textContent = m; }
+  if (!txns.length) { fail('Add at least one purchase first.'); return; }
+  if (txns.some(function (t) { return !t.date; })) { fail('This chart needs a date on every trade. Some were saved before trades had dates: delete them and enter them again with their dates.'); return; }
+  var first = txns.reduce(function (m, t) { return t.date < m ? t.date : m; }, txns[0].date);
+  var yrs = yearFrac(first, istDateStamp()), range = yrs <= 0.9 ? '1y' : yrs <= 1.9 ? '2y' : '5y';
+  var items = [], seen = {};
+  txns.forEach(function (t) {
+    var k = holdingKey(t); if (seen[k]) return; seen[k] = 1;
+    var held = port.filter(function (p) { return p.key === k; })[0];
+    items.push({ key: k, sym: t.sym, typ: t.typ, name: (held && held.name) || t.name });
+  });
+  growthBusy = true;
+  var hists = {}, why = {}, i = 0;
+  load.style.display = 'block';
+  function next() {
+    if (seq !== growthSeq) { growthBusy = false; load.style.display = 'none'; return; }
+    if (i >= items.length) {
+      load.textContent = 'Loading the Nifty 50...';
+      fetchHistory('^NSEI', range, function (bench, e) {
+        growthBusy = false;
+        if (seq !== growthSeq) { load.style.display = 'none'; return; }
+        if (e || !bench || bench.src !== 'live') { fail('Live Nifty 50 prices could not be loaded, so there is nothing to compare with. Try again in a minute.'); return; }
+        load.style.display = 'none';
+        try { finishGrowth(items, hists, why, bench, first); }
+        catch (x) { console.error(x); fail('Could not draw the chart: ' + x.message); }
+      });
+      return;
+    }
+    var it = items[i];
+    load.textContent = 'Loading prices: ' + dispName(it, 30) + ' (' + (i + 1) + ' of ' + items.length + ')...';
+    fetchAssetHistory(it, range, function (h, e) {
+      if (!e && h && h.prices && h.prices.length >= 2 && h.src === 'live') hists[it.key] = { dates: h.dates, prices: h.prices };
+      else why[it.key] = e && /NSE close/.test(e.message) ? 'only an NSE close, no price history' : h && h.src !== 'live' ? 'live prices unavailable' : 'no price history';
+      i++; next();
+    });
+  }
+  next();
+}
+function finishGrowth(items, hists, why, bench, first) {
+  var left = items.filter(function (it) { return !hists[it.key]; }).map(function (it) { return dispName(it, 30) + ' (' + why[it.key] + ')'; });
+  var g = growthSeries(txns, hists, { dates: bench.dates, prices: bench.prices });
+  if (!g) {
+    $('p-growth-err').style.display = 'block';
+    $('p-growth-err').textContent = 'No price history could be loaded for these holdings' + (left.length ? ': ' + left.join('; ') : '') + '.';
+    return;
+  }
+  var n = g.dates.length - 1, val = g.value[n], nif = g.nifty[n], inv = g.invested[n], diff = val - nif;
+  function vsIn(x) { return inv > 0 ? (x >= inv ? '+' : '') + f1((x / inv - 1) * 100) + '% on money put in' : ''; }
+  $('p-g-val').textContent = fIN(val); $('p-g-valp').textContent = vsIn(val); $('p-g-valp').className = 'ks ' + (val >= inv ? 'up' : 'dn');
+  $('p-g-nifty').textContent = fIN(nif); $('p-g-niftyp').textContent = vsIn(nif); $('p-g-niftyp').className = 'ks ' + (nif >= inv ? 'up' : 'dn');
+  var de = $('p-g-diff'); de.textContent = signedIN(diff); de.className = 'kv ' + (diff >= 0 ? 'up' : 'dn');
+  $('p-g-inv').textContent = fIN(inv); $('p-g-since').textContent = 'since ' + g.dates[0];
+  $('p-g-title').textContent = 'Portfolio value from ' + g.dates[0] + ' to ' + g.dates[n];
+
+  dC('p-g-c');
+  CH['p-g-c'] = new Chart($('p-g-c').getContext('2d'), { type: 'line', data: { labels: g.dates, datasets: [
+    { label: 'Your portfolio', data: g.value, borderColor: '#FF9933', borderWidth: 1.8, pointRadius: 0, fill: false },
+    { label: 'Same money in Nifty 50', data: g.nifty, borderColor: '#60A5FA', borderWidth: 1.2, pointRadius: 0, fill: false },
+    { label: 'Money put in', data: g.invested, borderColor: '#8892a4', borderWidth: 1, pointRadius: 0, fill: false, borderDash: [5, 3], stepped: true }
+  ] }, options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 6 } }, tooltip: { callbacks: { label: function (c) { return c.dataset.label + ': ' + fIN(c.parsed.y); } } } },
+    scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7, color: '#8892a4', font: { size: 10 } } }, y: { grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { color: '#8892a4', font: { size: 10 }, callback: function (v) { return fIN(v); } } } } } });
+
+  var firstUsed = txns.filter(function (t) { return hists[holdingKey(t)]; }).reduce(function (m, t) { return t.date < m ? t.date : m; }, '9999');
+  $('p-growth-note').textContent = 'Every trade is replayed on its date, and each holding is valued at its closing price or NAV on every trading day. '
+    + 'The Nifty 50 line puts the cost of each purchase into the Nifty on the same day (the next trading day for a weekend or holiday), and each sale takes out the same share of it as it took of your portfolio. '
+    + (g.dates[0] > firstUsed ? 'The chart starts on ' + g.dates[0] + ', the first day with prices for every holding; what was held then counts as money put in at that day\'s value. ' : '')
+    + 'Prices only on both sides: dividends paid out are not counted (growth-plan fund NAVs already include theirs, and the Nifty 50 here is the price index). '
+    + 'The last point is the close of ' + g.dates[n] + ', so it can differ a little from the live total above. '
+    + (left.length ? 'Left out, with their trades: ' + left.join('; ') + '. ' : '')
+    + 'Past returns say little about future ones.';
+  $('p-growth').style.display = 'block';
+}
+
 // ---------- PORTFOLIO RISK + ALLOCATION ----------
 // Fetches one year of daily history for each holding and the Nifty 50 (one at a time,
 // to go easy on the proxy), then measures the risk of holding today's quantities.
-
 var riskBusy = false;
 function pct(x, d) { return x == null || isNaN(x) ? '--' : (x * 100).toFixed(d == null ? 1 : d) + '%'; }
 function shortSym(s) { return s.replace(/\.(NS|BO)$/, ''); }
@@ -2062,6 +2157,7 @@ document.addEventListener('DOMContentLoaded', function () {
   });
   $('p-refresh-btn').addEventListener('click', refreshP);
   $('p-ai-btn').addEventListener('click', doAI_P);
+  $('p-growth-btn').addEventListener('click', doGrowth);
   $('p-risk-btn').addEventListener('click', doRisk);
   $('p-stress-btn').addEventListener('click', doStress);
   $('pl-run-btn').addEventListener('click', doPlan);

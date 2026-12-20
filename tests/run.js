@@ -265,6 +265,35 @@
     var cf = L.portfolioCashflows(tx, [{ qty: 1, price: 110 }], '2025-01-01');
     eq(cf.flows.length, 2); near(cf.years, 366 / 365, 1e-9);
   });
+  test('growth chart replays trades and the same money in the Nifty 50', function () {
+    var bench = { dates: ['2025-01-06', '2025-01-07', '2025-01-08', '2025-01-09'], prices: [100, 110, 121, 110] };
+    var hists = { 'mf:111': { dates: ['2025-01-06', '2025-01-07', '2025-01-08', '2025-01-09'], prices: [10, 11, 12, 12] } };
+    var tx = [
+      { id: 1, sym: '111', typ: 'mf', side: 'buy', qty: 10, price: 10, date: '2025-01-06' },
+      { id: 2, sym: '111', typ: 'mf', side: 'buy', qty: 10, price: 12, date: '2025-01-08' },
+      { id: 3, sym: '111', typ: 'mf', side: 'sell', qty: 10, price: 12, date: '2025-01-09' },
+      { id: 4, sym: '726GS2033.NS', typ: 'bond', side: 'buy', qty: 1, price: 100, date: '2025-01-06' }
+    ];
+    var g = L.growthSeries(tx, hists, bench);
+    eq(g.dates.join(), bench.dates.join());
+    eq(g.value.join(), '100,110,240,120');
+    near(g.nifty[0], 100, 1e-9); near(g.nifty[1], 110, 1e-9);
+    near(g.nifty[2], 121 + 120, 1e-9);                       // 120 more bought at 121
+    near(g.nifty[3], (1 + 120 / 121) / 2 * 110, 1e-9);       // the sale took half of the portfolio, so half the Nifty units
+    eq(g.invested.join(), '100,100,220,100');
+    eq(g.left.join(), '726GS2033.NS');                       // no history: left out with its trades
+    // a purchase on a Saturday goes in on the next trading day, at that day's Nifty
+    var fm = { dates: ['2025-01-03', '2025-01-06'], prices: [100, 120] };
+    var w = L.growthSeries([{ id: 1, sym: '111', typ: 'mf', side: 'buy', qty: 10, price: 10, date: '2025-01-03' },
+      { id: 2, sym: '111', typ: 'mf', side: 'buy', qty: 10, price: 10.5, date: '2025-01-04' }],
+      { 'mf:111': { dates: ['2025-01-03', '2025-01-06'], prices: [10, 10.5] } }, fm);
+    eq(w.invested.join(), '100,205'); near(w.nifty[1], 120 + 105, 1e-9); eq(w.value[1], 210);
+    // trades before the histories start count as money put in at the first day's value
+    var early = L.growthSeries([{ id: 1, sym: '111', typ: 'mf', side: 'buy', qty: 5, price: 8, date: '2024-06-03' }], hists, bench);
+    eq(early.dates[0], '2025-01-06'); eq(early.invested[0], 50); eq(early.nifty[0], 50);
+    eq(L.growthSeries([], hists, bench), null);
+    eq(L.growthSeries(tx, {}, bench), null);
+  });
 
   // ---------- mutual funds ----------
   test('mfapi NAV history is parsed oldest first', function () {
