@@ -401,6 +401,87 @@ function parseMfapi(d) {
     dates: rows.map(function (r) { return r.date; }), prices: rows.map(function (r) { return r.nav; }) };
 }
 
+// ---------- FUND SEARCH ----------
+// Matches what people type against AMFI scheme names. Every word typed must match a word
+// of the name: the whole word, its start ("flex" -> Flexi), part of it, two words run
+// together ("smallcap" -> Small Cap), or the word with a typo ("parekh" -> Parikh: one
+// letter for words of 4-6 letters, two from 7). A number is matched against scheme codes.
+function fundWords(s) {
+  return String(s == null ? '' : s).toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+}
+// Levenshtein distance, giving up (returning max + 1) once it must exceed max.
+function editDistance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  var prev = [], cur, i, j;
+  for (j = 0; j <= b.length; j++) prev[j] = j;
+  for (i = 1; i <= a.length; i++) {
+    cur = [i]; var rowMin = i;
+    for (j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (cur[j] < rowMin) rowMin = cur[j];
+    }
+    if (rowMin > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// list: [[code, name, category], ...] as in data/funds.json
+function prepareFunds(list) {
+  return (Array.isArray(list) ? list : []).filter(function (f) { return Array.isArray(f) && isMfCode(f[0]) && f[1]; }).map(function (f) {
+    var name = String(f[1]), words = fundWords(name), pairs = [];
+    for (var i = 0; i + 1 < words.length; i++) pairs.push(words[i] + words[i + 1]);
+    return { code: String(f[0]), name: name, cat: String(f[2] || ''), words: words, pairs: pairs,
+      growth: /growth|cumulative/i.test(name) && !/idcw|dividend|bonus/i.test(name), direct: /direct/i.test(name) };
+  });
+}
+// How well one typed word matches the fund: { s: score (0 = no match), at: first name word used, end: last }.
+function tokenMatch(tok, f) {
+  var m = { s: 0, at: -1, end: -1 }, typos = tok.length >= 7 ? 2 : tok.length >= 4 ? 1 : 0;
+  function take(s, at, end) { if (s > m.s) { m.s = s; m.at = at; m.end = end; } }
+  for (var i = 0; i < f.words.length && m.s < 4; i++) {
+    var w = f.words[i];
+    if (w === tok) take(4, i, i);
+    else if (w.indexOf(tok) === 0) take(3, i, i);
+    else if (tok.length >= 3 && w.indexOf(tok) > 0) take(2, i, i);
+    else if (typos && m.s < 1.5) {
+      if (editDistance(tok, w, typos) <= typos) take(1.5, i, i);
+      else if (w.length > tok.length && editDistance(tok, w.slice(0, tok.length), typos) <= typos) take(1.2, i, i);
+    }
+  }
+  if (m.s < 4 && tok.length > 3) for (var k = 0; k < f.pairs.length; k++) {
+    if (f.pairs[k] === tok) { take(4, k, k + 1); break; }
+    if (f.pairs[k].indexOf(tok) === 0) take(3, k, k + 1);
+  }
+  return m;
+}
+// Best matches first (words typed in the name's own order count extra); among equal matches
+// growth plans before IDCW, Direct before Regular, shorter names first.
+function searchFunds(prepared, query, limit) {
+  limit = limit || 12;
+  var q = String(query == null ? '' : query).trim(), hits = [];
+  if (!q) return [];
+  if (/^\d+$/.test(q)) {
+    prepared.forEach(function (f) { if (f.code.indexOf(q) === 0) hits.push({ f: f, s: f.code === q ? 2 : 1 }); });
+  } else {
+    var toks = fundWords(q);
+    if (!toks.length) return [];
+    prepared.forEach(function (f) {
+      var total = 0, prevEnd = -2;
+      for (var t = 0; t < toks.length; t++) {
+        var m = tokenMatch(toks[t], f);
+        if (!m.s) return;
+        total += m.s + (m.at === prevEnd + 1 ? 0.75 : 0);
+        prevEnd = m.end;
+      }
+      hits.push({ f: f, s: total });
+    });
+  }
+  hits.sort(function (a, b) {
+    return b.s - a.s || (b.f.growth - a.f.growth) || (b.f.direct - a.f.direct) || a.f.name.length - b.f.name.length || (a.f.name < b.f.name ? -1 : 1);
+  });
+  return hits.slice(0, limit).map(function (h) { return { code: h.f.code, name: h.f.name, cat: h.f.cat }; });
+}
+
 // ---------- INDICATOR ALERTS ----------
 // price above/below a level; RSI(14) below/above a level; price crossing its N-day
 // moving average; today's volume at least X times its 20-day average.
@@ -821,6 +902,7 @@ if (typeof module !== 'undefined' && module.exports) {
     STRATEGY_DEFAULTS: STRATEGY_DEFAULTS, STRATEGY_GRID: STRATEGY_GRID, strategyParamLabel: strategyParamLabel, walkForward: walkForward,
     isISODate: isISODate, isMfCode: isMfCode, sanitizeTxns: sanitizeTxns, legacyToTxns: legacyToTxns, buildHoldings: buildHoldings,
     xirr: xirr, portfolioCashflows: portfolioCashflows, parseMfapi: parseMfapi,
+    fundWords: fundWords, editDistance: editDistance, prepareFunds: prepareFunds, searchFunds: searchFunds,
     ALERT_CONDS: ALERT_CONDS, alertValueOk: alertValueOk, indicatorReading: indicatorReading, stepAlert: stepAlert,
     sanitizeWatch: sanitizeWatch, watchStats: watchStats, sparkPoints: sparkPoints, compareStats: compareStats,
     sipPath: sipPath, sipRequired: sipRequired, goalSimulation: goalSimulation, percentile: percentile,

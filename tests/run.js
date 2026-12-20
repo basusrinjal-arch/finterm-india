@@ -272,6 +272,45 @@
     ok(L.isMfCode('122639') && !L.isMfCode('TCS.NS'));
   });
 
+  // ---------- fund search ----------
+  var FUNDS = L.prepareFunds([
+    [122639, 'Parag Parikh Flexi Cap Fund - Direct Plan - Growth', 'Flexi Cap'],
+    [153964, 'Parag Parikh Flexi Cap Fund - Direct Plan - Monthly IDCW Payout', 'Flexi Cap'],
+    [122640, 'Parag Parikh Flexi Cap Fund - Regular Plan - Growth', 'Flexi Cap'],
+    [118955, 'HDFC Flexi Cap Fund - Growth Option - Direct Plan', 'Flexi Cap'],
+    [125497, 'SBI SMALL CAP FUND - Direct Plan - Growth', 'Small Cap'],
+    [120828, 'Quant Small Cap Fund - Growth Option - Direct Plan', 'Small Cap'],
+    [118989, 'HDFC Mid-Cap Opportunities Fund - Growth Option - Direct Plan', 'Mid Cap'],
+    [120684, 'HDFC NIFTY Midcap 150 Index Fund - Direct Plan - Growth Option', 'Index'],
+    [120717, 'ICICI Prudential Nifty Next 50 Index Fund - Direct Plan - Growth', 'Index'],
+    [120716, 'ICICI Prudential Nifty 50 Index Fund - Direct Plan - Cumulative', 'Index'],
+    ['bad', 'No code', ''], [12345, '', '']
+  ]);
+  function codes(r) { return r.map(function (f) { return f.code; }).join(); }
+  test('fund search finds funds despite typos and partial words', function () {
+    eq(FUNDS.length, 10, 'rows without a scheme code or a name are dropped');
+    var r = L.searchFunds(FUNDS, 'parekh flexi cap');
+    eq(codes(r), '122639,122640,153964', 'misspelt Parikh still matches; growth before IDCW, Direct before Regular');
+    eq(L.searchFunds(FUNDS, 'parag')[0].code, '122639');
+    eq(codes(L.searchFunds(FUNDS, 'flex')), '118955,122639,122640,153964', 'a word start matches; equal matches go shortest name first');
+    eq(codes(L.searchFunds(FUNDS, 'smallcap')), '125497,120828', 'two words typed as one');
+    eq(codes(L.searchFunds(FUNDS, 'sbi small')), '125497');
+    eq(codes(L.searchFunds(FUNDS, 'hdfc midcap')), '118989,120684', 'midcap matches Mid-Cap, and words in the name\'s own order rank first');
+    eq(L.searchFunds(FUNDS, 'icici nifty 50 index')[0].code, '120716', 'Nifty 50 before Nifty Next 50; Cumulative counts as growth');
+    eq(L.searchFunds(FUNDS, 'parikh flexi cap')[0].name, 'Parag Parikh Flexi Cap Fund - Direct Plan - Growth');
+  });
+  test('fund search by code, and what it does not match', function () {
+    eq(codes(L.searchFunds(FUNDS, '1226')), '122639,122640');
+    eq(codes(L.searchFunds(FUNDS, '122640')), '122640');
+    eq(L.searchFunds(FUNDS, 'axis bluechip').length, 0, 'every word must match');
+    eq(L.searchFunds(FUNDS, 'cpa').length, 0, 'no typos allowed in 3-letter words');
+    eq(L.searchFunds(FUNDS, '  ').length, 0);
+    eq(L.searchFunds(FUNDS, 'cap', 2).length, 2, 'limit');
+    eq(L.editDistance('parekh', 'parikh', 1), 1);
+    eq(L.editDistance('abcdef', 'uvwxyz', 2), 3, 'gives up past the limit');
+    eq(L.fundWords('Large & Mid-Cap').join(), 'large,and,mid,cap');
+  });
+
   // ---------- indicator alerts ----------
   test('indicator alerts read RSI, moving averages and volume', function () {
     var down = ramp(40, 200, -2), up = ramp(250, 100, 1);
