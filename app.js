@@ -1185,8 +1185,13 @@ function fetchMfHistory(code, cb) {
     .catch(function (e) { cb(null, e); });
 }
 function isoDaysAgo(n) { return new Date(Date.now() - n * 86400000).toISOString().slice(0, 10); }
-// Price history for any holding: Yahoo for listed symbols, AMFI NAVs for funds.
+// Price history for any holding: Yahoo for listed symbols, AMFI NAVs for funds. Bonds that
+// only have an NSE close have no history (rather than a simulated one).
 function fetchAssetHistory(p, rangeKey, cb) {
+  if (p.typ === 'bond') {
+    listedClose(p.sym).then(function (f) { if (f) cb(null, new Error('only an NSE close is available')); else fetchHistory(p.sym, rangeKey, cb); });
+    return;
+  }
   if (p.typ !== 'mf') { fetchHistory(p.sym, rangeKey, cb); return; }
   fetchMfHistory(p.sym, function (h, err) {
     if (!h) { cb(null, err); return; }
@@ -1195,8 +1200,16 @@ function fetchAssetHistory(p, rangeKey, cb) {
     cb({ dates: h.dates.slice(i), prices: h.prices.slice(i), adjPrices: h.prices.slice(i), adjusted: true, src: 'live', name: h.name }, null);
   });
 }
-// Latest price and day change for any holding.
+// Latest price and day change for any holding. G-Secs, SDLs, T-bills and gold bonds have no
+// Yahoo quote: they take the NSE close stored in data/exchange.json (src 'close', with its date).
 function fetchAssetPrice(p, cb) {
+  if (p.typ === 'bond') {
+    listedClose(p.sym).then(function (f) {
+      if (f) cb({ sym: p.sym, price: f.close, chg: null, chgPct: null, src: 'close', asOf: f.date }, null);
+      else fetchPriceOnly(p.sym, cb);
+    });
+    return;
+  }
   if (p.typ !== 'mf') { fetchPriceOnly(p.sym, cb); return; }
   fetchMfHistory(p.sym, function (h, err) {
     if (!h) { cb(null, err); return; }
@@ -1209,7 +1222,32 @@ function fetchAssetPrice(p, cb) {
 // tools/update-fund-list.ps1). Typing a fund's name shows the closest matches in a list under
 // the box; picking one fills in its scheme code. Funds missing from that file (launched after
 // it was built, or if it fails to load) are looked up on mfapi.in instead.
+// ETFs and G-Secs work the same way from data/exchange.json (tools/update-exchange-lists.ps1):
+// every ETF listed on NSE, and the G-Secs, state loans, T-bills and gold bonds that traded in
+// its last 10 days. Yahoo has no prices for those bonds, so they are valued at the NSE close
+// stored with them, shown with its date. Stocks keep the plain suggestion list.
+var PICK_TYPES = { mf: 1, etf: 1, bond: 1 };
 var fundList = null, fundListLoad = null, ddItems = [], ddIndex = -1, mfSearchTimer = null, mfSearchSeq = 0;
+var listed = null, listedLoad = null;
+function loadListed() {
+  if (!listedLoad) {
+    listedLoad = fetch('data/exchange.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) {
+        var etf = prepareListed(d && d.etfs), govt = prepareListed(d && d.govt), bySym = {};
+        etf.concat(govt).forEach(function (f) { bySym[f.code] = f; });
+        // the G-Sec picker also offers the ETFs that hold government or other bonds
+        listed = { etf: etf, bond: govt.concat(etf.filter(function (f) { return /^(Gilt|Liquid|Bond) ETF$/.test(f.cat); })), bySym: bySym };
+        return listed;
+      })
+      .catch(function (e) { console.warn('ETF and G-Sec list failed to load:', e.message); listedLoad = null; return null; });
+  }
+  return listedLoad;
+}
+// A bond that only has an NSE close (no Yahoo quote), or null.
+function listedClose(sym) {
+  return loadListed().then(function (l) { var f = l && l.bySym[sym]; return f && f.close ? f : null; });
+}
+function clearPick(s) { delete s.dataset.code; delete s.dataset.name; s.title = ''; }
 function loadFundList() {
   if (!fundListLoad) {
     fundListLoad = fetch('data/funds.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
@@ -1219,14 +1257,18 @@ function loadFundList() {
   return fundListLoad;
 }
 function onFundInput() {
-  var s = $('p-sym');
-  delete s.dataset.code; s.title = '';
-  if ($('p-type').value !== 'mf') return;
+  var s = $('p-sym'), typ = $('p-type').value;
+  clearPick(s);
+  if (!PICK_TYPES[typ]) return;
   var q = s.value.trim();
   clearTimeout(mfSearchTimer);
   if (q.length < 2) { closeFundDD(); return; }
   mfSearchTimer = setTimeout(function () {
     var seq = ++mfSearchSeq;
+    if (typ !== 'mf') {
+      loadListed().then(function (l) { if (seq === mfSearchSeq) showFundDD(l ? searchFunds(l[typ], q, 12) : [], q); });
+      return;
+    }
     loadFundList().then(function (list) {
       if (seq !== mfSearchSeq) return;
       var hits = list ? searchFunds(list, q, 12) : [];
@@ -1242,15 +1284,21 @@ function onFundInput() {
 }
 // items: matches to list; null while searching mfapi.in
 function showFundDD(items, q) {
-  var dd = $('mf-dd'), s = $('p-sym');
+  var dd = $('mf-dd'), s = $('p-sym'), typ = $('p-type').value;
   ddItems = items || []; ddIndex = ddItems.length ? 0 : -1;
+  var none = {
+    mf: isMfCode(q) ? 'No active fund has scheme code ' + q + '. Press Add to look it up anyway.'
+      : 'No fund matches "' + q + '". Try the fund house and one word, e.g. "parag flexi".',
+    etf: 'No NSE-listed ETF matches "' + q + '". Try the index or the fund house, e.g. "nifty 50" or "gold".',
+    bond: 'Nothing matches "' + q + '". Try the coupon and year ("7.26 2033"), a state ("gujarat sdl"), "t bill" or "sgb".'
+  };
   if (items === null) dd.innerHTML = '<li class="ac-empty">Not in the list of active funds; searching all AMFI schemes...</li>';
-  else if (!ddItems.length) dd.innerHTML = '<li class="ac-empty">' + escapeHTML(isMfCode(q)
-    ? 'No active fund has scheme code ' + q + '. Press Add to look it up anyway.'
-    : 'No fund matches "' + q + '". Try the fund house and one word, e.g. "parag flexi".') + '</li>';
+  else if (!ddItems.length) dd.innerHTML = '<li class="ac-empty">' + escapeHTML(none[typ] || none.mf) + '</li>';
   else dd.innerHTML = ddItems.map(function (f, i) {
+    var sub = isMfCode(f.code) ? 'AMFI code ' + f.code
+      : shortSym(f.code) + (f.close ? ' \u00b7 NSE close Rs ' + f.close.toLocaleString('en-IN') + ' on ' + f.date : '');
     return '<li role="option" id="mf-opt-' + i + '" data-i="' + i + '" aria-selected="' + (i === ddIndex) + '">' + escapeHTML(f.name) +
-      '<span class="ac-sub">' + escapeHTML((f.cat ? f.cat + ' \u00b7 ' : '') + 'AMFI code ' + f.code) + '</span></li>';
+      '<span class="ac-sub">' + escapeHTML((f.cat ? f.cat + ' \u00b7 ' : '') + sub) + '</span></li>';
   }).join('');
   // up to 520px wide, kept inside the terminal's frame: shifted left where the box sits near its right edge
   var ft = s.closest('.ft'), box = s.getBoundingClientRect();
@@ -1277,13 +1325,15 @@ function moveFundDD(step) {
 function pickFund(i) {
   var f = ddItems[i], s = $('p-sym');
   if (!f) return;
-  s.value = f.name; s.dataset.code = f.code; s.title = f.name + ' (AMFI code ' + f.code + ')';
+  var mf = isMfCode(f.code), id = mf ? 'AMFI code ' + f.code : 'NSE: ' + shortSym(f.code);
+  s.value = f.name; s.dataset.code = f.code; s.dataset.name = f.name; s.title = f.name + ' (' + id + ')';
   closeFundDD();
-  pMsg('Selected ' + f.name + ' (AMFI code ' + f.code + '). Now enter the units, the NAV you paid and the date.');
+  pMsg('Selected ' + f.name + ' (' + id + '). Now enter the ' + (mf ? 'units, the NAV you paid' : 'quantity, the price you paid') + ' and the date.' +
+    (f.close ? ' It will be valued at its last NSE close (Rs ' + f.close.toLocaleString('en-IN') + ' on ' + f.date + '); live quotes are not available for it.' : ''));
   $('p-qty').focus();
 }
 function onFundKey(e) {
-  if ($('p-type').value !== 'mf') return;
+  if (!PICK_TYPES[$('p-type').value]) return;
   var open = !$('mf-dd').hidden;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
@@ -1292,11 +1342,11 @@ function onFundKey(e) {
   else if (e.key === 'Escape' && open) { e.preventDefault(); closeFundDD(); }
 }
 function onPortTypeChange() {
-  var mf = $('p-type').value === 'mf', s = $('p-sym');
-  if (mf) { s.removeAttribute('list'); s.setAttribute('role', 'combobox'); loadFundList(); }
+  var typ = $('p-type').value, mf = typ === 'mf', s = $('p-sym');
+  if (PICK_TYPES[typ]) { s.removeAttribute('list'); s.setAttribute('role', 'combobox'); if (mf) loadFundList(); else loadListed(); }
   else { s.setAttribute('list', 'stock-list'); s.removeAttribute('role'); }
-  closeFundDD(); delete s.dataset.code; s.title = '';
-  s.placeholder = mf ? 'Fund name, e.g. parag flexi' : 'Symbol e.g. TCS.NS';
+  closeFundDD(); clearPick(s);
+  s.placeholder = { mf: 'Fund name, e.g. parag flexi', etf: 'ETF, e.g. nifty 50 or gold', bond: 'G-Sec, SDL, T-bill or SGB' }[typ] || 'Symbol e.g. TCS.NS';
   $('p-qty').placeholder = mf ? 'Units' : 'Qty';
   $('p-cost').placeholder = mf ? 'NAV' : 'Price';
   s.value = ''; pMsg('');
@@ -1315,7 +1365,10 @@ function rebuildPort() {
   });
 }
 function shortName(s, max) { max = max || 26; return s.length > max ? s.slice(0, max - 1) + '\u2026' : s; }
-function dispName(p, max) { return shortName(p.typ === 'mf' ? (p.name || 'Fund ' + p.sym) : shortSym(p.sym), max); }
+// Funds and bonds by name ("7.26% GOI 2033" reads better than 726GS2033); stocks and ETFs by symbol.
+function dispName(p, max) { return shortName(p.typ === 'mf' ? (p.name || 'Fund ' + p.sym) : p.typ === 'bond' && p.name ? p.name : shortSym(p.sym), max); }
+// A price that came from an exchange or AMFI: live quotes, NAVs and stored NSE closes. Anything else is simulated.
+function realPrice(src) { return src === 'live' || src === 'close'; }
 function pMsg(text) { var el = $('p-msg'); el.textContent = text || ''; el.style.display = text ? 'block' : 'none'; }
 function nextTxnId() { return txns.reduce(function (m, t) { return Math.max(m, t.id); }, 0) + 1; }
 // Holdings, risk and stress figures describe the transactions they were run on.
@@ -1323,11 +1376,17 @@ function portChanged() { saveTxns(); hideRisk(); hideStress(); rebuildPort(); re
 
 function addPos() {
   var typ = $('p-type').value, side = $('p-side').value, raw = ($('p-sym').value || '').trim();
-  if (typ === 'mf' && $('p-sym').dataset.code) raw = $('p-sym').dataset.code; // the fund picked from the list
+  var picked = $('p-sym').dataset.code ? $('p-sym').dataset : null;   // a fund, ETF or bond picked from the list
+  if (picked) raw = picked.code;
   var sym = assetSym(raw, typ), qty = parseFloat($('p-qty').value), price = parseFloat($('p-cost').value), date = $('p-date').value;
+  var pickedName = picked && typ !== 'mf' ? picked.name || null : null;
+  // a bare NSE symbol typed for a listed ETF or bond, e.g. GOLDBEES, gets its .NS and its name
+  if (sym && !picked && (typ === 'etf' || typ === 'bond') && listed && listed.bySym[sym + '.NS']) { sym += '.NS'; pickedName = listed.bySym[sym].name; }
   if (!sym) {
-    if (typ === 'mf' && raw) { pMsg('Pick the fund from the list under the box, so the right scheme is added.'); onFundInput(); $('p-sym').focus(); }
-    else pMsg(typ === 'mf' ? 'Type part of the fund\'s name and pick it from the list, or enter its AMFI scheme code.' : 'Enter a valid symbol, e.g. TCS.NS');
+    var what = { mf: 'fund', etf: 'ETF', bond: 'security' }[typ];
+    if (what && raw) { pMsg('Pick the ' + what + ' from the list under the box, so the right one is added.'); onFundInput(); $('p-sym').focus(); }
+    else pMsg(typ === 'mf' ? 'Type part of the fund\'s name and pick it from the list, or enter its AMFI scheme code.'
+      : what ? 'Type part of the ' + what + '\'s name and pick it from the list.' : 'Enter a valid symbol, e.g. TCS.NS');
     return;
   }
   if (!(qty > 0) || !(price > 0)) { pMsg('Quantity and price must be above zero.'); return; }
@@ -1338,10 +1397,10 @@ function addPos() {
   if (bad.length) { pMsg('Not added: for ' + bad[0].sym + ', ' + bad[0].msg + '.'); return; }
   function commit(name) {
     t.name = name; txns.push(t);
-    $('p-sym').value = ''; delete $('p-sym').dataset.code; $('p-sym').title = ''; $('p-qty').value = ''; $('p-cost').value = '';
+    $('p-sym').value = ''; clearPick($('p-sym')); $('p-qty').value = ''; $('p-cost').value = '';
     pMsg(''); portChanged(); refreshP();
   }
-  if (typ !== 'mf') { commit(null); return; }
+  if (typ !== 'mf') { commit(pickedName); return; }
   pMsg('Looking up AMFI scheme ' + sym + '...');
   fetchMfHistory(sym, function (h, err) {
     if (!h) { pMsg('Could not load AMFI scheme ' + sym + (err ? ' (' + err.message + ')' : '') + '. Check the code, or try again.'); return; }
@@ -1395,12 +1454,13 @@ function renderP() {
     inv += cT;
     // Totals only count positions that have a price, so P&L isn't distorted while
     // quotes are still loading (or if one fails).
-    if (val != null) { tv += val; tc += cT; dayT += dc; if (p.src !== 'live') sim = true; }
+    if (val != null) { tv += val; tc += cT; dayT += dc; if (!realPrice(p.src)) sim = true; }
     var up = pnl == null || pnl >= 0;
     var bk = 'b' + (p.typ ? p.typ.charAt(0) : 's');
-    var simTag = (p.price && p.src && p.src !== 'live') ? ' <span class="src-badge src-sim" title="Live quote unavailable - simulated price">SIM</span>' : '';
-    var label = p.typ === 'mf' ? '<span title="' + escapeHTML((p.name || '') + ' (AMFI ' + p.sym + ')') + '">' + escapeHTML(dispName(p, 30)) + '</span>' : escapeHTML(dispName(p));
-    var priceCell = p.price ? fINp(p.price) + simTag + (p.asOf ? '<div style="font-size:9px;color:#8892a4">NAV ' + escapeHTML(p.asOf) + '</div>' : '') : '...';
+    var simTag = (p.price && p.src && !realPrice(p.src)) ? ' <span class="src-badge src-sim" title="Live quote unavailable - simulated price">SIM</span>' : '';
+    var label = p.typ === 'mf' ? '<span title="' + escapeHTML((p.name || '') + ' (AMFI ' + p.sym + ')') + '">' + escapeHTML(dispName(p, 30)) + '</span>'
+      : p.name ? '<span title="' + escapeHTML(p.name + ' (NSE: ' + shortSym(p.sym) + ')') + '">' + escapeHTML(dispName(p, 30)) + '</span>' : escapeHTML(dispName(p));
+    var priceCell = p.price ? fINp(p.price) + simTag + (p.asOf ? '<div style="font-size:9px;color:#8892a4"' + (p.src === 'close' ? ' title="Last NSE close; no live quote for this security">NSE close ' : '>NAV ') + escapeHTML(p.asOf) + '</div>' : '') : '...';
     html += '<tr><td style="font-weight:700">' + label + '</td><td><span class="bdg ' + bk + '">' + escapeHTML(p.typ === 'mf' ? 'fund' : (p.typ || 'stock')) + '</span></td><td>' + escapeHTML(p.qty) + '</td><td>' + fINp(p.cost) + '</td><td>' + priceCell + '</td><td>' + (val != null ? fIN(val) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnl != null ? signedIN(pnl) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnlP != null ? (up ? '+' : '') + f1(pnlP) + '%' : '--') + '</td><td><button class="btn p-remove" style="padding:2px 5px;font-size:11px" data-key="' + escapeHTML(p.key) + '" aria-label="Remove holding"><i class="ti ti-trash" aria-hidden="true"></i></button></td></tr>';
   }
   tbody.innerHTML = html || '<tr><td colspan="9" style="color:#8892a4">No holdings yet. Add a purchase above.</td></tr>';
@@ -1690,8 +1750,8 @@ function exportPortCSV() {
   var rows = [['Symbol or AMFI code', 'Name', 'Type', 'Quantity', 'Average cost (Rs)', 'Last price (Rs)', 'Price source', 'Value (Rs)', 'Unrealised P&L (Rs)', 'P&L %']];
   port.forEach(function (p) {
     var val = p.price ? p.price * p.qty : null, cost = p.cost * p.qty;
-    rows.push([p.sym, p.typ === 'mf' ? p.name : '', p.typ === 'mf' ? 'mutual fund' : (p.typ || 'stock'), p.qty, r2(p.cost), p.price ? r2(p.price) : null,
-      p.price ? (p.src === 'live' ? 'live' : 'simulated') : 'not loaded',
+    rows.push([p.sym, p.name || '', p.typ === 'mf' ? 'mutual fund' : (p.typ || 'stock'), p.qty, r2(p.cost), p.price ? r2(p.price) : null,
+      p.price ? (p.src === 'live' ? 'live' : p.src === 'close' ? 'NSE close ' + p.asOf : 'simulated') : 'not loaded',
       r2(val), val != null ? r2(val - cost) : null, val != null ? r2((val / cost - 1) * 100) : null]);
   });
   downloadCSV('finterm-portfolio-' + istDateStamp() + '.csv', rows);
