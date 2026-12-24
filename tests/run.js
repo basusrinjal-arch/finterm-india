@@ -656,6 +656,25 @@
     eq(L.assetAllocation([]).length, 0);
   });
 
+  test('toCandles groups days into weeks and months, keeping the extremes', function () {
+    var h = { dates: ['2026-12-17', '2026-12-18', '2026-12-21', '2026-12-22', '2027-01-01'], opens: [10, 12, 11, null, 20], highs: [13, 14, 12, 16, 22], lows: [9, 11, 8, 14, 19], prices: [12, 11, 9, 15, 21], volumes: [1, 2, 3, null, 5] };
+    var d = L.toCandles(h, 10);
+    eq(d.unit, 'day'); eq(d.bars.length, 5); eq(d.bars[3].o, 15, 'a missing open uses the close');
+    var w = L.toCandles(h, 4);
+    eq(w.unit, 'week'); eq(w.bars.length, 3);
+    eq(JSON.stringify(w.bars[0]), JSON.stringify({ date: '2026-12-17', o: 10, h: 14, l: 9, c: 11, v: 3, at: 1 }));
+    eq(w.bars[1].l, 8); eq(w.bars[1].h, 16); eq(w.bars[1].at, 3);
+    eq(L.toCandles(h, 2).unit, 'month');
+    eq(L.toCandles({ dates: ['2026-01-01'], prices: [1] }, 5), null);
+  });
+  test('drawdowns finds the deepest fall and when it was made good', function () {
+    var d = L.drawdowns([100, 120, 90, 110, 130, 104]);
+    near(d.series[2], -25, 1e-9); eq(d.series[4], 0); near(d.series[5], -20, 1e-9);
+    eq(d.worst.from, 1); eq(d.worst.to, 2); eq(d.worst.back, 4); near(d.worst.depth, -25, 1e-9);
+    eq(L.drawdowns([100, 80, 60]).worst.back, null);
+    eq(L.drawdowns([1, 2, 3]).worst.from, null);
+  });
+
   // ---------- runner ----------
   async function run() {
     var passed = 0, failed = [], lines = [];

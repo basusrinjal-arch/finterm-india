@@ -951,6 +951,45 @@ function aiErrorMessage(status, serverMsg) {
   return 'AI analysis isn\'t available right now. Please try again later.';
 }
 
+// ---------- CANDLES ----------
+// Daily bars -> candles, at most `max` of them: grouped by week, then by month, when there are
+// more days than fit. h: { dates, opens, highs, lows, prices, volumes }. Each candle keeps `at`,
+// the index of its last day, so daily indicators can be read at the same point. null if the
+// data has no opens, highs and lows (simulated prices don't).
+function toCandles(h, max) {
+  if (!h || !h.opens || !h.highs || !h.lows || !h.dates.length) return null;
+  function week(d) { var t = Date.parse(d + 'T00:00:00Z') / 86400000; return Math.floor((t + 3) / 7); } // weeks start on Monday
+  function group(unit) {
+    var out = [], key = null;
+    for (var i = 0; i < h.dates.length; i++) {
+      var c = h.prices[i], o = h.opens[i] != null ? h.opens[i] : c;
+      var hi = Math.max(h.highs[i] != null ? h.highs[i] : c, o, c), lo = Math.min(h.lows[i] != null ? h.lows[i] : c, o, c), v = h.volumes && h.volumes[i] || 0;
+      var k = unit === 'day' ? i : unit === 'week' ? week(h.dates[i]) : h.dates[i].slice(0, 7);
+      if (k !== key) { out.push({ date: h.dates[i], o: o, h: hi, l: lo, c: c, v: v, at: i }); key = k; continue; }
+      var b = out[out.length - 1];
+      b.h = Math.max(b.h, hi); b.l = Math.min(b.l, lo); b.c = c; b.v += v; b.at = i;
+    }
+    return { unit: unit, bars: out };
+  }
+  var units = ['day', 'week', 'month'], g;
+  for (var u = 0; u < units.length; u++) { g = group(units[u]); if (g.bars.length <= max) break; }
+  return g;
+}
+// How far below its highest point so far a value is, in % (0 or negative), and the deepest
+// fall: the indexes of its peak and trough, and of the day it got back to the peak (or null).
+function drawdowns(values) {
+  var peak = -Infinity, peakAt = 0, worst = { depth: 0, from: null, to: null, back: null }, out = values.map(function (v, i) {
+    if (v >= peak) {
+      if (worst.from === peakAt && worst.back == null && worst.depth < 0) worst.back = i;
+      peak = v; peakAt = i;
+    }
+    var d = peak > 0 ? (v / peak - 1) * 100 : 0;
+    if (d < worst.depth) worst = { depth: d, from: peakAt, to: i, back: null };
+    return d;
+  });
+  return { series: out, worst: worst };
+}
+
 // ---------- ASSET CLASSES ----------
 // Equity, debt, gold and silver, cash, or hybrid, from the category in data/funds.json or
 // data/exchange.json. "Cash" means money that matures within a year: overnight, liquid and
@@ -1072,6 +1111,7 @@ if (typeof module !== 'undefined' && module.exports) {
     sipPath: sipPath, sipRequired: sipRequired, goalSimulation: goalSimulation, percentile: percentile,
     STRESS_WINDOWS: STRESS_WINDOWS, worstFall: worstFall, valueOnOrBefore: valueOnOrBefore, stressEstimate: stressEstimate, betaAgainst: betaAgainst,
     fmtDay: fmtDay, daysBetween: daysBetween, upcomingResults: upcomingResults, readFlows: readFlows, newsSearchURL: newsSearchURL, stockNewsLinks: stockNewsLinks,
+    toCandles: toCandles, drawdowns: drawdowns,
     ASSET_CLASSES: ASSET_CLASSES, classFromName: classFromName, assetClass: assetClass, assetAllocation: assetAllocation,
     makeBackup: makeBackup, readBackup: readBackup
   };

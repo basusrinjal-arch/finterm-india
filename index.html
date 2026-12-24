@@ -72,8 +72,9 @@
     <!-- TECHNICAL -->
     <div class="scr" id="scr-t">
       <div class="r">
-        <input id="t-sym" value="RELIANCE.NS" list="stock-list"/>
+        <input id="t-sym" style="min-width:140px" aria-label="Symbol" value="RELIANCE.NS" list="stock-list"/>
         <select id="t-per"><option value="3mo">3M</option><option value="6mo" selected>6M</option><option value="1y">1Y</option></select>
+        <select id="t-style" aria-label="Chart style"><option value="candle" selected>Candles</option><option value="line">Line</option></select>
         <button class="btn p" id="t-load-btn"><i class="ti ti-chart-candle" aria-hidden="true"></i> Load</button>
       </div>
       <div class="chips">
@@ -88,7 +89,8 @@
       <div class="load" id="t-load" style="display:none">Loading indicator data...</div>
       <div class="err" id="t-err" style="display:none"></div>
       <div id="t-main" style="display:none">
-        <div class="cw" style="height:210px"><canvas id="t-c" role="img" aria-label="Technical chart with overlays">Technical chart</canvas></div>
+        <div class="cw" style="height:290px;margin-bottom:4px"><canvas id="t-c" role="img" aria-label="Price chart with overlays">Price chart</canvas></div>
+        <div class="ks" id="t-note" style="color:#8892a4;margin-bottom:8px"></div>
         <div class="cw" id="t-sw" style="height:120px;display:none"><canvas id="t-sub" role="img" aria-label="Sub indicator">Sub indicator</canvas></div>
         <div class="ig">
           <div class="ic"><div class="ict">Indicator values</div><div id="t-iv"></div></div>

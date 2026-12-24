@@ -172,23 +172,24 @@ function fetchQuote(symbol, callback) {
 function parseChartHistory(d) {
   if (!d || !d.chart || !d.chart.result || !d.chart.result.length) throw new Error('no data');
   var res = d.chart.result[0], ts = res.timestamp || [], qd = res.indicators.quote[0] || {};
-  var rawCloses = qd.close || [], rawOpens = qd.open || [], rawVols = qd.volume || [];
+  var rawCloses = qd.close || [], rawOpens = qd.open || [], rawVols = qd.volume || [], rawHighs = qd.high || [], rawLows = qd.low || [];
   var rawAdj = (res.indicators.adjclose && res.indicators.adjclose[0] && res.indicators.adjclose[0].adjclose) || null;
   // prices: as traded (charts, indicators). adjPrices: dividend-adjusted (backtests,
   // so strategy and buy-and-hold both include dividends). Rows with no close are
   // dropped from every array together, so they stay aligned.
-  var prices = [], dates = [], opens = [], adj = [], volumes = [];
+  var prices = [], dates = [], opens = [], adj = [], volumes = [], highs = [], lows = [];
   for (var i = 0; i < rawCloses.length; i++) {
     if (rawCloses[i] != null) {
       prices.push(Math.round(rawCloses[i] * 100) / 100);
       dates.push(new Date(ts[i] * 1000).toISOString().slice(0, 10));
       opens.push(rawOpens[i] != null ? rawOpens[i] : null);
+      highs.push(rawHighs[i] != null ? rawHighs[i] : null); lows.push(rawLows[i] != null ? rawLows[i] : null);
       adj.push(rawAdj && rawAdj[i] != null ? rawAdj[i] : rawCloses[i]);
       volumes.push(rawVols[i] != null ? rawVols[i] : null);
     }
   }
   if (!prices.length) throw new Error('empty series');
-  return { prices: prices, dates: dates, volumes: volumes, opens: opens, adjPrices: adj, adjusted: !!rawAdj, src: 'live' };
+  return { prices: prices, dates: dates, volumes: volumes, opens: opens, highs: highs, lows: lows, adjPrices: adj, adjusted: !!rawAdj, src: 'live' };
 }
 
 function fetchHistory(symbol, rangeKey, callback) {
@@ -371,7 +372,7 @@ function doT() {
     $('t-load').style.display = 'none';
     if (err || !hist) { $('t-err').style.display = 'block'; $('t-err').textContent = 'Could not load data for ' + sym + '.'; return; }
     $('t-main').style.display = 'block';
-    tdata = { sym: sym, closes: hist.prices, vols: hist.volumes || [], dates: hist.dates };
+    tdata = { sym: sym, closes: hist.prices, vols: hist.volumes || [], dates: hist.dates, hist: hist };
     renderT();
   });
 }
@@ -382,12 +383,19 @@ function renderT() {
   var s20 = sma(closes, 20), s50 = sma(closes, 50), e12 = ema(closes, 12), e26 = ema(closes, 26);
   var bb = boll(closes), r = rsiCalc(closes), macdR = macdCalc(closes), at = atrCalc(closes);
   var ml = macdR.line, ms = macdR.signal;
-  var ds = [{ label: 'Price', data: closes, borderColor: '#FF9933', borderWidth: 1.5, pointRadius: 0, fill: false, order: 10 }];
+  // At most one candle per 7 pixels, so a year on a phone shows weekly candles
+  var wantCandles = $('t-style').value === 'candle';
+  var cd = wantCandles ? toCandles(tdata.hist, Math.max(30, Math.floor(($('t-main').clientWidth || 700) / 7))) : null;
+  var ds = cd ? candleDatasets(cd.bars) : [{ label: 'Price', data: closes, borderColor: '#FF9933', borderWidth: 1.5, pointRadius: 0, fill: false, order: 10 }];
   if (inds.sma) { ds.push({ label: 'SMA 20', data: s20, borderColor: '#4ADE80', borderWidth: 1, pointRadius: 0, fill: false, order: 5, borderDash: [4, 2] }); ds.push({ label: 'SMA 50', data: s50, borderColor: '#F87171', borderWidth: 1, pointRadius: 0, fill: false, order: 4, borderDash: [6, 3] }); }
   if (inds.ema) { ds.push({ label: 'EMA 12', data: e12, borderColor: '#60A5FA', borderWidth: 1, pointRadius: 0, fill: false, order: 3, borderDash: [3, 1] }); ds.push({ label: 'EMA 26', data: e26, borderColor: '#C29CF0', borderWidth: 1, pointRadius: 0, fill: false, order: 2, borderDash: [5, 2] }); }
   if (inds.bb) { var bbU = [], bbL = []; for (var i = 0; i < bb.length; i++) { bbU.push(bb[i].u); bbL.push(bb[i].l); } ds.push({ label: 'BB upper', data: bbU, borderColor: 'rgba(194,156,240,0.5)', borderWidth: 1, pointRadius: 0, fill: false, order: 1, borderDash: [2, 2] }); ds.push({ label: 'BB lower', data: bbL, borderColor: 'rgba(194,156,240,0.5)', borderWidth: 1, pointRadius: 0, fill: '-1', backgroundColor: 'rgba(194,156,240,0.05)', order: 0, borderDash: [2, 2] }); }
   dC('t-c');
-  CH['t-c'] = new Chart($('t-c').getContext('2d'), { type: 'line', data: { labels: dates, datasets: ds }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 9, padding: 6 } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7, color: '#8892a4', font: { size: 10 } } }, y: { grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { color: '#8892a4', font: { size: 10 }, callback: function (v) { return 'Rs ' + v.toFixed(0); } } } } } });
+  var sim = tdata.hist.src !== 'live' ? ' SIMULATED prices: live data could not be loaded.' : '';
+  $('t-note').textContent = (cd ? 'Each candle is one ' + cd.unit + ': green closed above its open, red below. Bars at the bottom are volume.' + (cd.unit === 'day' ? '' : ' Indicators are still worked out on daily closes.')
+    : wantCandles ? 'Candles need live prices with opens, highs and lows, so this is a line of closes.' : 'Daily closes.') + sim;
+  if (cd) drawCandles(cd, ds);
+  else CH['t-c'] = new Chart($('t-c').getContext('2d'), { type: 'line', data: { labels: dates, datasets: ds }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 9, padding: 6 } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7, color: '#8892a4', font: { size: 10 } } }, y: { grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { color: '#8892a4', font: { size: 10 }, callback: function (v) { return 'Rs ' + v.toFixed(0); } } } } } });
 
   var subWrap = $('t-sw');
   dC('t-sub');
@@ -413,6 +421,42 @@ function renderT() {
   if (lastML != null && lastMS != null) { if (lastML > lastMS) sigs.push('<span class="up">MACD above signal - bullish</span>'); else sigs.push('<span class="dn">MACD below signal - bearish</span>'); }
   if (lbb && lp) { if (lp > lbb.u) sigs.push('<span class="dn">Above BB upper - extended</span>'); else if (lp < lbb.l) sigs.push('<span class="up">Below BB lower - oversold</span>'); else sigs.push('Price inside Bollinger bands'); }
   $('t-sig').innerHTML = sigs.length ? sigs.map(function (s) { return '<div class="ir"><span>' + s + '</span></div>'; }).join('') : '<div class="ir"><span style="color:#8892a4">Toggle indicators above</span></div>';
+}
+
+// Chart.js has no candle type, so each candle is two floating bars: a thin one from low to high
+// and a wide one from open to close. Volume uses its own hidden scale along the bottom quarter.
+var UP_COL = '#4ADE80', DN_COL = '#F87171';
+function candleDatasets(bars) {
+  var col = bars.map(function (b) { return b.c >= b.o ? UP_COL : DN_COL; });
+  return [
+    { type: 'bar', label: 'Low to high', data: bars.map(function (b) { return [b.l, b.h]; }), backgroundColor: col, barThickness: 1, grouped: false, order: 21 },
+    { type: 'bar', label: 'Price', data: bars.map(function (b) { return [Math.min(b.o, b.c), Math.max(b.o, b.c)]; }), backgroundColor: col, barPercentage: 0.75, categoryPercentage: 0.95, minBarLength: 1, borderSkipped: false, grouped: false, order: 20 },
+    { type: 'bar', label: 'Volume', data: bars.map(function (b) { return b.v; }), backgroundColor: bars.map(function (b) { return b.c >= b.o ? 'rgba(74,222,128,0.22)' : 'rgba(248,113,113,0.22)'; }), barPercentage: 0.75, categoryPercentage: 0.95, grouped: false, yAxisID: 'v', order: 30 }
+  ];
+}
+function drawCandles(cd, ds) {
+  var bars = cd.bars, maxV = Math.max.apply(null, bars.map(function (b) { return b.v; })) || 1;
+  // the overlays were worked out on daily closes: take each one at the candle's last day
+  var sets = ds.map(function (d, i) { if (i > 2) d.data = bars.map(function (b) { return d.data[b.at]; }); return d; });
+  // bar charts start at zero unless told otherwise; the extra room below the lows is for volume
+  var lo = Math.min.apply(null, bars.map(function (b) { return b.l; })), hi = Math.max.apply(null, bars.map(function (b) { return b.h; }));
+  sets.slice(3).forEach(function (d) { d.data.forEach(function (v) { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }); });
+  var room = (hi - lo) || hi * 0.02;
+  CH['t-c'] = new Chart($('t-c').getContext('2d'), { type: 'bar', data: { labels: bars.map(function (b) { return b.date; }), datasets: sets.map(function (d, i) { if (i > 2) d.type = 'line'; return d; }) },
+    options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: sets.length > 3, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 9, padding: 6, filter: function (it) { return it.datasetIndex > 2; } } },
+        tooltip: { filter: function (it) { return it.datasetIndex === 1 || it.datasetIndex > 2; }, callbacks: { label: function (it) {
+          if (it.datasetIndex > 2) return it.dataset.label + ': ' + (it.raw == null ? '--' : f2(it.raw));
+          var b = bars[it.dataIndex];
+          return ['Open ' + f2(b.o) + '   High ' + f2(b.h), 'Low ' + f2(b.l) + '   Close ' + f2(b.c), 'Volume ' + fV(b.v)];
+        } } }
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { maxTicksLimit: 7, maxRotation: 0, color: '#8892a4', font: { size: 10 } } },
+        y: { min: Math.max(0, lo - room * 0.3), max: hi + room * 0.04, grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { includeBounds: false, color: '#8892a4', font: { size: 10 }, callback: function (v) { return 'Rs ' + v.toFixed(room < 10 ? 1 : 0); } } },
+        v: { display: false, beginAtZero: true, max: maxV * 4 }
+      } } });
 }
 
 function tog(k) {
@@ -2216,6 +2260,7 @@ document.addEventListener('DOMContentLoaded', function () {
   $('a-ai-btn').addEventListener('click', doAI_A);
   $('t-load-btn').addEventListener('click', doT);
   $('t-ai-btn').addEventListener('click', doAI_T);
+  $('t-style').addEventListener('change', renderT);
   $('fc-run-btn').addEventListener('click', doForecast);
   $('fc-ai-btn').addEventListener('click', doAI_FC);
   var chips = document.querySelectorAll('.chip');
