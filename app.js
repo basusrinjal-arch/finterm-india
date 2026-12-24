@@ -1487,7 +1487,7 @@ function realPrice(src) { return src === 'live' || src === 'close'; }
 function pMsg(text) { var el = $('p-msg'); el.textContent = text || ''; el.style.display = text ? 'block' : 'none'; }
 function nextTxnId() { return txns.reduce(function (m, t) { return Math.max(m, t.id); }, 0) + 1; }
 // Holdings, risk and stress figures describe the transactions they were run on.
-function portChanged() { saveTxns(); hideGrowth(); hideRisk(); hideStress(); hideTax(); hideIncome(); rebuildPort(); renderP(); }
+function portChanged() { saveTxns(); hideGrowth(); hideRisk(); hideStress(); hideTax(); hideIncome(); hideFvi(); hideBonds(); rebuildPort(); renderP(); }
 
 function addPos() {
   var typ = $('p-type').value, side = $('p-side').value, raw = ($('p-sym').value || '').trim();
@@ -1821,6 +1821,88 @@ function renderAlloc() {
 // Loads whichever lists the holdings need, so their categories and names are known.
 function loadLists() {
   return Promise.all([txns.some(function (t) { return t.typ === 'mf'; }) ? loadFundList() : null, loadListed()]);
+}
+
+// ---------- FUNDS VS INDEX ----------
+var fviBusy = false, fviSeq = 0;
+function hideFvi() { fviSeq++; fviBusy = false; $('p-fvi').style.display = 'none'; $('p-fvi-err').style.display = 'none'; $('p-fvi-load').style.display = 'none'; }
+function mfHistory(code) { return new Promise(function (res) { fetchMfHistory(code, function (h) { res(h); }); }); }
+async function doFvi() {
+  if (fviBusy) return;
+  hideFvi();
+  var err = $('p-fvi-err'), load = $('p-fvi-load'), seq = fviSeq, mine = port.filter(function (p) { return p.typ === 'mf'; });
+  function fail(m) { load.style.display = 'none'; err.style.display = 'block'; err.textContent = m; fviBusy = false; }
+  if (!mine.length) { fail('This compares mutual funds, and your portfolio has none yet.'); return; }
+  if (!LIVE_MODE) { fail('Fund NAVs are only loaded in live mode: switch it on first.'); return; }
+  fviBusy = true; load.style.display = 'block'; load.textContent = 'Loading NAVs...';
+  await loadFundList();
+  var rows = [], idx = {}, none = [], payout = [];
+  for (var i = 0; i < mine.length; i++) {
+    var p = mine[i], cat = assetCat(p), b = FUND_BENCHMARKS.filter(function (x) { return x.match.test(cat); })[0];
+    if (!b) { none.push(dispName(p, 34)); continue; }
+    if (/idcw|dividend(?! yield)|income distribution/i.test(p.name || '')) { payout.push(dispName(p, 34)); continue; }
+    load.textContent = 'Loading NAVs: ' + dispName(p, 30) + ' (' + (i + 1) + ' of ' + mine.length + ')...';
+    if (!idx[b.code]) idx[b.code] = await mfHistory(b.code);
+    var h = await mfHistory(p.sym);
+    if (seq !== fviSeq) return;
+    rows.push({ p: p, b: b, r: fundVsIndex(h, idx[b.code]) });
+  }
+  if (seq !== fviSeq) return;
+  fviBusy = false; load.style.display = 'none';
+  if (!rows.length) { fail('None of your funds can be compared fairly with one index: ' + none.concat(payout).join(', ') + '. Index, debt, hybrid and payout (IDCW) funds are left out.'); return; }
+  function cell(v) {
+    if (!v) return '<td style="color:#8892a4">too new</td>';
+    var d = (v[0] - v[1]) * 100;
+    return '<td><span class="' + (d >= 0 ? 'up' : 'dn') + '">' + pct(v[0]) + '</span><div style="font-size:10px;color:#8892a4">index ' + pct(v[1]) + '</div></td>';
+  }
+  $('p-fvi-body').innerHTML = rows.map(function (x) {
+    var who = '<tr><td>' + escapeHTML(dispName(x.p, 36)) + '</td><td>' + x.b.name + '</td>';
+    if (!x.r) return who + '<td colspan="4" style="color:#8892a4">NAVs did not load; try again in a minute</td></tr>';
+    return who + cell(x.r.years[1]) + cell(x.r.years[3]) + cell(x.r.years[5]) + '<td>' + (x.r.periods ? Math.round(x.r.wins / x.r.periods * 100) + '% of ' + x.r.periods : '--') + '</td></tr>';
+  }).join('');
+  $('p-fvi-note').textContent = 'The index column uses a real index fund (direct plan), so its costs and dividends are counted, as they are for your fund: UTI Nifty 50, and Motilal Oswal\'s Nifty Midcap 150, Smallcap 250 and Nifty 500 funds. The last column looks at every one-year period starting a month apart since both funds existed; these overlap, so they are not independent wins. Sector funds are compared with the whole market. '
+    + (none.length ? 'Not compared, as no single share index suits them: ' + none.join(', ') + '. ' : '') + (payout.length ? 'Not compared, as payouts lower the NAV: ' + payout.join(', ') + '. ' : '') + 'Past returns do not tell you which will lead next.';
+  $('p-fvi').style.display = 'block';
+}
+
+// ---------- BOND YIELDS ----------
+function hideBonds() { $('p-bond').style.display = 'none'; $('p-bond-err').style.display = 'none'; }
+function bondFigures(f) {
+  var coupon = f.cat === 'T-Bill' ? 0 : couponRate(f.name);
+  if (!f.maturity || !f.close || coupon == null) return null;
+  return bondMaths(f.close, coupon, f.maturity, new Date(Date.parse(f.date) + 86400000).toISOString().slice(0, 10)); // trades settle the next day
+}
+function doBonds() {
+  hideBonds();
+  loadListed().then(function (l) {
+    if (!l) { $('p-bond-err').textContent = 'The bond list did not load. Try again.'; $('p-bond-err').style.display = 'block'; return; }
+    var today = istDateStamp(), mine = port.filter(function (p) { return p.typ === 'bond'; });
+    $('p-bond').style.display = 'block'; $('p-bond-mine').style.display = mine.length ? '' : 'none';
+    $('p-bond-body').innerHTML = mine.map(function (p) {
+      var f = l.bySym[p.sym], m = f && bondFigures(f), who = '<tr><td>' + escapeHTML(dispName(p, 34)) + '</td>';
+      if (!m) return who + '<td colspan="6" style="color:#8892a4">' + (/^SGB/.test(p.sym) ? 'Gold bonds follow the gold price, so they have no yield to maturity' : 'No maturity date or NSE price available') + '</td></tr>';
+      return who + '<td>' + fmtDay(f.maturity) + '</td><td>' + f2(f.close) + '<div style="font-size:9px;color:#8892a4">' + fmtDay(f.date) + '</div></td><td>' + f2(m.accrued) + '</td><td><b>' + pct(m.ytm, 2) + '</b></td><td>' + f1(m.duration) + ' years</td><td class="dn">-' + f1(m.modified) + '%, ' + fIN(Math.round(p.qty * f.close * m.modified / 100)) + '</td></tr>';
+    }).join('');
+    var sets = { 'G-Sec': [], 'State loan (SDL)': [], 'T-Bill': [] }, thin = 0, latest = '';
+    Object.keys(l.bySym).forEach(function (k) {
+      var f = l.bySym[k]; if (!sets[f.cat]) return;
+      if (f.date > latest) latest = f.date;
+      // a price from a handful of units is often far off the market: ask for Rs 5 lakh of trading in the period
+      if (f.rank < 0.05) { thin++; return; }
+      // in the last month a few paise swing the yield by whole percentage points
+      var m = bondFigures(f); if (m && daysBetween(today, f.maturity) > 30) sets[f.cat].push({ x: Math.round(daysBetween(today, f.maturity) / 36.5) / 10, y: m.ytm * 100, f: f });
+    });
+    var ys = sets['G-Sec'].map(function (d) { return d.y; }).sort(function (a, b) { return a - b; }), mid = percentile(ys, 0.5);
+    if (mid != null) Object.keys(sets).forEach(function (k) { sets[k] = sets[k].filter(function (d) { var fine = Math.abs(d.y - mid) <= 2.5; if (!fine) thin++; return fine; }); });
+    var held = {}; mine.forEach(function (p) { held[p.sym] = 1; });
+    var COL = { 'G-Sec': '#60A5FA', 'State loan (SDL)': '#FF9933', 'T-Bill': '#4ADE80' };
+    dC('p-bond-c');
+    CH['p-bond-c'] = new Chart($('p-bond-c').getContext('2d'), { type: 'scatter', data: { datasets: Object.keys(sets).map(function (k) { return { label: k, data: sets[k], backgroundColor: COL[k], pointRadius: sets[k].map(function (d) { return held[d.f.code] ? 7 : 3.5; }), pointHoverRadius: 8 }; }) },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 6 } }, tooltip: { callbacks: { label: function (it) { return it.raw.f.name + ': ' + it.raw.y.toFixed(2) + '%, Rs ' + f2(it.raw.f.close) + ' on ' + fmtDay(it.raw.f.date); } } } },
+        scales: { x: { title: { display: true, text: 'Years to maturity', color: '#8892a4', font: { size: 10 } }, grid: { display: false }, ticks: { color: '#8892a4', font: { size: 10 } } }, y: { grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { color: '#8892a4', font: { size: 10 }, callback: function (v) { return v.toFixed(1) + '%'; } } } } } });
+    $('p-bond-note').textContent = 'Yield to maturity is the yearly return if you buy at this price and hold to the end, with each interest payment reinvested at the same rate. NSE prices for these bonds include the interest built up since the last payment, and the yield allows for that. Duration is roughly how long your money is tied up; the last column is about how much the price falls if market yields rise by 1 percentage point. '
+      + 'The chart shows bonds with at least Rs 5 lakh traded in NSE\'s last ten sessions, up to ' + fmtDay(latest) + (thin ? '; ' + thin + ' are left out because they trade too little for a reliable price' : '') + '. ' + (mine.length ? 'Yours are the larger dots, if they traded enough. ' : '') + 'Before tax and brokerage.';
+  });
 }
 
 // ---------- TAX VIEW ----------
@@ -2625,6 +2707,8 @@ document.addEventListener('DOMContentLoaded', function () {
   $('p-risk-btn').addEventListener('click', doRisk);
   $('p-stress-btn').addEventListener('click', doStress);
   $('p-tax-btn').addEventListener('click', doTax);
+  $('p-fvi-btn').addEventListener('click', doFvi);
+  $('p-bond-btn').addEventListener('click', doBonds);
   $('p-tax-fy').addEventListener('change', renderTax);
   $('p-inc-btn').addEventListener('click', doIncome);
   $('pl-run-btn').addEventListener('click', doPlan);

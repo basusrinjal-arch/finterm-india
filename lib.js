@@ -1039,6 +1039,55 @@ function couponDates(maturity, from, to) {
 }
 function couponRate(name) { var m = /^(\d{1,2}(?:\.\d+)?)%/.exec(name || ''); return m ? +m[1] : null; }
 
+// ---------- FUND VS ITS INDEX ----------
+// a, b: { dates, prices }. Yearly return of each over the last 1, 3 and 5 years to the same end
+// date (null where either is too young), and how often the fund led over one-year periods
+// starting at each month since both existed.
+function fundVsIndex(a, b) {
+  if (!a || !b || !a.dates.length || !b.dates.length) return null;
+  var end = [a, b].map(function (h) { return h.dates[h.dates.length - 1]; }).sort()[0], start = a.dates[0] > b.dates[0] ? a.dates[0] : b.dates[0];
+  function at(h, d) { return valueOnOrBefore(h.dates, h.prices, d, 10); }
+  function over(from, to, yrs) {
+    var p = [at(a, from), at(a, to), at(b, from), at(b, to)];
+    if (p.some(function (x) { return !(x > 0); })) return null;
+    return [Math.pow(p[1] / p[0], 1 / yrs) - 1, Math.pow(p[3] / p[2], 1 / yrs) - 1];
+  }
+  var out = { end: end, start: start, years: {}, wins: 0, periods: 0 };
+  [1, 3, 5].forEach(function (y) { var from = addMonths(end, -12 * y); out.years[y] = from >= start ? over(from, end, y) : null; });
+  for (var m = 0; m < 600; m++) {
+    var to = addMonths(end, -m), fr = addMonths(end, -m - 12);
+    if (fr < start) break;
+    var r = over(fr, to, 1);
+    if (r) { out.periods++; if (r[0] > r[1]) out.wins++; }
+  }
+  return out;
+}
+
+// ---------- BOND YIELD AND DURATION ----------
+// For a government bond paying half-yearly interest, per Rs 100 of face value. price is the traded
+// price, which on NSE already includes the interest built up since the last payment (the "dirty"
+// price). settle and maturity are dates; days are counted 30/360, the convention for G-Secs.
+function days360(a, b) {
+  var p = a.split('-').map(Number), q = b.split('-').map(Number), d1 = Math.min(p[2], 30), d2 = q[2] === 31 && d1 === 30 ? 30 : q[2];
+  return (q[0] - p[0]) * 360 + (q[1] - p[1]) * 30 + (d2 - d1);
+}
+function bondMaths(price, coupon, maturity, settle) {
+  if (!(price > 0) || !(maturity > settle)) return null;
+  if (!(coupon > 0)) { // T-bill: no interest, Rs 100 at the end; simple yield on 365 days, as the RBI quotes it
+    var t = daysBetween(settle, maturity) / 365, y0 = (100 / price - 1) / t;
+    return { ytm: y0, accrued: 0, clean: price, duration: t, modified: t / (1 + y0 * t) };
+  }
+  var n = 0; while (addMonths(maturity, -6 * n) > settle) n++;
+  var prev = addMonths(maturity, -6 * n), next = addMonths(maturity, -6 * (n - 1));
+  var w = Math.max(0, Math.min(1, days360(settle, next) / 180)), accrued = coupon / 2 * (1 - w);
+  function pv(y, f) { var s = 0; for (var k = 0; k < n; k++) { var cf = coupon / 2 + (k === n - 1 ? 100 : 0), tm = k + w; s += (f ? tm / 2 : 1) * cf / Math.pow(1 + y / 2, tm); } return s; }
+  var lo = -0.5, hi = 1; // yields from -50% to 100%
+  if ((pv(lo) - price) * (pv(hi) - price) > 0) return null;
+  for (var i = 0; i < 200 && hi - lo > 1e-12; i++) { var mid = (lo + hi) / 2; if (pv(mid) > price) lo = mid; else hi = mid; }
+  var ytm = (lo + hi) / 2, dur = pv(ytm, true) / pv(ytm);
+  return { ytm: ytm, accrued: accrued, clean: price - accrued, duration: dur, modified: dur / (1 + ytm / 2), prev: prev, next: next };
+}
+
 // ---------- IMPORTING TRADES ----------
 // Two kinds of file: a broker's trade list (CSV, any column order) and a mutual fund
 // Consolidated Account Statement from CAMS or KFintech (text taken from the PDF).
@@ -1360,6 +1409,7 @@ if (typeof module !== 'undefined' && module.exports) {
     fmtDay: fmtDay, daysBetween: daysBetween, upcomingResults: upcomingResults, readFlows: readFlows, newsSearchURL: newsSearchURL, stockNewsLinks: stockNewsLinks,
     taxKind: taxKind, addMonths: addMonths, gainTerm: gainTerm, gainLots: gainLots, finYear: finYear, fyName: fyName, taxEstimate: taxEstimate,
     qtyBefore: qtyBefore, couponDates: couponDates, couponRate: couponRate,
+    fundVsIndex: fundVsIndex, days360: days360, bondMaths: bondMaths,
     parseCSV: parseCSV, readTradeDate: readTradeDate, readAmount: readAmount, readBrokerRows: readBrokerRows, parseCAS: parseCAS,
     resolveTrades: resolveTrades, adjustForSplits: adjustForSplits, newTrades: newTrades,
     sipEntries: sipEntries, toCandles: toCandles, drawdowns: drawdowns,

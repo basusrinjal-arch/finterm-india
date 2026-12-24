@@ -758,6 +758,24 @@
     eq(L.couponRate('6.68% GOI 2033'), 6.68); eq(L.couponRate('SGB 2.50% 2028'), null);
   });
 
+  test('bondMaths: par bonds yield their coupon, and price, yield and duration agree', function () {
+    var p = L.bondMaths(100, 7, '2036-06-15', '2026-06-15');
+    near(p.ytm, 0.07, 1e-9); near(p.accrued, 0, 1e-9); near(p.modified, 7.106, 0.001, 'textbook 10-year 7% par bond');
+    var h = L.bondMaths(101.75, 7, '2036-06-15', '2026-09-15');
+    near(h.accrued, 1.75, 1e-9); near(h.clean, 100, 1e-9); near(h.ytm, 0.07, 2e-4, 'half-way through the period');
+    ok(L.bondMaths(90, 7, '2036-06-15', '2026-06-15').ytm > 0.07);
+    var up = L.bondMaths(100 * (1 - p.modified * 0.0001), 7, '2036-06-15', '2026-06-15'); near(up.ytm - p.ytm, 0.0001, 1e-6, 'duration predicts a small move');
+    near(L.bondMaths(98, 0, '2027-06-24', '2026-12-24').ytm, (100 / 98 - 1) / (182 / 365), 1e-9);
+    eq(L.bondMaths(100, 7, '2026-01-01', '2026-06-01'), null); eq(L.days360('2026-01-31', '2026-07-31'), 180);
+  });
+  test('fundVsIndex compares over the same dates and only where both exist', function () {
+    var d = [], a = [], b = [];
+    for (var m = 0; m <= 48; m++) { d.push(L.addMonths('2022-01-15', m)); a.push(100 * Math.pow(1.12, m / 12)); b.push(50 * Math.pow(1.10, m / 12)); }
+    var r = L.fundVsIndex({ dates: d, prices: a }, { dates: d.slice(6), prices: b.slice(6) });
+    near(r.years[1][0], 0.12, 1e-9); near(r.years[3][1], 0.10, 1e-9); eq(r.years[5], null);
+    eq(r.periods, 31); eq(r.wins, 31); eq(L.fundVsIndex(null, null), null);
+  });
+
   // ---------- runner ----------
   async function run() {
     var passed = 0, failed = [], lines = [];

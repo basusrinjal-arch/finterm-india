@@ -356,6 +356,8 @@
         <button class="btn" id="p-stress-btn" title="What today's holdings would have lost in past Indian sell-offs"><i class="ti ti-trending-down" aria-hidden="true"></i> Stress test</button>
         <button class="btn" id="p-tax-btn" title="Realised gains by financial year, and what is short or long term today"><i class="ti ti-receipt-tax" aria-hidden="true"></i> Tax view</button>
         <button class="btn" id="p-inc-btn" title="Dividends and bond interest from your holdings, by financial year"><i class="ti ti-coins" aria-hidden="true"></i> Income</button>
+        <button class="btn" id="p-fvi-btn" title="Each fund you hold against an index fund of the same kind"><i class="ti ti-scale" aria-hidden="true"></i> Funds vs index</button>
+        <button class="btn" id="p-bond-btn" title="Yield to maturity and interest-rate risk of G-Secs, state loans and T-bills"><i class="ti ti-building-bank" aria-hidden="true"></i> Bond yields</button>
         <button class="btn" id="p-csv-btn"><i class="ti ti-download" aria-hidden="true"></i> Export CSV</button>
         <button class="btn" id="p-backup-btn" title="Save your transactions, alerts and watchlist to a file"><i class="ti ti-database-export" aria-hidden="true"></i> Back up</button>
         <button class="btn" id="p-restore-btn" title="Load a backup file, replacing what is saved in this browser"><i class="ti ti-database-import" aria-hidden="true"></i> Restore</button>
@@ -378,6 +380,24 @@
           <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Holding</th><th>Short-term gain</th><th>Long-term gain</th><th>Next units turn long term</th></tr></thead><tbody id="p-tax-open"></tbody></table></div>
         </div>
         <div class="note" id="p-tax-note"></div>
+      </div>
+      <div class="load" id="p-fvi-load" style="display:none"></div>
+      <div class="err" id="p-fvi-err" style="display:none"></div>
+      <div id="p-fvi" style="display:none">
+        <div class="ic"><div class="ict">Your funds against an index fund</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Fund</th><th>Index</th><th>1 year</th><th>3 years, a year</th><th>5 years, a year</th><th>One-year periods it led</th></tr></thead><tbody id="p-fvi-body"></tbody></table></div>
+        </div>
+        <div class="note" id="p-fvi-note"></div>
+      </div>
+      <div class="err" id="p-bond-err" style="display:none"></div>
+      <div id="p-bond" style="display:none;margin-top:9px">
+        <div class="ic" id="p-bond-mine"><div class="ict">Your bonds</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Bond</th><th>Matures</th><th>NSE price</th><th>Built-up interest</th><th>Yield to maturity</th><th>Duration</th><th>If yields rise 1 point</th></tr></thead><tbody id="p-bond-body"></tbody></table></div>
+        </div>
+        <div class="ic" style="margin-top:9px"><div class="ict">Yields by maturity</div>
+          <div class="cw" style="height:220px;margin-bottom:4px"><canvas id="p-bond-c" role="img" aria-label="Yield to maturity of traded G-Secs, state loans and T-bills by years to maturity">Bond yields</canvas></div>
+        </div>
+        <div class="note" id="p-bond-note"></div>
       </div>
       <div class="load" id="p-inc-load" style="display:none"></div>
       <div class="err" id="p-inc-err" style="display:none"></div>

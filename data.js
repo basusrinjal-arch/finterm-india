@@ -125,6 +125,16 @@ var RBI_POLICY = { repo: 6.00, sdf: 5.75, msf: 6.25, asOf: '4 Dec 2026', change:
 // Typed in from the official releases; there is no free live feed for them. After updating a
 // figure, update its date here and MACRO_CHECKED: the Macro tab warns once that is 45 days old.
 // Sources: CPI, GDP, unemployment (MoSPI), WPI (DPIIT), reserves (RBI weekly supplement).
+// Index funds that stand in for each category's benchmark in "Funds vs index". Their NAVs include
+// dividends and costs, so they are what you could have bought instead (NSE's total return indexes
+// have no free feed). Categories not listed here have no fair single benchmark.
+var FUND_BENCHMARKS = [
+  { match: /^large cap$/i, code: '120716', name: 'Nifty 50' },
+  { match: /^mid cap$/i, code: '147622', name: 'Nifty Midcap 150' },
+  { match: /^small cap$/i, code: '147623', name: 'Nifty Smallcap 250' },
+  { match: /^(flexi cap|multi cap|large & mid cap|focused|value|contra|dividend yield|elss|elss- ?tax saver|sectoral.*|thematic)$/i, code: '147625', name: 'Nifty 500' }
+];
+
 // Capital gains rules used by the Portfolio tab's tax view, checked against the FY 2026-27 tax
 // tables of two fund houses. They hold for sales from FY 2025-26 (`from`) to `to`; sales in
 // other years show their gains without a tax estimate. Check them after every Budget.
