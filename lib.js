@@ -91,7 +91,23 @@ function ema(d, n) { var k = 2 / (n + 1), p = null, out = []; for (var i = 0; i 
 function boll(d, n, m) { n = n || 20; m = m || 2; var out = []; for (var i = 0; i < d.length; i++) { if (i < n - 1) { out.push({ u: null, l: null }); continue; } var s = []; for (var j = i - n + 1; j <= i; j++) { if (d[j] != null) s.push(d[j]); } var mn = s.reduce(function (a, b) { return a + b; }, 0) / s.length; var sd = Math.sqrt(s.reduce(function (a, b) { return a + Math.pow(b - mn, 2); }, 0) / s.length); out.push({ u: Math.round((mn + m * sd) * 100) / 100, l: Math.round((mn - m * sd) * 100) / 100 }); } return out; }
 function rsiCalc(d, n) { n = n || 14; var g = [], l = [], out = [null]; for (var i = 1; i < d.length; i++) { var diff = d[i] - d[i - 1]; g.push(diff > 0 ? diff : 0); l.push(diff < 0 ? -diff : 0); if (i < n) { out.push(null); continue; } var ag = 0, al = 0; for (var j = g.length - n; j < g.length; j++) { ag += g[j]; al += l[j]; } ag /= n; al /= n; out.push(al === 0 ? 100 : Math.round((100 - 100 / (1 + ag / al)) * 100) / 100); } return out; }
 function macdCalc(d, fast, slow, sigN) { var e12 = ema(d, fast || 12), e26 = ema(d, slow || 26); var line = []; for (var i = 0; i < d.length; i++) { line.push((e12[i] != null && e26[i] != null) ? Math.round((e12[i] - e26[i]) * 100) / 100 : null); } var vals = []; for (var j = 0; j < line.length; j++) { if (line[j] != null) vals.push(line[j]); } var sig = ema(vals, sigN || 9); var si = 0, sigFull = []; for (var k = 0; k < line.length; k++) { if (line[k] == null) { sigFull.push(null); } else { sigFull.push(sig[si] != null ? sig[si] : null); si++; } } return { line: line, signal: sigFull }; }
-function atrCalc(d, n) { n = n || 14; var tr = []; for (var i = 0; i < d.length; i++) { tr.push(i === 0 ? 0 : Math.abs(d[i] - (d[i - 1] || 0))); } return sma(tr, n); }
+// Average true range, Wilder's definition as charting sites use it. A day's true range is its high
+// minus low, stretched to the previous close if the price gapped. h: { prices, highs, lows }.
+// All null when there are no highs and lows (simulated prices): closes alone understate it.
+function atrCalc(h, n) {
+  n = n || 14;
+  var c = h.prices, out = [], sum = 0, atr = null;
+  var has = function (a) { return !!a && a.some(function (v) { return v != null; }); };
+  if (!has(h.highs) || !has(h.lows)) return c.map(function () { return null; });
+  for (var i = 0; i < c.length; i++) {
+    var hi = Math.max(h.highs[i] != null ? h.highs[i] : c[i], c[i]), lo = Math.min(h.lows[i] != null ? h.lows[i] : c[i], c[i]);
+    if (i > 0) { hi = Math.max(hi, c[i - 1]); lo = Math.min(lo, c[i - 1]); }
+    if (i < n) { sum += hi - lo; if (i === n - 1) atr = sum / n; }
+    else atr = (atr * (n - 1) + hi - lo) / n;
+    out.push(atr == null ? null : Math.round(atr * 100) / 100);
+  }
+  return out;
+}
 function lastVal(arr) { for (var i = arr.length - 1; i >= 0; i--) { if (arr[i] != null) return arr[i]; } return null; }
 
 // ---------- OPTIONS (Black-Scholes) ----------
