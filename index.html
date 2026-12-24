@@ -160,8 +160,9 @@
     <div class="scr" id="scr-mac">
       <div class="macro-g" id="mac-grid"></div>
       <div class="cw" style="height:190px"><canvas id="mac-c" role="img" aria-label="India macro chart: CPI vs repo rate">Macro chart</canvas></div>
+      <div class="note" id="mac-note" style="margin:0 0 10px"></div>
       <div class="ig">
-        <div class="ic"><div class="ict">FII / DII flows, latest session</div><div id="mac-flows"></div></div>
+        <div class="ic"><div class="ict">FII / DII cash flows</div><div id="mac-flows"></div></div>
         <div class="ic"><div class="ict">Key rates and spreads</div><div id="mac-sp"></div></div>
       </div>
       <button class="xbtn" id="mac-ai-btn">Ask AI to analyze India macro environment</button>
@@ -171,7 +172,8 @@
     <!-- EARNINGS -->
     <div class="scr" id="scr-earn">
       <div class="r">
-        <select id="earn-filter"><option value="all">All upcoming</option><option value="beat">Beat estimates</option><option value="miss">Missed estimates</option></select>
+        <select id="earn-filter" aria-label="Companies"><option value="nifty">NIFTY 50 companies</option><option value="all">All companies</option></select>
+        <input id="earn-q" style="min-width:150px" placeholder="Company or symbol" aria-label="Company or symbol"/>
         <button class="btn p" id="earn-refresh-btn"><i class="ti ti-calendar" aria-hidden="true"></i> Refresh</button>
       </div>
       <div id="earn-list"></div>
@@ -199,9 +201,8 @@
     <!-- NEWS -->
     <div class="scr" id="scr-news">
       <div class="r">
-        <input id="news-sym" placeholder="Filter by symbol (optional)" style="flex:1"/>
-        <select id="news-sent"><option value="all">All sentiment</option><option value="pos">Positive</option><option value="neg">Negative</option><option value="neu">Neutral</option></select>
-        <button class="btn p" id="news-load-btn"><i class="ti ti-news" aria-hidden="true"></i> Load</button>
+        <input id="news-sym" placeholder="Company, symbol or topic" aria-label="Company, symbol or topic" list="stock-list" style="flex:1"/>
+        <button class="btn p" id="news-load-btn"><i class="ti ti-news" aria-hidden="true"></i> Find news</button>
       </div>
       <div id="news-list"></div>
     </div>

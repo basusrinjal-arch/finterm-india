@@ -951,6 +951,50 @@ function aiErrorMessage(status, serverMsg) {
   return 'AI analysis isn\'t available right now. Please try again later.';
 }
 
+// ---------- RESULTS CALENDAR + NEWS LINKS ----------
+
+// '2027-01-12' -> '12 Jan 2027' (or 'Tue 12 Jan 2027'). '' if it isn't a date.
+function fmtDay(iso, withDow) {
+  if (!isISODate(iso)) return '';
+  var p = iso.split('-'), M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var dow = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(iso + 'T00:00:00Z').getUTCDay()];
+  return (withDow ? dow + ' ' : '') + (+p[2]) + ' ' + M[p[1] - 1] + ' ' + p[0];
+}
+function daysBetween(a, b) { return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000); }
+
+// Board meetings that will approve results, from data/market.json rows
+// [date, symbol, company, quarter end, in NIFTY 50]. Past dates are dropped, so an old file
+// shows fewer dates and never a stale one. opts: { nifty: only NIFTY 50, q: text to match }.
+function upcomingResults(rows, today, opts) {
+  opts = opts || {};
+  var q = String(opts.q || '').toUpperCase().trim().replace(/\.(NS|BO)$/, '');
+  return (Array.isArray(rows) ? rows : []).filter(function (r) {
+    if (!Array.isArray(r) || !isISODate(r[0]) || !normSymbol(r[1]) || r[0] < today) return false;
+    if (opts.nifty && !r[4]) return false;
+    return !q || r[1].indexOf(q) >= 0 || String(r[2]).toUpperCase().indexOf(q) >= 0;
+  }).map(function (r) {
+    return { date: r[0], sym: r[1], name: String(r[2] || r[1]), quarter: isISODate(r[3]) ? r[3] : null, days: daysBetween(today, r[0]) };
+  }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.sym < b.sym ? -1 : 1; });
+}
+
+// FII/DII cash flows from data/market.json: { date, fii, dii, net } in Rs crore, or null.
+function readFlows(f) {
+  function row(a) { return Array.isArray(a) && a.length === 3 && a.every(function (x) { return typeof x === 'number' && isFinite(x); }) ? { buy: a[0], sell: a[1], net: a[2] } : null; }
+  var fii = f && row(f.fii), dii = f && row(f.dii);
+  return fii && dii && isISODate(f.date) ? { date: f.date, fii: fii, dii: dii, net: fii.net + dii.net } : null;
+}
+
+// Where to read current news. A search page is always up to date, so nothing goes stale here.
+function newsSearchURL(q) { return 'https://news.google.com/search?q=' + encodeURIComponent(q + ' when:7d') + '&hl=en-IN&gl=IN&ceid=IN%3Aen'; }
+function stockNewsLinks(sym, name) {
+  var bare = String(sym).replace(/\.(NS|BO)$/, ''), e = encodeURIComponent(bare);
+  var links = [{ t: 'News', url: newsSearchURL((name || bare) + ' share') }];
+  if (/^[\^]|=/.test(bare)) return links;
+  links.push({ t: 'NSE filings', url: 'https://www.nseindia.com/companies-listing/corporate-filings-announcements?symbol=' + e });
+  links.push({ t: 'Results and reports', url: 'https://www.screener.in/company/' + e + '/' });
+  return links;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     escapeHTML: escapeHTML, normSymbol: normSymbol, istParts: istParts, fmtISTTime: fmtISTTime, nseSession: nseSession,
@@ -973,6 +1017,7 @@ if (typeof module !== 'undefined' && module.exports) {
     sanitizeWatch: sanitizeWatch, watchStats: watchStats, sparkPoints: sparkPoints, compareStats: compareStats,
     sipPath: sipPath, sipRequired: sipRequired, goalSimulation: goalSimulation, percentile: percentile,
     STRESS_WINDOWS: STRESS_WINDOWS, worstFall: worstFall, valueOnOrBefore: valueOnOrBefore, stressEstimate: stressEstimate, betaAgainst: betaAgainst,
+    fmtDay: fmtDay, daysBetween: daysBetween, upcomingResults: upcomingResults, readFlows: readFlows, newsSearchURL: newsSearchURL, stockNewsLinks: stockNewsLinks,
     makeBackup: makeBackup, readBackup: readBackup
   };
 }

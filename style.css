@@ -193,7 +193,9 @@ body {
 .news-item:last-child { border-bottom: none; }
 .news-src { font-size: 10px; color: #8892a4; margin-bottom: 3px; }
 .news-title { font-size: 12px; color: #e2e8f0; line-height: 1.45; }
-.news-sentiment { font-size: 10px; margin-top: 3px; }
+.news-links { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 4px; font-size: 11px; }
+.news-links a, .note a { color: #FFB05C; }
+.earn-item > div:first-child { min-width: 0; padding-right: 10px; }
 
 .alert-item {
   display: flex; align-items: center; justify-content: space-between;

@@ -585,6 +585,46 @@
     } finally { restoreFetch(); }
   });
 
+  // ---------- results calendar, flows, news links, macro data ----------
+  test('upcoming results drop past dates, sort, and filter by NIFTY 50 and text', function () {
+    var rows = [['2027-01-16', 'HDFCBANK', 'HDFC Bank', '2026-12-31', 1], ['2027-01-12', 'TCS', 'Tata Consultancy Services', '2026-12-31', 1],
+      ['2027-01-12', 'GMBREW', 'GM Breweries', '', 0], ['2026-12-23', 'OLD', 'Old Co', '2026-09-30', 1], ['bad', 'X', 'X', '', 0], null, ['2027-01-20', '<b>', 'Junk', '', 0]];
+    var all = L.upcomingResults(rows, '2026-12-24');
+    eq(all.map(function (r) { return r.sym; }).join(), 'GMBREW,TCS,HDFCBANK');
+    eq(all[1].days, 19); eq(all[0].quarter, null); eq(all[1].quarter, '2026-12-31');
+    eq(L.upcomingResults(rows, '2026-12-24', { nifty: true }).length, 2);
+    eq(L.upcomingResults(rows, '2026-12-24', { q: 'tcs.ns' })[0].sym, 'TCS');
+    eq(L.upcomingResults(rows, '2026-12-24', { q: 'hdfc b' })[0].sym, 'HDFCBANK');
+    eq(L.upcomingResults(rows, '2027-01-12').length, 3, 'a meeting today still counts');
+    eq(L.upcomingResults(rows, '2027-03-01').length, 0, 'an old file shows nothing, not stale dates');
+    eq(L.upcomingResults(undefined, '2026-12-24').length, 0);
+  });
+  test('FII/DII flows are read only when complete', function () {
+    var f = L.readFlows({ date: '2026-12-24', fii: [7177.25, 9032.4, -1855.15], dii: [14492.91, 12281.71, 2211.2] });
+    eq(f.date, '2026-12-24'); eq(f.fii.net, -1855.15); eq(f.dii.buy, 14492.91); near(f.net, 356.05, 1e-6);
+    eq(L.readFlows(null), null); eq(L.readFlows({ date: '2026-12-24', fii: [1, 2, 3] }), null);
+    eq(L.readFlows({ date: 'x', fii: [1, 2, 3], dii: [1, 2, 3] }), null);
+    eq(L.readFlows({ date: '2026-12-24', fii: [1, 2, '3'], dii: [1, 2, 3] }), null);
+  });
+  test('dates and news links are formatted and encoded', function () {
+    eq(L.fmtDay('2027-01-12'), '12 Jan 2027'); eq(L.fmtDay('2027-01-12', true), 'Tue 12 Jan 2027'); eq(L.fmtDay('nope'), '');
+    eq(L.daysBetween('2026-12-24', '2027-01-01'), 8);
+    var mm = L.stockNewsLinks('M&M.NS', 'Mahindra & Mahindra');
+    ok(mm[0].url.indexOf('Mahindra%20%26%20Mahindra%20share') > 0, mm[0].url);
+    ok(/symbol=M%26M$/.test(mm[1].url), mm[1].url); eq(mm[2].url, 'https://www.screener.in/company/M%26M/');
+    eq(L.stockNewsLinks('^NSEI', 'Nifty 50').length, 1, 'an index has no company filings');
+  });
+  test('macro figures agree with each other', function () {
+    var M = isNode ? require('../data.js') : root;
+    function val(l) { return parseFloat(M.MACRO_DATA.filter(function (m) { return m.l === l; })[0].v); }
+    var h = M.MACRO_HISTORY;
+    eq(h.cpi.length, h.months.length); eq(h.repo.length, h.months.length);
+    eq(h.repo[h.repo.length - 1], M.RBI_POLICY.repo, 'chart ends at the policy rate'); eq(val('RBI repo rate'), M.RBI_POLICY.repo);
+    eq(h.cpi.filter(function (x) { return x != null; }).pop(), val('CPI inflation YoY'), 'chart ends at the CPI shown');
+    near(M.RBI_POLICY.repo - M.RBI_POLICY.sdf, 0.25, 1e-9); near(M.RBI_POLICY.msf - M.RBI_POLICY.repo, 0.25, 1e-9);
+    ok(L.isISODate(M.MACRO_CHECKED));
+  });
+
   // ---------- runner ----------
   async function run() {
     var passed = 0, failed = [], lines = [];
