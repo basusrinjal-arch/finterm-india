@@ -89,7 +89,19 @@ function createBreaker(threshold, coolMs, nowFn) {
 function sma(d, n) { var out = []; for (var i = 0; i < d.length; i++) { if (i < n - 1) { out.push(null); continue; } var s = []; for (var j = i - n + 1; j <= i; j++) { if (d[j] != null) s.push(d[j]); } out.push(s.length ? Math.round((s.reduce(function (a, b) { return a + b; }, 0) / s.length) * 100) / 100 : null); } return out; }
 function ema(d, n) { var k = 2 / (n + 1), p = null, out = []; for (var i = 0; i < d.length; i++) { var v = d[i]; if (v == null) { out.push(null); continue; } if (p == null) { p = v; out.push(v); continue; } p = Math.round((v * k + p * (1 - k)) * 100) / 100; out.push(p); } return out; }
 function boll(d, n, m) { n = n || 20; m = m || 2; var out = []; for (var i = 0; i < d.length; i++) { if (i < n - 1) { out.push({ u: null, l: null }); continue; } var s = []; for (var j = i - n + 1; j <= i; j++) { if (d[j] != null) s.push(d[j]); } var mn = s.reduce(function (a, b) { return a + b; }, 0) / s.length; var sd = Math.sqrt(s.reduce(function (a, b) { return a + Math.pow(b - mn, 2); }, 0) / s.length); out.push({ u: Math.round((mn + m * sd) * 100) / 100, l: Math.round((mn - m * sd) * 100) / 100 }); } return out; }
-function rsiCalc(d, n) { n = n || 14; var g = [], l = [], out = [null]; for (var i = 1; i < d.length; i++) { var diff = d[i] - d[i - 1]; g.push(diff > 0 ? diff : 0); l.push(diff < 0 ? -diff : 0); if (i < n) { out.push(null); continue; } var ag = 0, al = 0; for (var j = g.length - n; j < g.length; j++) { ag += g[j]; al += l[j]; } ag /= n; al /= n; out.push(al === 0 ? 100 : Math.round((100 - 100 / (1 + ag / al)) * 100) / 100); } return out; }
+// Wilder's RSI, as broker charts show it: a plain average of the first n moves, then each new day
+// counts for 1/n of the average.
+function rsiCalc(d, n) {
+  n = n || 14;
+  var ag = 0, al = 0, out = [];
+  for (var i = 0; i < d.length; i++) {
+    var diff = i ? d[i] - d[i - 1] : 0, g = Math.max(diff, 0), l = Math.max(-diff, 0);
+    if (i <= n) { ag += g / n; al += l / n; }
+    else { ag = (ag * (n - 1) + g) / n; al = (al * (n - 1) + l) / n; }
+    out.push(i < n ? null : al === 0 ? 100 : Math.round((100 - 100 / (1 + ag / al)) * 100) / 100);
+  }
+  return out;
+}
 function macdCalc(d, fast, slow, sigN) { var e12 = ema(d, fast || 12), e26 = ema(d, slow || 26); var line = []; for (var i = 0; i < d.length; i++) { line.push((e12[i] != null && e26[i] != null) ? Math.round((e12[i] - e26[i]) * 100) / 100 : null); } var vals = []; for (var j = 0; j < line.length; j++) { if (line[j] != null) vals.push(line[j]); } var sig = ema(vals, sigN || 9); var si = 0, sigFull = []; for (var k = 0; k < line.length; k++) { if (line[k] == null) { sigFull.push(null); } else { sigFull.push(sig[si] != null ? sig[si] : null); si++; } } return { line: line, signal: sigFull }; }
 // Average true range, Wilder's definition as charting sites use it. A day's true range is its high
 // minus low, stretched to the previous close if the price gapped. h: { prices, highs, lows }.

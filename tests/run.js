@@ -808,6 +808,12 @@
     eq(L.lastVal(L.atrCalc({ prices: [1, 2], highs: [null, null], lows: [null, null] }, 2)), null);
   });
 
+  test('rsiCalc matches the published worked example of Wilder\'s RSI', function () {
+    var c = [44.34, 44.09, 44.15, 43.61, 44.33, 44.83, 45.10, 45.42, 45.84, 46.08, 45.89, 46.03, 45.61, 46.28, 46.28, 46.00, 46.03, 46.41, 46.22, 45.64];
+    var r = L.rsiCalc(c, 14); eq(r.length, c.length); eq(r[13], null);
+    [70.53, 66.32, 66.55, 69.41, 66.36, 57.97].forEach(function (v, i) { near(r[14 + i], v, 0.12); }); // the example's own prices have two more decimals
+  });
+
   // ---------- runner ----------
   async function run() {
     var passed = 0, failed = [], lines = [];
