@@ -1814,6 +1814,7 @@ function renderAlloc() {
   if (has.Cash) notes.push('Cash is money that matures within a year: overnight, liquid and money market funds, and T-bills.');
   if (has.Hybrid) notes.push('Hybrid funds mix shares, bonds and sometimes gold; the split inside each fund isn\'t available here.');
   if (has['Not classified']) notes.push('Not classified means the lists don\'t say what the holding invests in.');
+  if (port.some(function (p) { return p.price > 0 && !realPrice(p.src); })) notes.push('Some prices are simulated right now (marked SIM above), so this split is approximate.');
   if (unpriced) notes.push(unpriced + ' holding' + (unpriced === 1 ? ' has' : 's have') + ' no price yet and ' + (unpriced === 1 ? 'is' : 'are') + ' left out.');
   $('p-ac-note').textContent = notes.join(' ');
   renderRebalance();
@@ -1837,6 +1838,7 @@ function renderRebalance() {
   if (!sum) { msg.textContent = 'Enter the mix you want. The percentages must add up to 100.'; return; }
   if (Math.abs(sum - 100) > 0.01) { msg.textContent = 'These add up to ' + round6(sum) + '%. ' + (sum < 100 ? round6(100 - sum) + '% is still to be placed.' : 'Take off ' + round6(sum - 100) + '%.'); return; }
   if (port.some(function (p) { return !(p.price > 0); })) { msg.textContent = 'Waiting for prices. Press Refresh if this stays.'; return; }
+  if (port.some(function (p) { return !realPrice(p.src); })) { msg.textContent = 'Some prices are simulated right now (marked SIM above), so the amounts would be wrong. Press Refresh in a minute.'; return; }
   var vals = {}, unknown = 0; currentAllocation().forEach(function (g) { if (g.cls === 'Not classified') unknown = g.value; else vals[g.cls] = g.value; });
   var r = rebalance(vals, rbTargets, fresh); if (!r) { msg.textContent = 'Add a holding or some new money first.'; return; }
   var off = Math.max.apply(null, r.rows.map(function (x) { return Math.abs(x.now - x.target); }));
@@ -1979,10 +1981,10 @@ function renderTax() {
   $('p-tax-body').innerHTML = rows.length ? rows.map(function (r) {
     return '<tr><td>' + fmtDay(r.l.sell) + '</td><td>' + escapeHTML(dispName(r.l, 30)) + '</td><td>' + round6(r.l.qty) + '</td><td>' + (r.l.buy ? fmtDay(r.l.buy) : 'no date') + '</td><td class="' + (r.l.gain >= 0 ? 'up' : 'dn') + '">' + signedIN(r.l.gain) + '</td><td>' + r.as + '</td></tr>';
   }).join('') : '<tr><td colspan="6" style="color:#8892a4">No sales in ' + fyName(fy) + '.</td></tr>';
-  var openBy = {}, px = {}; port.forEach(function (p) { px[p.key] = p.price; });
+  var openBy = {}, px = {}; port.forEach(function (p) { px[p.key] = realPrice(p.src) ? p.price : null; }); // never a gain from a simulated price
   lots.open.forEach(function (l) {
     var o = openBy[l.key] = openBy[l.key] || { l: l, s: 0, g: 0, next: null, nq: 0, k: kind(l) }, t = term(l, o.k, today), gain = px[l.key] ? l.qty * (px[l.key] - l.buyPx) : null;
-    if (gain == null || t == null) { o.no = gain == null ? 'no price yet' : o.k === 'unsure' ? 'depends on the fund\'s mix' : 'no purchase date'; return; }
+    if (gain == null || t == null) { o.no = gain == null ? 'no live price right now' : o.k === 'unsure' ? 'depends on the fund\'s mix' : 'no purchase date'; return; }
     if (t === 'long') o.g += gain; else o.s += gain;
     if (t !== 'long' && o.k !== 'tbill' && !(o.k === 'debt' && l.buy >= '2023-04-01')) {
       var months = o.k === 'unlisted' || (o.k === 'debt' && l.typ !== 'etf') ? 24 : 12, d = new Date(Date.parse(addMonths(l.buy, months)) + 86400000).toISOString().slice(0, 10);
@@ -1998,6 +2000,7 @@ function renderTax() {
   $('p-tax-note').textContent = 'Sales are matched to your earliest purchases first. For funds, the law does this folio by folio, so your statement can differ if you hold one fund in several folios. '
     + 'Rules checked on ' + fmtDay(R.checked) + ' for ' + fyName(R.from) + ' and ' + fyName(R.to) + '. '
     + (old ? 'Shares and equity funds bought before 1 Feb 2018 can use their 31 Jan 2018 price as cost, which is not done here, so that gain may be overstated. ' : '')
+    + (txns.some(function (t) { return /balanced advantage|equity savings/i.test(assetCat(t)); }) ? 'Balanced advantage and equity savings funds are treated as equity funds, as most are; the fund\'s own tax note is the final word. ' : '')
     + (sgb ? 'Gold bonds held from original issue to maturity by an individual are tax-free; the gain shown here assumes they were sold or bought on the exchange. ' : '')
     + 'An estimate for learning, not tax advice: check with your broker\'s tax report or a chartered accountant before filing.';
 }
