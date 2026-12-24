@@ -1565,6 +1565,128 @@ function addSip() {
     pMsg('Added ' + fresh.length + ' purchases of ' + name + '.' + skip + ' If your statement shows different units, delete that entry under Transactions and add it by hand.');
   });
 }
+// ---------- IMPORT TRADES ----------
+// Everything happens in this browser: the file is read with FileReader, and PDFs with pdf.js,
+// which is only downloaded when a PDF is chosen. Nothing is added until the preview is accepted.
+var PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/', isinLoad = null, impReady = null;
+function loadIsins() {
+  if (!isinLoad) isinLoad = fetch('data/isin.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (d) { return d.isin; })
+    .catch(function (e) { isinLoad = null; throw new Error('The fund list needed to match ISINs did not load. Try again.'); });
+  return isinLoad;
+}
+// Dividends and splits (Indian bonus issues are listed as splits): { divs: [{ date, amt }], splits: [{ date, ratio }] }
+function fetchEvents(sym) {
+  return fetchJSON(YF1 + encodeURIComponent(sym) + '?interval=1mo&range=max&events=div%2Csplit', TTL.history).then(function (d) {
+    var res = d && d.chart && d.chart.result && d.chart.result[0]; if (!res) throw new Error('no data for ' + sym);
+    var ev = res.events || {}, day = function (t) { return new Date((t + 19800) * 1000).toISOString().slice(0, 10); };
+    function list(o, f) { return Object.keys(o || {}).map(function (k) { return f(o[k]); }).sort(function (a, b) { return a.date < b.date ? -1 : 1; }); }
+    return { divs: list(ev.dividends, function (x) { return { date: day(x.date), amt: x.amount }; }), splits: list(ev.splits, function (x) { return { date: day(x.date), ratio: x.numerator / x.denominator }; }) };
+  });
+}
+async function pdfText(buf, password) {
+  var lib;
+  try { lib = await import(PDFJS + 'pdf.min.mjs'); } catch (e) { throw new Error('The PDF reader could not be downloaded. Check your connection and try again.'); }
+  lib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs';
+  var doc;
+  try { doc = await lib.getDocument({ data: buf, password: password || undefined, isEvalSupported: false }).promise; }
+  catch (e) {
+    if (e && e.name === 'PasswordException') throw new Error(password ? 'That password does not open the PDF.' : 'This PDF has a password: enter it and press Read the file again.');
+    throw new Error('This file could not be opened as a PDF.');
+  }
+  var out = [];
+  for (var n = 1; n <= doc.numPages; n++) {
+    var tc = await (await doc.getPage(n)).getTextContent(), rows = [];
+    tc.items.forEach(function (it) {
+      if (!it.str || !it.str.trim() || Math.abs(it.transform[1]) > 0.01) return; // blank, or a slanted watermark
+      var y = it.transform[5], r = rows.filter(function (x) { return Math.abs(x.y - y) < 2.5; })[0];
+      if (!r) { r = { y: y, it: [] }; rows.push(r); }
+      r.it.push({ x: it.transform[4], w: it.width, s: it.str });
+    });
+    rows.sort(function (a, b) { return b.y - a.y; }).forEach(function (r) {
+      var end = null;
+      out.push(r.it.sort(function (a, b) { return a.x - b.x; }).map(function (i) { var gap = end != null && i.x - end > 1 ? ' ' : ''; end = i.x + i.w; return gap + i.s; }).join(''));
+    });
+  }
+  doc.destroy();
+  return out.join('\n');
+}
+function hideImport() { impReady = null; $('p-imp-out').style.display = 'none'; $('p-imp-err').style.display = 'none'; $('p-imp-load').style.display = 'none'; }
+async function readImport() {
+  var file = $('p-imp-file').files[0], load = $('p-imp-load'), err = $('p-imp-err');
+  hideImport();
+  function fail(m) { load.style.display = 'none'; err.style.display = 'block'; err.textContent = m; }
+  if (!file) { fail('Choose a file first.'); return; }
+  if (file.size > 20 * 1024 * 1024) { fail('That file is over 20 MB, which is too large for a trade list or statement.'); return; }
+  $('p-imp-btn').disabled = true; load.style.display = 'block'; load.textContent = 'Reading ' + file.name + '...';
+  try {
+    var buf = await file.arrayBuffer(), sig = String.fromCharCode.apply(null, new Uint8Array(buf.slice(0, 5)));
+    if (/^PK/.test(sig)) throw new Error('That is an Excel file. Open it, choose Save As, pick CSV, and import the CSV.');
+    var list = [], notes = [], text = sig === '%PDF-' ? await pdfText(new Uint8Array(buf), $('p-imp-pass').value) : new TextDecoder().decode(buf);
+    var isCas = sig === '%PDF-' || /Opening Unit Balance/i.test(text);
+    if (isCas) {
+      var schemes = parseCAS(text);
+      if (!schemes.length) throw new Error(/summary/i.test(text) ? 'This looks like the summary statement, which has no purchases in it. Ask for the detailed one.' : 'No fund transactions were found in this PDF. It needs to be the detailed Consolidated Account Statement from CAMS or KFintech.');
+      var isins = await loadIsins();
+      schemes.forEach(function (s) {
+        var who = s.name || s.isin || 'A scheme', code = s.isin && isins[s.isin];
+        if (!s.trades.length) return;
+        if (!code) { notes.push('Left out: ' + who + ' (its ISIN is ' + (s.isin ? 'not in the AMFI list' : 'missing from the statement') + ').'); return; }
+        if (s.open > 0) notes.push(who + ': the statement starts with ' + s.open + ' units already held. Ask for a statement from your first purchase, or add those units by hand.');
+        else if (!s.ok) notes.push('Check ' + who + ' in folio ' + s.folio + ': the units read do not add up to the closing balance of ' + s.close + '.');
+        s.trades.forEach(function (t) { list.push({ sym: String(code), typ: 'mf', name: s.name || null, date: t.date, side: t.side, qty: t.qty, price: t.price }); });
+      });
+    } else {
+      var b = readBrokerRows(parseCSV(text));
+      if (b.error) throw new Error(b.error);
+      Object.keys(b.skipped).forEach(function (k) { notes.push('Skipped ' + b.skipped[k] + ' ' + k + '.'); });
+      var l = await loadListed(), needIsin = b.trades.some(function (t) { return /^INF/.test(t.isin); });
+      var r = resolveTrades(b.trades, l ? l.bySym : {}, needIsin ? await loadIsins() : {});
+      if (r.unknown.length) notes.push('Left out, not recognised: ' + r.unknown.slice(0, 8).join(', ') + (r.unknown.length > 8 ? ' and ' + (r.unknown.length - 8) + ' more' : '') + '.');
+      list = r.txns;
+      var syms = list.filter(function (t) { return t.typ === 'stock' || t.typ === 'etf'; }).map(function (t) { return t.sym; }).filter(function (s, i, a) { return a.indexOf(s) === i; }), unchecked = [];
+      for (var i = 0; i < syms.length; i++) {
+        load.textContent = 'Checking splits and bonus issues: ' + shortSym(syms[i]) + ' (' + (i + 1) + ' of ' + syms.length + ')...';
+        try {
+          var ev = await fetchEvents(syms[i]), mine = list.filter(function (t) { return t.sym === syms[i]; }), adj = adjustForSplits(mine, ev.splits);
+          if (adj.changed) { list = list.filter(function (t) { return t.sym !== syms[i]; }).concat(adj.list); notes.push(shortSym(syms[i]) + ': ' + countOf(adj.changed, 'trade', 'trades') + ' restated for a later split or bonus issue, so the quantity is in today\'s shares.'); }
+        } catch (e) { unchecked.push(shortSym(syms[i])); }
+      }
+      if (unchecked.length) notes.push('Could not check for splits or bonus issues: ' + unchecked.join(', ') + '. If one had any, its older quantities will be too low.');
+    }
+    if (!list.length) throw new Error('There was nothing to add.' + (notes.length ? ' ' + notes.join(' ') : ''));
+    var fresh = newTrades(txns, list), dup = list.length - fresh.length;
+    if (dup) notes.unshift(countOf(dup, 'trade is', 'trades are') + ' already in your list and will not be added again.');
+    // purchases first on the same day, so a same-day sale finds its shares
+    fresh.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.side === b.side ? 0 : a.side === 'buy' ? -1 : 1; });
+    var id = nextTxnId(); fresh.forEach(function (t) { t.id = id++; });
+    var bad = {}; buildHoldings(txns.concat(fresh)).errors.forEach(function (e) { bad[e.sym] = e.msg; });
+    Object.keys(bad).forEach(function (s) {
+      var t = fresh.filter(function (x) { return x.sym === s; })[0];
+      notes.push('Left out: ' + (t && t.name || shortSym(s)) + ', because ' + bad[s] + '. Its earlier purchases are missing from the file.');
+    });
+    fresh = fresh.filter(function (t) { return !bad[t.sym]; });
+    if (txns.length + fresh.length > 2000) throw new Error('That would pass the limit of 2,000 transactions.');
+    load.style.display = 'none';
+    showImport(fresh, notes);
+  } catch (e) { console.warn('Import failed:', e.message); fail(e.message); }
+  finally { $('p-imp-btn').disabled = false; }
+}
+function showImport(fresh, notes) {
+  var by = {}, keys = [];
+  fresh.forEach(function (t) { var k = holdingKey(t); if (!by[k]) { by[k] = { t: t, buy: 0, sell: 0, from: t.date, to: t.date }; keys.push(k); } var g = by[k]; g[t.side]++; if (t.date > g.to) g.to = t.date; if (t.date < g.from) g.from = t.date; });
+  impReady = fresh.length ? fresh : null;
+  $('p-imp-sum').textContent = (fresh.length ? countOf(fresh.length, 'trade', 'trades') + ' in ' + countOf(keys.length, 'holding', 'holdings') + ' ready to add. Nothing is saved until you press Add.' : 'Nothing new to add.') + (notes.length ? '\n' + notes.join('\n') : '');
+  $('p-imp-body').innerHTML = keys.map(function (k) { var g = by[k]; return '<tr><td>' + escapeHTML(dispName(g.t, 44)) + '</td><td>' + (g.t.typ === 'mf' ? 'fund' : g.t.typ) + '</td><td>' + g.buy + '</td><td>' + g.sell + '</td><td>' + fmtDay(g.from) + '</td><td>' + fmtDay(g.to) + '</td></tr>'; }).join('');
+  $('p-imp-add').style.display = fresh.length ? '' : 'none';
+  $('p-imp-out').style.display = 'block';
+}
+function acceptImport() {
+  if (!impReady) return;
+  var n = impReady.length;
+  txns = txns.concat(sanitizeTxns(impReady));
+  hideImport(); $('p-imp').open = false; $('p-imp-file').value = ''; $('p-imp-pass').value = '';
+  portChanged(); refreshP(); pMsg('Added ' + countOf(n, 'trade', 'trades') + '. Use Back up to keep a copy in a file.');
+}
 function delPos(key) {
   var p = port.filter(function (x) { return x.key === key; })[0];
   var n = txns.filter(function (t) { return holdingKey(t) === key; }).length;
@@ -2346,6 +2468,9 @@ document.addEventListener('DOMContentLoaded', function () {
   $('cmp-btn').addEventListener('click', doCompare);
   $('bt-ai-btn').addEventListener('click', doAI_BT);
   $('p-add-btn').addEventListener('click', addPos);
+  $('p-imp-btn').addEventListener('click', readImport);
+  $('p-imp-add').addEventListener('click', acceptImport);
+  $('p-imp-cancel').addEventListener('click', hideImport);
   $('p-sip-btn').addEventListener('click', addSip);
   $('p-sip-from').max = $('p-sip-to').max = istDateStamp();
   $('p-type').addEventListener('change', onPortTypeChange);

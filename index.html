@@ -297,6 +297,22 @@
         <button class="btn" id="p-refresh-btn"><i class="ti ti-refresh" aria-hidden="true"></i> Refresh</button>
       </div>
       <div class="note" id="p-msg" style="display:none;margin-bottom:8px"></div>
+      <details class="ic" id="p-imp" style="margin-bottom:9px">
+        <summary class="ict" style="cursor:pointer">Import trades from a file</summary>
+        <div class="r" style="margin:6px 0">
+          <label class="fl">Broker trades (CSV) or fund statement (PDF)<input id="p-imp-file" type="file" accept=".csv,.txt,.pdf,text/csv,application/pdf"/></label>
+          <label class="fl">PDF password, if it has one<input id="p-imp-pass" type="password" autocomplete="off"/></label>
+          <button class="btn p" id="p-imp-btn"><i class="ti ti-file-import" aria-hidden="true"></i> Read the file</button>
+        </div>
+        <div class="ks" style="color:#8892a4">For shares and ETFs, download the tradebook from your broker as CSV. For mutual funds, ask <a href="https://www.camsonline.com/Investors/Statements/Consolidated-Account-Statement" target="_blank" rel="noopener noreferrer">CAMS</a> for the detailed Consolidated Account Statement, from the date of your first purchase. The file and its password are read inside this browser and are not sent anywhere.</div>
+        <div class="load" id="p-imp-load" style="display:none"></div>
+        <div class="err" id="p-imp-err" style="display:none"></div>
+        <div id="p-imp-out" style="display:none">
+          <div class="note" id="p-imp-sum" style="white-space:pre-line"></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Holding</th><th>Type</th><th>Buys</th><th>Sales</th><th>From</th><th>To</th></tr></thead><tbody id="p-imp-body"></tbody></table></div>
+          <div class="r" style="margin-top:8px"><button class="btn p" id="p-imp-add">Add these trades</button><button class="btn" id="p-imp-cancel">Cancel</button></div>
+        </div>
+      </details>
       <details class="ic" id="p-sip" style="margin-bottom:9px">
         <summary class="ict" style="cursor:pointer">Add a monthly SIP in one go</summary>
         <div class="r" style="margin:6px 0">

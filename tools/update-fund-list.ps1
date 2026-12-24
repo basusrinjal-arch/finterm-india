@@ -36,4 +36,16 @@ $rows = foreach ($x in ($dated | Where-Object { $_.d -ge $cutoff } | Sort-Object
 $doc = [ordered]@{ updated = $newest.ToString('yyyy-MM-dd'); source = 'AMFI NAV file via mfapi.in'; funds = @($rows) }
 $json = $doc | ConvertTo-Json -Compress -Depth 4
 [IO.File]::WriteAllText([IO.Path]::GetFullPath($out), $json, (New-Object Text.UTF8Encoding($false)))
+# data/isin.json: ISIN -> AMFI scheme code, for matching imported statements. Closed schemes are
+# kept, since old purchases can be in them. If two schemes share an ISIN, the newer NAV wins.
+$isin = New-Object 'System.Collections.Generic.SortedDictionary[string,int]' ([StringComparer]::Ordinal)
+foreach ($x in ($dated | Sort-Object d)) {
+  foreach ($i in $x.f.isinGrowth, $x.f.isinDivReinvestment) {
+    if ([string]$i -cmatch '^INF[A-Z0-9]{9}$') { $isin[$i] = [int]$x.f.schemeCode }
+  }
+}
+if ($isin.Count -lt 5000) { throw "Only $($isin.Count) ISINs found; data\isin.json was left as it was." }
+$map = '{"updated":"' + $doc.updated + '","isin":{' + (($isin.GetEnumerator() | ForEach-Object { '"' + $_.Key + '":' + $_.Value }) -join ',') + '}}'
+[IO.File]::WriteAllText([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\data\isin.json')), $map, (New-Object Text.UTF8Encoding($false)))
+"Wrote $($isin.Count) ISINs to data\isin.json, $([Math]::Round($map.Length / 1KB)) KB"
 "Wrote $($rows.Count) funds (NAVs up to $($doc.updated)) to data\funds.json, $([Math]::Round($json.Length / 1KB)) KB"

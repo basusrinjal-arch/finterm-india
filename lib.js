@@ -951,6 +951,143 @@ function aiErrorMessage(status, serverMsg) {
   return 'AI analysis isn\'t available right now. Please try again later.';
 }
 
+// ---------- IMPORTING TRADES ----------
+// Two kinds of file: a broker's trade list (CSV, any column order) and a mutual fund
+// Consolidated Account Statement from CAMS or KFintech (text taken from the PDF).
+function parseCSV(text) {
+  text = String(text || '').replace(/^﻿/, '');
+  var head = text.slice(0, 4000), sep = [',', ';', '\t'].map(function (c) { return [head.split(c).length, c]; }).sort(function (a, b) { return b[0] - a[0]; })[0][1];
+  var rows = [], row = [], cell = '', q = false;
+  for (var i = 0; i < text.length; i++) {
+    var c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === sep) { row.push(cell.trim()); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell.trim()); cell = ''; if (row.some(Boolean)) rows.push(row); row = []; }
+    else cell += c;
+  }
+  row.push(cell.trim()); if (row.some(Boolean)) rows.push(row);
+  return rows;
+}
+var MONTHS3 = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+// Dates as Indian brokers write them (day before month) -> YYYY-MM-DD, or null.
+function readTradeDate(s) {
+  var m, y, mo, d; s = String(s || '').trim();
+  if ((m = /^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/.exec(s))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = /^(\d{1,2})[-\/. ](\d{1,2})[-\/. ](\d{4}|\d{2})\b/.exec(s))) { d = +m[1]; mo = +m[2]; y = +m[3]; }
+  else if ((m = /^(\d{1,2})[-\/ ]*([A-Za-z]{3})[A-Za-z]*[-\/, ]*(\d{4}|\d{2})\b/.exec(s))) { d = +m[1]; mo = MONTHS3.indexOf(m[2].toLowerCase()) + 1; y = +m[3]; }
+  else return null;
+  if (y < 100) y += 2000;
+  var iso = y + '-' + pad2(mo) + '-' + pad2(d);
+  return isISODate(iso) ? iso : null;
+}
+function readAmount(s) {
+  var t = String(s == null ? '' : s).replace(/[,\s\u20b9]|Rs\.?|INR/gi, ''), neg = /^\(.*\)$|^-/.test(t), v = parseFloat(t.replace(/[()\-]/g, ''));
+  return isFinite(v) ? (neg ? -v : v) : null;
+}
+var TRADE_COLUMNS = {
+  date: ['tradedate', 'date', 'executiondateandtime', 'transactiondate', 'orderdate', 'orderexecutiontime', 'tradedateandtime', 'datetime', 'time'],
+  side: ['tradetype', 'buysell', 'side', 'transactiontype', 'type', 'action', 'buysellindicator', 'transaction'],
+  qty: ['quantity', 'qty', 'tradedqty', 'tradequantity', 'filledqty', 'filledquantity', 'executedqty', 'units', 'netqty'],
+  price: ['price', 'tradeprice', 'avgprice', 'averageprice', 'rate', 'tradedprice', 'executedprice', 'nav', 'pricepershare'],
+  value: ['value', 'tradevalue', 'amount', 'totalvalue', 'netamount'],
+  sym: ['symbol', 'tradingsymbol', 'scripsymbol', 'scrip', 'scripcode', 'instrument', 'ticker', 'stocksymbol', 'scripname', 'company', 'companyname', 'stockname', 'schemename'],
+  name: ['stockname', 'companyname', 'schemename', 'scripname', 'securityname', 'company'],
+  isin: ['isin', 'isincode', 'isinnumber'], exch: ['exchange', 'exch'], seg: ['segment', 'product', 'instrumenttype'], status: ['orderstatus', 'status']
+};
+// rows from parseCSV -> { trades: [{ date, side, qty, price, sym, name, isin, exch }], skipped: { reason: count }, error }
+function readBrokerRows(rows) {
+  var at = -1, col = {}, skipped = {}, trades = [];
+  function skip(why) { skipped[why] = (skipped[why] || 0) + 1; }
+  for (var r = 0; r < Math.min(rows.length, 40) && at < 0; r++) {
+    var heads = rows[r].map(function (h) { return h.toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z]/g, ''); }), c = {};
+    Object.keys(TRADE_COLUMNS).forEach(function (k) { c[k] = -1; TRADE_COLUMNS[k].some(function (n) { c[k] = heads.indexOf(n); return c[k] >= 0; }); });
+    if (c.date >= 0 && c.qty >= 0 && c.side >= 0 && (c.price >= 0 || c.value >= 0) && (c.sym >= 0 || c.isin >= 0)) { at = r; col = c; }
+  }
+  if (at < 0) return { trades: [], skipped: {}, error: 'No table of trades found. The file needs columns for the date, symbol, buy or sell, quantity and price.' };
+  rows.slice(at + 1).forEach(function (row) {
+    function get(k) { return col[k] >= 0 ? (row[col[k]] || '').trim() : ''; }
+    if (row.length < 4) return;
+    var status = get('status');
+    if (status && !/complete|execut|filled|success|traded|allot/i.test(status)) { skip('orders that were not completed'); return; }
+    if (/^(f&?o|nfo|bfo|fo|fut|opt|cds|bcd|mcx|com|currency|commodity|derivatives?)\b/i.test(get('seg')) || /^(nfo|bfo|cds|bcd|mcx|ncdex)$/i.test(get('exch'))) { skip('futures, options, currency or commodity trades'); return; }
+    var date = readTradeDate(get('date')), sd = get('side').toLowerCase(), qty = readAmount(get('qty')), px = readAmount(get('price'));
+    var side = /^(b|buy|bought|purchase|sip|p)\b/.test(sd) ? 'buy' : /^(s|sell|sold|sale|redeem|redemption)\b/.test(sd) ? 'sell' : null;
+    if (!date && !side && !(qty > 0)) return; // totals and footers
+    if (qty != null) qty = Math.abs(qty);
+    if (!(px > 0) && qty > 0) { var val = readAmount(get('value')); if (val) px = Math.abs(val) / qty; }
+    if (!date || !side || !(qty > 0) || !(px > 0)) { skip('rows with a missing or unreadable date, side, quantity or price'); return; }
+    trades.push({ date: date, side: side, qty: qty, price: px, sym: get('sym').toUpperCase(), name: get('name') || null, isin: get('isin').toUpperCase(), exch: get('exch').toUpperCase() });
+  });
+  return { trades: trades, skipped: skipped, error: trades.length ? null : 'The file has the right columns but no completed share or fund trades.' };
+}
+// Text of a detailed CAS -> one entry per folio and scheme: { isin, name, folio, open, close,
+// trades }. The running unit balance is checked against the statement's closing balance.
+function parseCAS(text) {
+  var NUM = '\\(?-?[\\d,]+\\.\\d{2,4}\\)?';
+  var line = new RegExp('^(\\d{1,2}[- ]?[A-Za-z]{3}[- ]?\\d{4})\\s+(.*?)\\s*(' + NUM + ')\\s+(' + NUM + ')\\s+(' + NUM + ')\\s+(' + NUM + ')$');
+  var out = [], cur = null, buf = [], folio = null;
+  String(text || '').split(/\r?\n/).forEach(function (raw) {
+    var s = raw.replace(/\s+/g, ' ').trim(), m;
+    if (!s) return;
+    if ((m = /Folio No\s*:\s*([\d]+(?:\s*\/\s*\d+)?)/i.exec(s))) { folio = m[1].replace(/\s/g, ''); buf = []; cur = null; }
+    if ((m = /Opening Unit Balance\s*:?\s*([\d,.]+)/i.exec(s))) {
+      var head = buf.join(' '), isin = /\bINF[0-9A-Z]{8}\d\b/.exec(head) || /INF[0-9A-Z]{8}\d/.exec((/ISIN\s*:([\s\S]*)/i.exec(head) || ['', ''])[1].replace(/\s/g, ''));
+      var nameLine = buf.filter(function (b) { return /^[A-Z0-9 ]*[A-Z][A-Z0-9 ]*-\S/i.test(b); }).pop() || buf[buf.length - 1] || '';
+      var name = nameLine.replace(/^[A-Z0-9 ]{1,14}-/i, '').replace(/\(\s*(Non-)?Demat\s*\)/i, '').replace(/[-\s]*ISIN\s*:.*$/i, '').replace(/\(?\s*Advisor\s*:.*$/i, '').replace(/Registrar\s*:.*$/i, '').trim();
+      cur = { isin: isin ? isin[0] : null, name: name.slice(0, 150), folio: folio, open: readAmount(m[1]) || 0, close: null, trades: [] };
+      out.push(cur); return;
+    }
+    if (cur && (m = /Closing Unit Balance\s*:?\s*([\d,.]+)/i.exec(s))) { cur.close = readAmount(m[1]); cur = null; buf = []; return; }
+    if (cur && (m = line.exec(s))) {
+      var date = readTradeDate(m[1]), units = readAmount(m[4]), px = readAmount(m[5]);
+      if (date && units && px > 0) cur.trades.push({ date: date, side: units > 0 ? 'buy' : 'sell', qty: Math.abs(units), price: px, note: m[2].slice(0, 80) });
+      return;
+    }
+    if (!cur) buf.push(s);
+  });
+  out.forEach(function (x) {
+    var sum = x.trades.reduce(function (t, r) { return t + (r.side === 'buy' ? r.qty : -r.qty); }, x.open);
+    x.ok = x.close != null && Math.abs(sum - x.close) < 0.0051;
+  });
+  return out;
+}
+// Broker trades -> this site's transactions. bySym: the exchange list; isins: ISIN -> AMFI code.
+// Part-fills of one order (same day, security and side) become one trade at their average price.
+function resolveTrades(trades, bySym, isins) {
+  var groups = {}, order = [], unknown = {};
+  trades.forEach(function (t) {
+    var base = t.sym.replace(/\s+/g, '').replace(/-(EQ|BE|BZ|SM|ST|GS|SG|TB|GB)$/, ''), a = null, l = bySym[base + '.NS'];
+    if (l) a = { typ: /G-Sec|SDL|T-Bill|SGB/.test(l.cat) ? 'bond' : 'etf', sym: base + '.NS', name: l.name };
+    else if (/^INF/.test(t.isin) && isins[t.isin]) a = { typ: 'mf', sym: String(isins[t.isin]), name: t.name };
+    else if (/^\d{6}$/.test(base)) a = { typ: 'stock', sym: base + '.BO', name: null };
+    else if (!/^INF/.test(t.isin) && !/\s/.test(t.sym) && /^[A-Z0-9&\-]{1,20}(\.(NS|BO))?$/.test(base)) a = { typ: 'stock', sym: /\.(NS|BO)$/.test(base) ? base : base + '.NS', name: null };
+    if (!a) { unknown[t.sym || t.isin || '?'] = 1; return; }
+    var k = t.date + '|' + t.side + '|' + a.typ + '|' + a.sym, g = groups[k];
+    if (!g) { g = groups[k] = { sym: a.sym, typ: a.typ, name: a.name, date: t.date, side: t.side, qty: 0, val: 0 }; order.push(g); }
+    g.qty += t.qty; g.val += t.qty * t.price;
+  });
+  return { txns: order.map(function (g) { return { sym: g.sym, typ: g.typ, name: g.name, date: g.date, side: g.side, qty: round6(g.qty), price: g.val / g.qty }; }), unknown: Object.keys(unknown) };
+}
+// Trades before a split or bonus, restated in today's shares: twice the shares at half the price
+// for 1:1. Yahoo's prices are already restated, so the two have to match.
+function adjustForSplits(list, splits) {
+  var n = 0, out = list.map(function (t) {
+    var f = 1; splits.forEach(function (s) { if (t.date < s.date && s.ratio > 0) f *= s.ratio; });
+    if (f === 1) return t;
+    n++; var c = {}; Object.keys(t).forEach(function (k) { c[k] = t[k]; });
+    c.qty = round6(t.qty * f); c.price = t.price / f; return c;
+  });
+  return { list: out, changed: n };
+}
+// Leaves out trades already entered. Two identical trades in the file need two in the list.
+function newTrades(existing, incoming) {
+  var have = {};
+  function key(t) { return holdingKey(t) + '|' + t.date + '|' + t.side + '|' + t.qty.toFixed(3) + '|' + t.price.toFixed(2); }
+  existing.forEach(function (t) { var k = key(t); have[k] = (have[k] || 0) + 1; });
+  return incoming.filter(function (t) { var k = key(t); if (have[k]) { have[k]--; return false; } return true; });
+}
+
 // ---------- MONTHLY SIP ENTRIES ----------
 // One purchase a month at the price on the instalment date, or on the next day that has one
 // (within a week, else the month is reported in `missed`). hist: { dates, prices }.
@@ -1133,6 +1270,8 @@ if (typeof module !== 'undefined' && module.exports) {
     sipPath: sipPath, sipRequired: sipRequired, goalSimulation: goalSimulation, percentile: percentile,
     STRESS_WINDOWS: STRESS_WINDOWS, worstFall: worstFall, valueOnOrBefore: valueOnOrBefore, stressEstimate: stressEstimate, betaAgainst: betaAgainst,
     fmtDay: fmtDay, daysBetween: daysBetween, upcomingResults: upcomingResults, readFlows: readFlows, newsSearchURL: newsSearchURL, stockNewsLinks: stockNewsLinks,
+    parseCSV: parseCSV, readTradeDate: readTradeDate, readAmount: readAmount, readBrokerRows: readBrokerRows, parseCAS: parseCAS,
+    resolveTrades: resolveTrades, adjustForSplits: adjustForSplits, newTrades: newTrades,
     sipEntries: sipEntries, toCandles: toCandles, drawdowns: drawdowns,
     ASSET_CLASSES: ASSET_CLASSES, classFromName: classFromName, assetClass: assetClass, assetAllocation: assetAllocation,
     makeBackup: makeBackup, readBackup: readBackup

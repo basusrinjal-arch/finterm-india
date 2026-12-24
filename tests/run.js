@@ -687,6 +687,42 @@
     eq(w.rows.length, 1); eq(w.rows[0].qty, 1); eq(w.small, 1);
   });
 
+  test('broker CSVs are read whatever the column order, and bad rows are counted', function () {
+    var z = L.readBrokerRows(L.parseCSV('symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id\r\nTCS,INE467B01029,2024-02-12,NSE,EQ,EQ,buy,false,4,"3,300.50",1\r\nTCS,INE467B01029,2024-02-12,NSE,EQ,EQ,buy,false,6,3301.50,2\r\nNIFTY24FEBFUT,,2024-02-12,NFO,FO,,sell,false,50,22000,3\r\nINFY,INE009A01021,bad,NSE,EQ,EQ,buy,false,1,1500,4\r\n'));
+    eq(z.trades.length, 2); eq(z.trades[0].price, 3300.5); eq(z.skipped['futures, options, currency or commodity trades'], 1);
+    eq(z.skipped['rows with a missing or unreadable date, side, quantity or price'], 1);
+    var g = L.readBrokerRows(L.parseCSV('Order history\nName,Someone\n\nStock name,Symbol,ISIN,Type,Quantity,Value,Exchange,Execution date and time,Order status\n"Gold, ETF",GOLDBEES,INF204KB17I5,SELL,10,1000,NSE,05-06-2026 09:15 AM,Executed\nX,XYZ,,BUY,1,10,NSE,05-06-2026,Rejected'));
+    eq(g.trades.length, 1); eq(g.trades[0].price, 100); eq(g.trades[0].date, '2026-06-05'); eq(g.trades[0].side, 'sell');
+    ok(L.readBrokerRows(L.parseCSV('a,b\n1,2')).error);
+    eq(L.readTradeDate('31-Feb-2024'), null); eq(L.readTradeDate('7 Mar 2025'), '2025-03-07'); eq(L.readTradeDate('13/12/24'), '2024-12-13');
+  });
+  test('resolveTrades joins part-fills and tells shares, ETFs, bonds and funds apart', function () {
+    var by = { 'GOLDBEES.NS': { cat: 'Gold ETF', name: 'Gold ETF' }, '668GS2033.NS': { cat: 'G-Sec', name: '6.68% GOI 2033' } };
+    function t(sym, isin, qty, price) { return { date: '2026-01-05', side: 'buy', sym: sym, isin: isin || '', qty: qty || 1, price: price || 1, name: 'n' }; }
+    var r = L.resolveTrades([t('TCS', '', 4, 100), t('TCS-EQ', '', 6, 110), t('GOLDBEES', 'INF204KB17I5'), t('668GS2033'), t('SOME FUND DIRECT', 'INF879O01027'), t('532540'), t('MYSTERY FUND NAME', 'INF000000000')], by, { INF879O01027: 122639 });
+    eq(r.txns.map(function (x) { return x.typ + ':' + x.sym; }).join(), 'stock:TCS.NS,etf:GOLDBEES.NS,bond:668GS2033.NS,mf:122639,stock:532540.BO');
+    eq(r.txns[0].qty, 10); near(r.txns[0].price, 106, 1e-9); eq(r.unknown.join(), 'MYSTERY FUND NAME');
+  });
+  test('parseCAS reads purchases, redemptions and checks the closing units', function () {
+    var cas = ['Consolidated Account Statement', '01-Jan-2020 To 24-Dec-2026', 'Folio No: 12345678 / 90 PAN: ABCDE1234F KYC: OK', 'Test Investor',
+      'PP001ZG-Parag Parikh Flexi Cap Fund - Direct Plan Growth (Non-Demat) - ISIN: INF879O01027(Advisor: DIRECT) Registrar : CAMS', 'Nominee 1: X', 'Opening Unit Balance: 0.000',
+      '10-Jan-2024 Purchase - Systematic (1/12) 4,999.75 71.425 70.0000 71.425', '10-Jan-2024 *** Stamp Duty *** 0.25', '12-Feb-2024 Purchase - Systematic (2/12) 4,999.75 69.441 72.0000 140.866',
+      '05-Mar-2025 Redemption less TDS, STT (3,000.00) (37.500) 80.0000 103.366', '05-Mar-2025 *** STT Paid *** 0.03',
+      'Closing Unit Balance: 103.366 NAV on 23-Dec-2026: INR 96.3245 Total Cost Value: 7,000.00',
+      'X9-Another Fund - Growth - ISIN: INF879O', '01019(Advisor: ARN-1) Registrar : CAMS', 'Opening Unit Balance: 10.000', '01-Apr-2025 Switch-In 100.00 10.000 10.0000 20.000', 'Closing Unit Balance: 21.000'].join('\n');
+    var r = L.parseCAS(cas);
+    eq(r.length, 2); eq(r[0].isin, 'INF879O01027'); eq(r[0].name, 'Parag Parikh Flexi Cap Fund - Direct Plan Growth'); eq(r[0].folio, '12345678/90');
+    eq(r[0].trades.map(function (t) { return t.date + t.side + t.qty; }).join(), '2024-01-10buy71.425,2024-02-12buy69.441,2025-03-05sell37.5'); eq(r[0].ok, true);
+    eq(r[1].isin, 'INF879O01019', 'an ISIN broken over two lines'); eq(r[1].open, 10); eq(r[1].ok, false);
+  });
+  test('splits are applied to earlier trades only, and re-importing adds nothing', function () {
+    var l = [{ sym: 'A.NS', typ: 'stock', date: '2024-01-01', side: 'buy', qty: 10, price: 3000 }, { sym: 'A.NS', typ: 'stock', date: '2024-10-28', side: 'buy', qty: 5, price: 1400 }];
+    var a = L.adjustForSplits(l, [{ date: '2024-10-28', ratio: 2 }]);
+    eq(a.changed, 1); eq(a.list[0].qty, 20); eq(a.list[0].price, 1500); eq(a.list[1].qty, 5);
+    eq(L.newTrades(a.list, a.list).length, 0);
+    eq(L.newTrades([a.list[1]], [a.list[1], a.list[1]]).length, 1, 'two identical trades are two trades');
+  });
+
   // ---------- runner ----------
   async function run() {
     var passed = 0, failed = [], lines = [];
