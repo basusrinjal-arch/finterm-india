@@ -625,6 +625,37 @@
     ok(L.isISODate(M.MACRO_CHECKED));
   });
 
+  test('assetClass reads list categories, and names where the category says little', function () {
+    function c(typ, cat, name, sym) { return L.assetClass({ typ: typ, cat: cat, name: name, sym: sym || 'X' }); }
+    eq(c('stock', '', null, 'TCS.NS'), 'Equity');
+    eq(c('mf', 'Flexi Cap', 'Parag Parikh Flexi Cap Fund'), 'Equity');
+    eq(c('mf', 'Value', 'A Value Fund'), 'Equity');
+    eq(c('mf', 'Liquid', 'A Liquid Fund'), 'Cash');
+    eq(c('bond', 'T-Bill', '91-day T-Bill'), 'Cash');
+    eq(c('bond', 'G-Sec', '7.18% GOI 2033'), 'Debt');
+    eq(c('bond', 'State loan (SDL)', '7.39% Chhattisgarh SDL 2033'), 'Debt');
+    eq(c('bond', 'Gold bond (SGB)', 'SGB 2.50% 2028'), 'Gold and silver');
+    eq(c('mf', 'Banking and PSU Debt', 'x'), 'Debt');
+    eq(c('mf', 'Ultra Short to Short Term', 'x'), 'Debt');
+    eq(c('mf', 'Sectoral/Thematic', 'Banking and Financial Services Fund'), 'Equity');
+    eq(c('mf', 'Arbitrage', 'x'), 'Hybrid');
+    eq(c('mf', 'Index', 'UTI Nifty 50 Index Fund - Direct Plan - Growth'), 'Equity');
+    eq(c('mf', 'Index', 'HDFC Nifty G-Sec Jun 2027 Index Fund'), 'Debt');
+    eq(c('mf', 'Index', 'Edelweiss Nifty LargeMidcap250 Plus 8-13yr G-Sec 70:30 Index Fund'), 'Hybrid');
+    eq(c('mf', 'FoF Domestic', 'Nippon India Gold Savings Fund'), 'Gold and silver');
+    eq(c('mf', 'FoF Overseas', 'DSP World Gold Mining Overseas Equity Omni FoF'), 'Equity');
+    eq(c('mf', 'FoF Domestic', 'Some Fund - Income Distribution cum Capital Withdrawal'), 'Not classified');
+    eq(c('mf', '', 'Mystery Scheme'), 'Not classified');
+  });
+  test('assetAllocation groups by class, sums to 100% and puts unknowns last', function () {
+    var a = L.assetAllocation([{ cls: 'Not classified', name: 'u', value: 500 }, { cls: 'Equity', name: 'a', value: 100 }, { cls: 'Debt', name: 'b', value: 250 },
+      { cls: 'Equity', name: 'c', value: 150 }, { cls: 'Cash', name: 'z', value: 0 }, { cls: 'Cash', name: 'n', value: NaN }]);
+    eq(a.map(function (g) { return g.cls; }).join(), 'Equity,Debt,Not classified');
+    eq(a[0].items[0].name, 'c');
+    near(a.reduce(function (s, g) { return s + g.pct; }, 0), 100, 1e-9);
+    eq(L.assetAllocation([]).length, 0);
+  });
+
   // ---------- runner ----------
   async function run() {
     var passed = 0, failed = [], lines = [];

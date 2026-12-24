@@ -951,6 +951,60 @@ function aiErrorMessage(status, serverMsg) {
   return 'AI analysis isn\'t available right now. Please try again later.';
 }
 
+// ---------- ASSET CLASSES ----------
+// Equity, debt, gold and silver, cash, or hybrid, from the category in data/funds.json or
+// data/exchange.json. "Cash" means money that matures within a year: overnight, liquid and
+// money market funds, liquid ETFs and T-bills. Funds that mix classes stay "Hybrid", because
+// the lists don't say how much of each they hold. Anything that can't be told apart is "Not
+// classified" rather than guessed.
+var ASSET_CLASSES = ['Equity', 'Debt', 'Gold and silver', 'Cash', 'Hybrid', 'Not classified'];
+
+// For categories such as "Index" or "FoF Domestic" that can hold any class. null = can't tell.
+function classFromName(name) {
+  // IDCW is spelt out as "Income Distribution cum Capital Withdrawal": not an income fund
+  var n = String(name || '').toLowerCase().replace(/income distribution/g, ' ');
+  if (/gold|silver/.test(n) && !/gold(en|man)|mining|miners|equity|multi|hybrid/.test(n)) return 'Gold and silver';
+  if (/multi[- ]?asset|hybrid|balanced|asset allocat|equity savings|arbitrage|income plus/.test(n)) return 'Hybrid';
+  if (/cap\s?\d*.*g-?sec/.test(n)) return 'Hybrid'; // e.g. LargeMidcap250 plus G-Sec 70:30
+  if (/equity income/.test(n)) return 'Equity';
+  if (/\bliquid\b|overnight|money market|\b1d rate\b|\bt-?bills?\b/.test(n)) return 'Cash';
+  if (/g-?sec|gilt|\bsdl\b|bond|\bdebt\b|\bibx\b|crisil|treasury|\bincome\b|duration|credit|\baaa\b|fixed (term|maturity)|\bfmp\b/.test(n)) return 'Debt';
+  if (/nifty|sensex|\bbse\b|nasdaq|nyse|s&p|msci|ftse|equity|stock|\bcap\b|(large|mid|small|micro|flexi|multi)cap|momentum|quality|alpha|value|dividend|growth fund|bharat 22|cpse|multi (factor|sector)|hang seng/.test(n)) return 'Equity';
+  return null;
+}
+// p: { typ, sym, name, cat }. cat is the list's category, or empty if it isn't in the lists.
+function assetClass(p) {
+  var c = String(p.cat || '').toLowerCase();
+  if (c) {
+    if (/gold|silver/.test(c)) return 'Gold and silver';
+    if (/^(overnight|liquid|money market|liquid etf|t-bill)$/.test(c)) return 'Cash';
+    if (/hybrid|arbitrage|equity savings|asset allocation|balanced|retirement|children|life cycle/.test(c)) return 'Hybrid';
+    if (/debt|gilt|bond|g-sec|state loan|duration|credit risk|banking and psu|floating|fixed term|^income|(short|medium|long|dynamic) term/.test(c)) return 'Debt';
+    if (/equity|\bcap\b|focused|elss|value|contra|thematic|sectoral|dividend yield|international etf/.test(c)) return 'Equity';
+    // foreign funds are shares unless their name says otherwise
+    return classFromName(p.name) || (/overseas/.test(c) ? 'Equity' : 'Not classified');
+  }
+  if (p.typ === 'stock') return 'Equity';
+  if (p.typ === 'bond') return /^SGB/i.test(p.sym || '') ? 'Gold and silver' : /t-?bill/i.test(p.name || '') ? 'Cash' : 'Debt';
+  return classFromName(p.name) || 'Not classified';
+}
+// items: [{ cls, name, value }] -> [{ cls, value, pct, items }], largest class first and
+// "Not classified" last; each class lists its holdings, largest first.
+function assetAllocation(items) {
+  var by = {}, total = 0;
+  (items || []).forEach(function (it) {
+    if (!finitePos(it.value)) return;
+    var c = ASSET_CLASSES.indexOf(it.cls) >= 0 ? it.cls : 'Not classified';
+    (by[c] = by[c] || { cls: c, value: 0, items: [] }).items.push(it);
+    by[c].value += it.value; total += it.value;
+  });
+  return Object.keys(by).map(function (k) {
+    var g = by[k]; g.pct = g.value / total * 100;
+    g.items.sort(function (a, b) { return b.value - a.value; });
+    return g;
+  }).sort(function (a, b) { var u = 'Not classified'; return a.cls === u ? 1 : b.cls === u ? -1 : b.value - a.value; });
+}
+
 // ---------- RESULTS CALENDAR + NEWS LINKS ----------
 
 // '2027-01-12' -> '12 Jan 2027' (or 'Tue 12 Jan 2027'). '' if it isn't a date.
@@ -1018,6 +1072,7 @@ if (typeof module !== 'undefined' && module.exports) {
     sipPath: sipPath, sipRequired: sipRequired, goalSimulation: goalSimulation, percentile: percentile,
     STRESS_WINDOWS: STRESS_WINDOWS, worstFall: worstFall, valueOnOrBefore: valueOnOrBefore, stressEstimate: stressEstimate, betaAgainst: betaAgainst,
     fmtDay: fmtDay, daysBetween: daysBetween, upcomingResults: upcomingResults, readFlows: readFlows, newsSearchURL: newsSearchURL, stockNewsLinks: stockNewsLinks,
+    ASSET_CLASSES: ASSET_CLASSES, classFromName: classFromName, assetClass: assetClass, assetAllocation: assetAllocation,
     makeBackup: makeBackup, readBackup: readBackup
   };
 }

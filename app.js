@@ -1537,6 +1537,7 @@ function renderP() {
   $('p-inv').textContent = inv ? fIN(inv) : '--';
   renderXirr(sim);
   renderTxns();
+  renderAlloc();
   dC('p-d');
   var hasPrices = port.filter(function (p) { return p.price; });
   if (hasPrices.length) {
@@ -1546,6 +1547,51 @@ function renderP() {
     var cols = ['#FF9933', '#4ADE80', '#60A5FA', '#C29CF0', '#F87171', '#FFB05C', '#6FE090', '#F0C36F'];
     CH['p-d'] = new Chart($('p-d').getContext('2d'), { type: 'doughnut', data: { labels: syms, datasets: [{ data: vals, backgroundColor: cols.slice(0, syms.length), borderWidth: 1, borderColor: 'rgba(136,146,164,0.15)' }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, position: 'right', labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 5 } } } } });
   } else { $('p-cw').style.display = 'none'; }
+}
+
+// ---------- ALLOCATION BY ASSET CLASS ----------
+// A holding's class comes from its category in the fund or exchange list (assetClass in lib.js),
+// so the lists are loaded once when a holding needs them.
+var AC_COLOURS = { 'Equity': '#FF9933', 'Debt': '#60A5FA', 'Gold and silver': '#F0C36F', 'Cash': '#4ADE80', 'Hybrid': '#C29CF0', 'Not classified': '#8892a4' };
+var fundCats = null, catsTried = false;
+function assetCat(p) {
+  if (p.typ === 'mf') {
+    if (!fundList) return '';
+    if (!fundCats) { fundCats = {}; fundList.forEach(function (f) { fundCats[f.code] = f.cat; }); }
+    return fundCats[p.sym] || '';
+  }
+  return listed && listed.bySym[p.sym] ? listed.bySym[p.sym].cat : '';
+}
+function classOf(p) { return assetClass({ typ: p.typ, sym: p.sym, name: fullName(p), cat: assetCat(p) }); }
+function currentAllocation() {
+  return assetAllocation(port.filter(function (p) { return p.price > 0; }).map(function (p) {
+    return { cls: classOf(p), name: dispName(p, 32), value: p.price * p.qty, key: p.key };
+  }));
+}
+function renderAlloc() {
+  var needFunds = !fundList && port.some(function (p) { return p.typ === 'mf'; });
+  var needListed = !listed && port.some(function (p) { return p.typ !== 'mf'; });
+  if ((needFunds || needListed) && !catsTried) {
+    catsTried = true;
+    Promise.all([needFunds ? loadFundList() : null, needListed ? loadListed() : null]).then(renderAlloc);
+    return;
+  }
+  var g = currentAllocation(), box = $('p-ac');
+  box.style.display = g.length ? 'block' : 'none';
+  if (!g.length) return;
+  $('p-ac-bar').innerHTML = g.map(function (x) { return '<span style="flex:' + x.pct.toFixed(3) + ' 0 0;background:' + AC_COLOURS[x.cls] + '" title="' + x.cls + ' ' + f1(x.pct) + '%"></span>'; }).join('');
+  $('p-ac-bar').setAttribute('aria-label', 'Portfolio split: ' + g.map(function (x) { return x.cls + ' ' + f1(x.pct) + '%'; }).join(', '));
+  $('p-ac-rows').innerHTML = g.map(function (x) {
+    return '<div class="ac-row"><i style="background:' + AC_COLOURS[x.cls] + '"></i><span>' + x.cls + '</span><b>' + f1(x.pct) + '%</b><span class="v">' + fIN(x.value) + '</span><span class="who">'
+      + escapeHTML(x.items.slice(0, 4).map(function (i) { return i.name; }).join(', ') + (x.items.length > 4 ? ' and ' + (x.items.length - 4) + ' more' : '')) + '</span></div>';
+  }).join('');
+  var has = {}, notes = [], unpriced = port.filter(function (p) { return !(p.price > 0); }).length;
+  g.forEach(function (x) { has[x.cls] = true; });
+  if (has.Cash) notes.push('Cash is money that matures within a year: overnight, liquid and money market funds, and T-bills.');
+  if (has.Hybrid) notes.push('Hybrid funds mix shares, bonds and sometimes gold; the split inside each fund isn\'t available here.');
+  if (has['Not classified']) notes.push('Not classified means the lists don\'t say what the holding invests in.');
+  if (unpriced) notes.push(unpriced + ' holding' + (unpriced === 1 ? ' has' : 's have') + ' no price yet and ' + (unpriced === 1 ? 'is' : 'are') + ' left out.');
+  $('p-ac-note').textContent = notes.join(' ');
 }
 
 function renderXirr(sim) {
