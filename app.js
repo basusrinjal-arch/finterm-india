@@ -59,7 +59,7 @@ function fetchJSON(url, ttlMs, bestEffort) {
 
 // ---------- LOCAL STORAGE (portfolio + alerts survive a reload) ----------
 // port (finterm.portfolio.v1) is the pre-transactions format: read once to migrate, never written.
-var STORE_KEYS = { port: 'finterm.portfolio.v1', txns: 'finterm.txns.v1', alerts: 'finterm.alerts.v1', watch: 'finterm.watchlist.v1' };
+var STORE_KEYS = { port: 'finterm.portfolio.v1', txns: 'finterm.txns.v1', alerts: 'finterm.alerts.v1', watch: 'finterm.watchlist.v1', targets: 'finterm.targets.v1' };
 function loadStored(key, sanitize) {
   try { return sanitize(JSON.parse(localStorage.getItem(key) || '[]')); } catch (e) { return []; }
 }
@@ -1816,6 +1816,38 @@ function renderAlloc() {
   if (has['Not classified']) notes.push('Not classified means the lists don\'t say what the holding invests in.');
   if (unpriced) notes.push(unpriced + ' holding' + (unpriced === 1 ? ' has' : 's have') + ' no price yet and ' + (unpriced === 1 ? 'is' : 'are') + ' left out.');
   $('p-ac-note').textContent = notes.join(' ');
+  renderRebalance();
+}
+
+// ---------- REBALANCING ----------
+// Targets are the visitor's own numbers, kept in this browser; none are suggested.
+var rbTargets = {}, RB_CLASSES = ['Equity', 'Debt', 'Gold and silver', 'Cash', 'Hybrid'];
+function buildRebalance() {
+  $('p-rb-in').innerHTML = RB_CLASSES.map(function (c, i) { return '<label class="fl" style="flex:1 1 95px">' + c + ', %<input type="number" min="0" max="100" step="any" id="p-rb-' + i + '" value="' + (rbTargets[c] != null ? rbTargets[c] : '') + '"/></label>'; }).join('')
+    + '<label class="fl" style="flex:1 1 130px">New money to add, Rs<input type="number" min="0" step="any" id="p-rb-new" placeholder="0"/></label>';
+  $('p-rb-in').querySelectorAll('input').forEach(function (e) { e.addEventListener('input', function () {
+    RB_CLASSES.forEach(function (c, i) { var v = parseFloat($('p-rb-' + i).value); if (v >= 0 && v <= 100) rbTargets[c] = v; else delete rbTargets[c]; });
+    saveStored(STORE_KEYS.targets, rbTargets); renderRebalance();
+  }); });
+}
+function renderRebalance() {
+  var msg = $('p-rb-msg'), out = $('p-rb-out'); if (!$('p-rb-new')) return;
+  var sum = RB_CLASSES.reduce(function (s, c) { return s + (rbTargets[c] || 0); }, 0), fresh = parseFloat($('p-rb-new').value) || 0;
+  out.style.display = 'none';
+  if (!sum) { msg.textContent = 'Enter the mix you want. The percentages must add up to 100.'; return; }
+  if (Math.abs(sum - 100) > 0.01) { msg.textContent = 'These add up to ' + round6(sum) + '%. ' + (sum < 100 ? round6(100 - sum) + '% is still to be placed.' : 'Take off ' + round6(sum - 100) + '%.'); return; }
+  if (port.some(function (p) { return !(p.price > 0); })) { msg.textContent = 'Waiting for prices. Press Refresh if this stays.'; return; }
+  var vals = {}, unknown = 0; currentAllocation().forEach(function (g) { if (g.cls === 'Not classified') unknown = g.value; else vals[g.cls] = g.value; });
+  var r = rebalance(vals, rbTargets, fresh); if (!r) { msg.textContent = 'Add a holding or some new money first.'; return; }
+  var off = Math.max.apply(null, r.rows.map(function (x) { return Math.abs(x.now - x.target); }));
+  $('p-rb-h').textContent = fresh > 0 ? 'Using only the ' + fIN(fresh) : 'Using only new money';
+  $('p-rb-body').innerHTML = r.rows.map(function (x) {
+    var c = Math.abs(x.change) < 1 ? 'nothing' : (x.change > 0 ? 'buy ' : 'sell ') + fIN(Math.round(Math.abs(x.change)));
+    return '<tr><td>' + x.cls + '</td><td>' + f1(x.now) + '%</td><td>' + round6(x.target) + '%</td><td class="' + (Math.abs(x.change) < 1 ? '' : x.change > 0 ? 'up' : 'dn') + '">' + c + '</td><td>' + (fresh > 0 ? (x.add >= 1 ? 'buy ' + fIN(Math.round(x.add)) : 'nothing') + ', then ' + f1(x.after) + '%' : 'enter an amount above') + '</td></tr>';
+  }).join('');
+  out.style.display = 'block';
+  msg.textContent = (off < 0.05 ? 'You are on target.' : 'The largest gap is ' + f1(off) + ' percentage points.') + (r.sells >= 1 ? ' Selling can bring capital gains tax and exit loads: the Tax view shows which units are long term. Adding new money avoids that.' : '')
+    + (unknown ? ' ' + fIN(unknown) + ' in holdings that could not be classified is left out.' : '') + ' This is arithmetic on the mix you typed, not advice on what mix to hold.';
 }
 
 // Loads whichever lists the holdings need, so their categories and names are known.
@@ -2356,13 +2388,29 @@ function doPlan() {
   dC('pl-c');
   CH['pl-c'] = new Chart($('pl-c').getContext('2d'), { type: 'line', data: { labels: labels, datasets: ds }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 6 } }, title: { display: true, text: 'Saving ' + fIN(Math.ceil(mid)) + ' a month (the middle figure)', color: '#8892a4', font: { size: 10 } } }, scales: { x: { grid: { display: false }, ticks: { color: '#8892a4', font: { size: 10 }, maxTicksLimit: 11 } }, y: { grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { color: '#8892a4', font: { size: 10 }, callback: function (v) { return fIN(v); } } } } } });
 
-  var sims = goalSimulation({ monthly: mid, years: years, mean: rates[1], vol: vol, existing: have, stepUp: step, paths: 2000, seed: 42 });
+  var market = { monthly: mid, years: years, mean: rates[1], vol: vol, existing: have, stepUp: step, paths: 2000, seed: 42, qs: [0.1, 0.25, 0.5, 0.75, 0.9] };
+  var fan = goalFan(market), sims = goalSimulation(market);
+  drawFan(fan, labels, target);
+  $('pl-odds').innerHTML = [0.5, 0.7, 0.8, 0.9].map(function (q) { var s = fan.sipFor(target, q); return '<tr><td>' + Math.round(q * 10) + ' of 10 markets</td><td><b>' + (s > 0 ? fIN(Math.ceil(s)) : 'Rs 0: savings suffice') + '</b></td></tr>'; }).join('');
   var hit = sims.filter(function (v) { return v >= target; }).length / sims.length;
   $('pl-sim').innerHTML = escapeHTML('Investing ' + fIN(Math.ceil(mid)) + ' a month (the middle figure) in 2,000 simulated markets that average ' + pctTxt(rates[1]) + ' a year with ' + pctTxt(vol) + ' volatility, the target of ' + fIN(target) + ' is reached in ')
     + '<b>' + Math.round(hit * 100) + '%</b>' + escapeHTML(' of them. The middle outcome is ' + fIN(percentile(sims, 0.5)) + '; 1 in 10 ends below ' + fIN(percentile(sims, 0.1)) + ' and 1 in 10 above ' + fIN(percentile(sims, 0.9)) + '.')
     + (vol > 0 && hit < 0.5 ? escapeHTML(' Even though the average return is exactly the middle one, the goal is reached less than half the time: ups and downs pull the typical outcome below the average.') : '');
   $('pl-note').textContent = 'Figures are before tax and fund expenses, which reduce returns. The return, inflation and volatility figures are assumptions you can change, not forecasts; equity returns are far less predictable than any of them. SIPs are assumed to go in at the start of each month. An educational calculator, not financial advice.';
   $('pl-main').style.display = 'block';
+}
+
+// Range of outcomes: the dark band holds the middle half of the simulated markets, the light one
+// 8 in 10. Each band is filled between two lines.
+function drawFan(fan, labels, target) {
+  function line(q, label, fill, col) { return { label: label, data: fan.bands[q].map(Math.round), borderColor: col || 'transparent', borderWidth: col ? 1.8 : 0, pointRadius: 0, pointHitRadius: 6, fill: fill, backgroundColor: q === 0.9 ? 'rgba(96,165,250,0.14)' : 'rgba(96,165,250,0.28)' }; }
+  var ds = [line(0.1, '1 in 10 ends below', false), line(0.9, '8 in 10 markets', '-1'), line(0.25, '1 in 4 ends below', false), line(0.75, 'Middle half', '-1'), line(0.5, 'Middle outcome', false, '#60A5FA'),
+    { label: 'Target', data: labels.map(function () { return Math.round(target); }), borderColor: '#8892a4', borderWidth: 1, pointRadius: 0, fill: false, borderDash: [5, 3] }];
+  var names = ['1 in 10 below', '1 in 10 above', '1 in 4 below', '1 in 4 above', 'Middle', 'Target'];
+  dC('pl-fan');
+  CH['pl-fan'] = new Chart($('pl-fan').getContext('2d'), { type: 'line', data: { labels: labels, datasets: ds }, options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 6, filter: function (it) { return [1, 3, 4, 5].indexOf(it.datasetIndex) >= 0; } } }, tooltip: { callbacks: { label: function (it) { return names[it.datasetIndex] + ': ' + fIN(it.raw); } } } },
+    scales: { x: { grid: { display: false }, ticks: { color: '#8892a4', font: { size: 10 }, maxTicksLimit: 11 } }, y: { beginAtZero: true, grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { maxTicksLimit: 6, color: '#8892a4', font: { size: 10 }, callback: function (v) { return fIN(v); } } } } } });
 }
 
 // ---------- CSV EXPORT ----------
@@ -2399,7 +2447,7 @@ function backupContents(t, a, w, joiner) {
   return countOf(t.length, 'transaction', 'transactions') + ', ' + countOf(a.length, 'alert', 'alerts') + joiner + countOf(w.length, 'watchlist symbol', 'watchlist symbols');
 }
 function downloadBackup() {
-  var data = makeBackup({ txns: txns, alerts: alerts, watch: watch }, new Date().toISOString());
+  var data = makeBackup({ txns: txns, alerts: alerts, watch: watch, targets: rbTargets }, new Date().toISOString());
   var blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
   var a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = 'finterm-backup-' + istDateStamp() + '.json';
@@ -2418,6 +2466,7 @@ function restoreBackup(file) {
     var what = backupContents(b.txns, b.alerts, b.watch, ' and ');
     if (!confirm('Replace everything saved in this browser (' + backupContents(txns, alerts, watch, ', ') + ') with this backup (' + what + ')?')) return;
     txns = b.txns; alerts = b.alerts; watch = b.watch;
+    rbTargets = b.targets; saveStored(STORE_KEYS.targets, rbTargets); buildRebalance();
     wlUpdated = 0; // so the Watchlist tab fetches prices for restored symbols when next opened
     saveAlerts(); saveWatch(); portChanged(); renderAlerts(); renderWatch();
     pMsg('Restored ' + what + '.' + (b.dropped ? ' ' + b.dropped + ' invalid entr' + (b.dropped === 1 ? 'y was' : 'ies were') + ' skipped.' : ''));
@@ -2726,6 +2775,8 @@ document.addEventListener('DOMContentLoaded', function () {
   initMacro();
   renderEarnings();
   txns = loadTxns();
+  rbTargets = loadStored(STORE_KEYS.targets, sanitizeTargets); if (Array.isArray(rbTargets)) rbTargets = {};
+  buildRebalance();
   watch = loadWatch();
   alerts = loadStored(STORE_KEYS.alerts, sanitizeAlerts);
   renderAlerts();

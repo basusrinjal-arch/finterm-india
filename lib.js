@@ -673,6 +673,34 @@ function goalSimulation(o) {
   }
   return out.sort(function (a, b) { return a - b; });
 }
+// The same simulated markets, year by year. A SIP's outcome is (what the savings grow to) +
+// (monthly amount) x (what Rs 1 a month grows to), so each path is kept as those two parts and
+// any monthly amount can be read off it. Returns:
+//   bands   { q: [value at year 0, 1, ...] } for each q in o.qs, at o.monthly
+//   sipFor  (target, chance) -> the smallest monthly amount that reaches target in that share of paths
+function goalFan(o) {
+  var rnd = mulberry32(o.seed || 1), years = Math.round(o.years), paths = o.paths || 2000;
+  var sm = o.vol / Math.sqrt(12), mu = Math.log(1 + o.mean) / 12 - sm * sm / 2, byYear = [], ends = [];
+  for (var y = 0; y <= years; y++) byYear.push([]);
+  for (var p = 0; p < paths; p++) {
+    var a = o.existing || 0, b = 0, amt = 1;
+    byYear[0].push(a);
+    for (var m = 0; m < years * 12; m++) {
+      if (m > 0 && m % 12 === 0) amt *= 1 + (o.stepUp || 0);
+      var z = Math.sqrt(-2 * Math.log(rnd() || 1e-12)) * Math.cos(2 * Math.PI * rnd()), g = Math.exp(mu + sm * z);
+      a *= g; b = (b + amt) * g;
+      if ((m + 1) % 12 === 0) byYear[(m + 1) / 12].push(a + b * o.monthly);
+    }
+    ends.push([a, b]);
+  }
+  var bands = {};
+  byYear.forEach(function (v) { v.sort(function (x, y) { return x - y; }); });
+  (o.qs || [0.1, 0.5, 0.9]).forEach(function (q) { bands[q] = byYear.map(function (v) { return percentile(v, q); }); });
+  return { bands: bands, sipFor: function (target, chance) {
+    var need = ends.map(function (e) { return Math.max(0, (target - e[0]) / e[1]); }).sort(function (x, y) { return x - y; });
+    return need[Math.min(need.length - 1, Math.max(0, Math.ceil(chance * need.length) - 1))];
+  } };
+}
 function percentile(sorted, q) {
   if (!sorted.length) return null;
   var pos = q * (sorted.length - 1), lo = Math.floor(pos), hi = Math.ceil(pos);
@@ -739,7 +767,7 @@ function betaAgainst(asset, bench, days) {
 
 var BACKUP_APP = 'finterm-india';
 function makeBackup(data, nowIso) {
-  return { app: BACKUP_APP, version: 1, exportedAt: nowIso, transactions: data.txns || [], alerts: data.alerts || [], watchlist: data.watch || [] };
+  return { app: BACKUP_APP, version: 1, exportedAt: nowIso, transactions: data.txns || [], alerts: data.alerts || [], watchlist: data.watch || [], targets: data.targets || {} };
 }
 // Validates a parsed backup file. Throws an Error with a readable message if it can't be used.
 function readBackup(obj) {
@@ -749,7 +777,7 @@ function readBackup(obj) {
   function len(a) { return Array.isArray(a) ? a.length : 0; }
   var bad = buildHoldings(txns).errors;
   if (bad.length) throw new Error('The backup can\'t be used: for ' + bad[0].sym + ', ' + bad[0].msg + '.');
-  return { txns: txns, alerts: alerts, watch: watch,
+  return { txns: txns, alerts: alerts, watch: watch, targets: sanitizeTargets(obj.targets),
     dropped: len(obj.transactions) - txns.length + len(obj.alerts) - alerts.length + len(obj.watchlist) - watch.length };
 }
 
@@ -1088,6 +1116,28 @@ function bondMaths(price, coupon, maturity, settle) {
   return { ytm: ytm, accrued: accrued, clean: price - accrued, duration: dur, modified: dur / (1 + ytm / 2), prev: prev, next: next };
 }
 
+// ---------- REBALANCING ----------
+// values: { class: Rs held }, targets: { class: % } adding up to 100, fresh: new money to add.
+// For each class: `change`, what to buy (+) or sell (-) to match the target exactly, and `add`,
+// how to split the new money alone, going to the classes furthest below target. null if the
+// targets don't add up.
+function rebalance(values, targets, fresh) {
+  fresh = fresh > 0 ? fresh : 0;
+  var names = ASSET_CLASSES.filter(function (c) { return values[c] > 0 || targets[c] > 0; });
+  var sum = names.reduce(function (s, c) { return s + (targets[c] || 0); }, 0), now = names.reduce(function (s, c) { return s + (values[c] || 0); }, 0), total = now + fresh;
+  if (Math.abs(sum - 100) > 0.01 || !(total > 0)) return null;
+  var rows = names.map(function (c) { var v = values[c] || 0, want = total * (targets[c] || 0) / 100; return { cls: c, value: v, now: now ? v / now * 100 : 0, target: targets[c] || 0, change: want - v, add: 0 }; });
+  var short = rows.reduce(function (s, r) { return s + Math.max(0, r.change); }, 0);
+  if (short > 0) rows.forEach(function (r) { r.add = fresh * Math.max(0, r.change) / short; });
+  rows.forEach(function (r) { r.after = (r.value + r.add) / total * 100; });
+  return { rows: rows, total: total, sells: rows.reduce(function (s, r) { return s + Math.max(0, -r.change); }, 0) };
+}
+function sanitizeTargets(o) {
+  var out = {}; if (!o || typeof o !== 'object') return out;
+  ASSET_CLASSES.forEach(function (c) { var v = o[c]; if (typeof v === 'number' && v >= 0 && v <= 100) out[c] = v; });
+  return out;
+}
+
 // ---------- IMPORTING TRADES ----------
 // Two kinds of file: a broker's trade list (CSV, any column order) and a mutual fund
 // Consolidated Account Statement from CAMS or KFintech (text taken from the PDF).
@@ -1410,6 +1460,7 @@ if (typeof module !== 'undefined' && module.exports) {
     taxKind: taxKind, addMonths: addMonths, gainTerm: gainTerm, gainLots: gainLots, finYear: finYear, fyName: fyName, taxEstimate: taxEstimate,
     qtyBefore: qtyBefore, couponDates: couponDates, couponRate: couponRate,
     fundVsIndex: fundVsIndex, days360: days360, bondMaths: bondMaths,
+    goalFan: goalFan, rebalance: rebalance, sanitizeTargets: sanitizeTargets,
     parseCSV: parseCSV, readTradeDate: readTradeDate, readAmount: readAmount, readBrokerRows: readBrokerRows, parseCAS: parseCAS,
     resolveTrades: resolveTrades, adjustForSplits: adjustForSplits, newTrades: newTrades,
     sipEntries: sipEntries, toCandles: toCandles, drawdowns: drawdowns,

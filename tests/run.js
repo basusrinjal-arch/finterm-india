@@ -776,6 +776,26 @@
     eq(r.periods, 31); eq(r.wins, 31); eq(L.fundVsIndex(null, null), null);
   });
 
+  test('goalFan matches goalSimulation and its SIPs reach the goal as often as promised', function () {
+    var o = { monthly: 10000, years: 10, mean: 0.11, vol: 0.15, existing: 50000, stepUp: 0.05, paths: 1000, seed: 7 }, f = L.goalFan(o), s = L.goalSimulation(o);
+    eq(f.bands[0.5].length, 11); eq(f.bands[0.5][0], 50000);
+    near(f.bands[0.5][10] / L.percentile(s, 0.5), 1, 1e-9); near(f.bands[0.9][10] / L.percentile(s, 0.9), 1, 1e-9);
+    ok(f.bands[0.1][5] < f.bands[0.5][5] && f.bands[0.5][5] < f.bands[0.9][5]);
+    var sip = f.sipFor(3000000, 0.8), hit = L.goalSimulation(Object.assign({}, o, { monthly: sip * 1.0000001 })).filter(function (v) { return v >= 3000000; }).length;
+    eq(hit, 800); ok(f.sipFor(3000000, 0.9) > sip); eq(f.sipFor(1, 0.9), 0);
+  });
+  test('rebalance: trades net to the new money, and new money goes where it is short', function () {
+    var r = L.rebalance({ Equity: 80000, Debt: 20000 }, { Equity: 60, Debt: 30, 'Gold and silver': 10 }, 10000);
+    function row(c) { return r.rows.filter(function (x) { return x.cls === c; })[0]; }
+    near(row('Equity').change, -14000, 1e-6); near(row('Debt').change, 13000, 1e-6); near(row('Gold and silver').change, 11000, 1e-6);
+    near(r.rows.reduce(function (s, x) { return s + x.change; }, 0), 10000, 1e-6);
+    eq(row('Equity').add, 0); near(row('Debt').add + row('Gold and silver').add, 10000, 1e-6);
+    near(r.rows.reduce(function (s, x) { return s + x.after; }, 0), 100, 1e-9);
+    eq(L.rebalance({ Equity: 1 }, { Equity: 90 }, 0), null);
+    eq(JSON.stringify(L.sanitizeTargets({ Equity: 60, Debt: 'x', Junk: 5, Cash: -1 })), '{"Equity":60}');
+    eq(L.readBackup(L.makeBackup({ targets: { Equity: 70, Debt: 30 } }, 'x')).targets.Debt, 30);
+  });
+
   // ---------- runner ----------
   async function run() {
     var passed = 0, failed = [], lines = [];

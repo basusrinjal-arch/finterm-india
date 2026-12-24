@@ -348,6 +348,11 @@
         <div class="ac-bar" id="p-ac-bar" role="img" aria-label="Portfolio split by asset class"></div>
         <div id="p-ac-rows"></div>
         <div class="ks" id="p-ac-note" style="color:#8892a4"></div>
+        <details id="p-rb" style="margin-top:8px"><summary class="ict" style="cursor:pointer">Rebalance to a target mix</summary>
+          <div class="r" id="p-rb-in" style="margin:6px 0"></div>
+          <div class="note" id="p-rb-msg" style="margin-bottom:6px"></div>
+          <div class="tbl-wrap" id="p-rb-out" style="display:none"><table class="tbl"><thead><tr><th>Class</th><th>Now</th><th>Target</th><th>To match it exactly</th><th id="p-rb-h">Using only new money</th></tr></thead><tbody id="p-rb-body"></tbody></table></div>
+        </details>
       </div>
       <div id="p-cw" style="display:none;margin-top:9px"><div class="cw" style="height:160px"><canvas id="p-d" role="img" aria-label="Portfolio allocation donut">Allocation</canvas></div></div>
       <div class="r" style="margin-top:9px">
@@ -536,7 +541,11 @@
         </div>
         <div class="note" id="pl-goal-note" style="margin-bottom:8px"></div>
         <div class="cw" style="height:210px"><canvas id="pl-c" role="img" aria-label="Savings growth under three return assumptions against the goal">Planner chart</canvas></div>
-        <div class="ic"><div class="ict">With markets that go up and down</div><div id="pl-sim" style="font-size:12px;line-height:1.6"></div></div>
+        <div class="ic"><div class="ict">With markets that go up and down</div>
+          <div class="cw" style="height:230px;margin:4px 0 6px"><canvas id="pl-fan" role="img" aria-label="Range of savings over time in 2,000 simulated markets, against the goal">Range of outcomes</canvas></div>
+          <div id="pl-sim" style="font-size:12px;line-height:1.6"></div>
+          <div class="tbl-wrap" style="margin-top:6px"><table class="tbl"><thead><tr><th>To reach the goal in</th><th>Monthly SIP</th></tr></thead><tbody id="pl-odds"></tbody></table></div>
+        </div>
         <div class="note" id="pl-note"></div>
       </div>
     </div>
