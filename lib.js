@@ -951,6 +951,28 @@ function aiErrorMessage(status, serverMsg) {
   return 'AI analysis isn\'t available right now. Please try again later.';
 }
 
+// ---------- MONTHLY SIP ENTRIES ----------
+// One purchase a month at the price on the instalment date, or on the next day that has one
+// (within a week, else the month is reported in `missed`). hist: { dates, prices }.
+// o: { amount, start, end, whole (whole shares only), stamp (0.005% stamp duty on fund
+// purchases since 1 July 2020, taken off before units are allotted) }.
+function sipEntries(hist, o) {
+  var rows = [], missed = [], small = 0, p = o.start.split('-').map(Number), j = 0, last = hist.dates[hist.dates.length - 1];
+  for (var m = 0; m < 1200; m++) {
+    var y = p[0] + Math.floor((p[1] - 1 + m) / 12), mo = (p[1] - 1 + m) % 12 + 1;
+    var due = y + '-' + pad2(mo) + '-' + pad2(Math.min(p[2], new Date(Date.UTC(y, mo, 0)).getUTCDate()));
+    if (due > o.end || due > last) break;
+    while (j < hist.dates.length && hist.dates[j] < due) j++;
+    if (daysBetween(due, hist.dates[j]) > 7) { missed.push(due); continue; }
+    if (hist.dates[j] > o.end) break;
+    var px = hist.prices[j], amt = o.stamp && hist.dates[j] >= '2020-07-01' ? o.amount / 1.00005 : o.amount;
+    var qty = o.whole ? Math.floor(amt / px + 1e-9) : Math.round(amt / px * 1000) / 1000;
+    if (!(qty > 0)) { small++; continue; }
+    rows.push({ date: hist.dates[j], qty: qty, price: px });
+  }
+  return { rows: rows, missed: missed, small: small };
+}
+
 // ---------- CANDLES ----------
 // Daily bars -> candles, at most `max` of them: grouped by week, then by month, when there are
 // more days than fit. h: { dates, opens, highs, lows, prices, volumes }. Each candle keeps `at`,
@@ -1111,7 +1133,7 @@ if (typeof module !== 'undefined' && module.exports) {
     sipPath: sipPath, sipRequired: sipRequired, goalSimulation: goalSimulation, percentile: percentile,
     STRESS_WINDOWS: STRESS_WINDOWS, worstFall: worstFall, valueOnOrBefore: valueOnOrBefore, stressEstimate: stressEstimate, betaAgainst: betaAgainst,
     fmtDay: fmtDay, daysBetween: daysBetween, upcomingResults: upcomingResults, readFlows: readFlows, newsSearchURL: newsSearchURL, stockNewsLinks: stockNewsLinks,
-    toCandles: toCandles, drawdowns: drawdowns,
+    sipEntries: sipEntries, toCandles: toCandles, drawdowns: drawdowns,
     ASSET_CLASSES: ASSET_CLASSES, classFromName: classFromName, assetClass: assetClass, assetAllocation: assetAllocation,
     makeBackup: makeBackup, readBackup: readBackup
   };

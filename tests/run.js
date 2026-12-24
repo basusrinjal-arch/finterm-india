@@ -675,6 +675,18 @@
     eq(L.drawdowns([1, 2, 3]).worst.from, null);
   });
 
+  test('sipEntries buys once a month, moves off closed days and reports gaps', function () {
+    var h = { dates: ['2020-01-31', '2020-03-02', '2020-03-31', '2020-07-31', '2020-08-31'], prices: [10, 20, 25, 40, 50] };
+    var s = L.sipEntries(h, { amount: 1000, start: '2020-01-31', end: '2020-12-31' });
+    eq(s.rows.map(function (r) { return r.date; }).join(), '2020-01-31,2020-03-02,2020-03-31,2020-07-31,2020-08-31', '29 Feb was shut, so 2 March');
+    eq(s.rows[0].qty, 100); eq(s.missed.join(), '2020-04-30,2020-05-31,2020-06-30');
+    eq(L.sipEntries(h, { amount: 1000, start: '2020-01-31', end: '2020-03-01' }).rows.length, 1, 'nothing after the end date');
+    var st = L.sipEntries(h, { amount: 100000, start: '2020-07-31', end: '2020-07-31', stamp: true });
+    near(st.rows[0].qty, 2499.875, 1e-9, 'Rs 5 stamp duty on Rs 1 lakh');
+    var w = L.sipEntries(h, { amount: 45, start: '2020-07-31', end: '2020-08-31', whole: true });
+    eq(w.rows.length, 1); eq(w.rows[0].qty, 1); eq(w.small, 1);
+  });
+
   // ---------- runner ----------
   async function run() {
     var passed = 0, failed = [], lines = [];

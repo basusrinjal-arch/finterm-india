@@ -1522,6 +1522,49 @@ function addPos() {
     commit(h.name);
   });
 }
+// The symbol typed or picked in the Portfolio row, or null after saying what is wrong.
+function chosenAsset() {
+  var typ = $('p-type').value, s = $('p-sym'), picked = s.dataset.code ? s.dataset : null;
+  var sym = assetSym(picked ? picked.code : (s.value || '').trim(), typ), name = picked ? picked.name || null : null;
+  if (sym && !picked && listed && listed.bySym[sym + '.NS']) { sym += '.NS'; name = listed.bySym[sym].name; }
+  if (!sym) { pMsg('First pick the fund, ETF or stock in the box above.'); s.focus(); return null; }
+  return { typ: typ, sym: sym, name: name };
+}
+function addSip() {
+  var a = chosenAsset(); if (!a) return;
+  var amt = parseFloat($('p-sip-amt').value), from = $('p-sip-from').value, to = $('p-sip-to').value || istDateStamp(), fund = a.typ === 'mf';
+  if (a.typ === 'bond') { pMsg('SIPs can be added for funds, ETFs and stocks. Add G-Secs one purchase at a time.'); return; }
+  if (!(amt > 0)) { pMsg('Enter the monthly amount.'); return; }
+  if (!isISODate(from)) { pMsg('Enter the date of the first instalment.'); return; }
+  if (from > istDateStamp() || to < from) { pMsg('The first instalment must be before today and before the last one.'); return; }
+  if (to > istDateStamp()) to = istDateStamp();
+  if (!LIVE_MODE) { pMsg('Past prices are only loaded in live mode: switch it on first.'); return; }
+  $('p-sip-btn').disabled = true; pMsg('Loading past prices...');
+  fetchLongHistory(a, function (h) {
+    $('p-sip-btn').disabled = false;
+    if (!h || !h.prices || !h.prices.length) { pMsg('Could not load past prices for ' + shortSym(a.sym) + '. Check the symbol, or try again in a minute.'); return; }
+    if (fund) a.name = h.name;
+    var s = sipEntries(h, { amount: amt, start: from, end: to, whole: !fund, stamp: fund }), key = holdingKey(a);
+    var have = {}; txns.forEach(function (t) { if (t.side === 'buy' && holdingKey(t) === key) have[t.date] = 1; });
+    var fresh = s.rows.filter(function (r) { return !have[r.date]; }), dup = s.rows.length - fresh.length;
+    var skipped = [];
+    if (dup) skipped.push(dup + ' already in your list for the same day');
+    if (s.missed.length) skipped.push(s.missed.length + ' with no price near the date (' + fmtDay(s.missed[0]) + (s.missed.length > 1 ? ' to ' + fmtDay(s.missed[s.missed.length - 1]) : '') + ')');
+    if (s.small) skipped.push(s.small + ' where the amount is less than one share');
+    var skip = skipped.length ? ' Left out: ' + skipped.join('; ') + '.' : '';
+    if (!fresh.length) { pMsg('No purchases to add.' + skip); return; }
+    if (txns.length + fresh.length > 2000) { pMsg('That would pass the limit of 2,000 transactions.'); return; }
+    var spent = fresh.reduce(function (t, r) { return t + r.qty * r.price; }, 0), units = fresh.reduce(function (t, r) { return t + r.qty; }, 0);
+    var name = a.name || shortSym(a.sym);
+    pMsg('');
+    if (!confirm('Add ' + fresh.length + ' purchase' + (fresh.length === 1 ? '' : 's') + ' of ' + name + '?\n\n' + fmtDay(fresh[0].date) + ' to ' + fmtDay(fresh[fresh.length - 1].date) + '\n' + fIN(spent) + ' for ' + round6(units) + (fund ? ' units' : ' shares') + (skip ? '\n' + skip.trim() : ''))) return;
+    var id = nextTxnId();
+    fresh.forEach(function (r) { txns.push({ id: id++, sym: a.sym, typ: a.typ, side: 'buy', qty: r.qty, price: r.price, date: r.date, name: fund || a.typ === 'etf' ? a.name : null }); });
+    $('p-sym').value = ''; clearPick($('p-sym')); $('p-sip-amt').value = ''; $('p-sip').open = false;
+    portChanged(); refreshP();
+    pMsg('Added ' + fresh.length + ' purchases of ' + name + '.' + skip + ' If your statement shows different units, delete that entry under Transactions and add it by hand.');
+  });
+}
 function delPos(key) {
   var p = port.filter(function (x) { return x.key === key; })[0];
   var n = txns.filter(function (t) { return holdingKey(t) === key; }).length;
@@ -2303,6 +2346,8 @@ document.addEventListener('DOMContentLoaded', function () {
   $('cmp-btn').addEventListener('click', doCompare);
   $('bt-ai-btn').addEventListener('click', doAI_BT);
   $('p-add-btn').addEventListener('click', addPos);
+  $('p-sip-btn').addEventListener('click', addSip);
+  $('p-sip-from').max = $('p-sip-to').max = istDateStamp();
   $('p-type').addEventListener('change', onPortTypeChange);
   $('p-sym').addEventListener('input', onFundInput);
   $('p-sym').addEventListener('keydown', onFundKey);

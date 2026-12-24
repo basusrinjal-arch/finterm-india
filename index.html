@@ -297,6 +297,16 @@
         <button class="btn" id="p-refresh-btn"><i class="ti ti-refresh" aria-hidden="true"></i> Refresh</button>
       </div>
       <div class="note" id="p-msg" style="display:none;margin-bottom:8px"></div>
+      <details class="ic" id="p-sip" style="margin-bottom:9px">
+        <summary class="ict" style="cursor:pointer">Add a monthly SIP in one go</summary>
+        <div class="r" style="margin:6px 0">
+          <label class="fl">Amount a month, Rs<input id="p-sip-amt" type="number" min="1" step="any" placeholder="5000"/></label>
+          <label class="fl">First instalment<input id="p-sip-from" type="date"/></label>
+          <label class="fl">Last (blank = still running)<input id="p-sip-to" type="date"/></label>
+          <button class="btn p" id="p-sip-btn"><i class="ti ti-calendar-plus" aria-hidden="true"></i> Work out the purchases</button>
+        </div>
+        <div class="ks" style="color:#8892a4">First pick the fund, ETF or stock in the box above. Each instalment becomes one purchase at that day's NAV or closing price; if the market was shut, the next open day is used.</div>
+      </details>
       <div class="kg">
         <div class="kc"><div class="kl">Total value</div><div class="kv" id="p-tv">Rs 0</div></div>
         <div class="kc"><div class="kl">Unrealised P&amp;L</div><div class="kv" id="p-pnl">--</div><div class="ks" id="p-pnlp">--</div></div>
