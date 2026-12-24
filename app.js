@@ -574,6 +574,17 @@ function doForecast() {
 
 // ---------- MACRO ----------
 
+// data/market.json: results dates and FII/DII flows from NSE, rebuilt every Saturday by
+// tools/update-market-data.ps1. Resolves to null if it can't be loaded.
+var marketLoad = null;
+function loadMarket() {
+  if (!marketLoad) {
+    marketLoad = fetch('data/market.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .catch(function (e) { console.warn('Results and flows file failed to load:', e.message); marketLoad = null; return null; });
+  }
+  return marketLoad;
+}
+
 function initMacro() {
   var g = $('mac-grid');
   var html = '';
@@ -584,45 +595,64 @@ function initMacro() {
   g.innerHTML = html;
   // Entries with a Yahoo ticker (INR/USD, India VIX) get live-fetched and overwritten
   // in place; everything else is a periodic official release with no ticker to poll,
-  // shown pinned to its last release as any real terminal would.
+  // shown with the period it covers.
   MACRO_DATA.forEach(function (m, i) {
     if (!m.ySym) return;
     fetchPriceOnly(m.ySym, function (q) {
-      if (!q) return;
       var vEl = $('mac-v-' + i), sEl = $('mac-s-' + i);
       if (!vEl) return;
+      if (!q) { sEl.textContent = 'Live price unavailable'; return; }
       vEl.textContent = f2(q.price);
       sEl.innerHTML = (q.chgPct >= 0 ? '+' : '') + f2(q.chgPct) + '% today ' + srcBadge(q.src);
       sEl.className = 'macro-s ' + (q.chgPct >= 0 ? 'up' : 'dn');
     });
   });
-  $('mac-flows').innerHTML = ir('FII cash', '-Rs 1,240 Cr') + ir('DII cash', '+Rs 2,180 Cr') + ir('FII F and O net', '-Rs 3,450 Cr') + ir('FII month to date', '-Rs 8,920 Cr') + ir('DII month to date', '+Rs 14,600 Cr') + ir('Net institutional', 'DII-led support') + '<div class="note" style="margin-top:6px">NSE/NSDL publish these end-of-day, with no free live feed - shown as last known session, not real-time.</div>';
+  var old = daysBetween(MACRO_CHECKED, istDateStamp()) > 45;
+  $('mac-note').innerHTML = (old ? '<strong>These figures were last updated on ' + fmtDay(MACRO_CHECKED) + ', so newer releases are probably out.</strong> ' : '')
+    + 'CPI, WPI, GDP, unemployment and reserves are the official MoSPI, DPIIT and RBI figures, entered by hand and last checked ' + fmtDay(MACRO_CHECKED)
+    + '. Only the rupee and India VIX are live. The chart shows CPI year on year (base 2024=100) and the repo rate at each month end.';
+  $('mac-flows').innerHTML = '<div class="note">Loading...</div>';
+  loadMarket().then(function (d) {
+    var f = readFlows(d && d.flows);
+    if (!f) { $('mac-flows').innerHTML = '<div class="note">FII and DII figures could not be loaded.</div>'; return; }
+    function cr(n) { return '<span class="' + (n >= 0 ? 'up' : 'dn') + '">' + (n >= 0 ? '+' : '-') + 'Rs ' + Math.round(Math.abs(n)).toLocaleString('en-IN') + ' Cr</span>'; }
+    function plain(n) { return 'Rs ' + Math.round(n).toLocaleString('en-IN') + ' Cr'; }
+    $('mac-flows').innerHTML = ir('FII/FPI net', cr(f.fii.net)) + ir('FII/FPI bought', plain(f.fii.buy)) + ir('FII/FPI sold', plain(f.fii.sell))
+      + ir('DII net', cr(f.dii.net)) + ir('DII bought', plain(f.dii.buy)) + ir('DII sold', plain(f.dii.sell)) + ir('Both together', cr(f.net))
+      + '<div class="note" style="margin-top:6px">Cash market, ' + fmtDay(f.date, true) + ', from NSE. Updated every Saturday, so it can be up to a week old.</div>';
+  });
   var gsecRow = MACRO_DATA.filter(function (m) { return m.l === '10Y G-Sec yield'; })[0];
   var gsec = gsecRow ? parseFloat(gsecRow.v) : NaN;
   var spreadBp = isFinite(gsec) ? Math.round((gsec - RBI_POLICY.repo) * 100) : null;
-  $('mac-sp').innerHTML = ir('Repo vs 10Y spread', spreadBp == null ? '--' : (spreadBp >= 0 ? '+' : '') + spreadBp + 'bp') +
+  $('mac-sp').innerHTML = ir('Repo rate', RBI_POLICY.repo.toFixed(2) + '%') + ir('10Y yield over repo', spreadBp == null ? '--' : (spreadBp >= 0 ? '+' : '') + spreadBp + 'bp') +
     ir('SDF rate', RBI_POLICY.sdf.toFixed(2) + '%') + ir('MSF rate', RBI_POLICY.msf.toFixed(2) + '%') +
-    ir('Call money rate', '5.48%') + ir('CD 3M rate', '6.20%') + ir('AAA corp spread', '45bp') +
-    '<div class="note" style="margin-top:6px">Repo, SDF and MSF as of ' + RBI_POLICY.asOf + '. Call money, CD and AAA spread are older seeded values, not current.</div>';
+    ir('RBI stance', RBI_POLICY.stance) + ir('Next MPC meeting', RBI_POLICY.next) +
+    '<div class="note" style="margin-top:6px">Repo, SDF, MSF and stance as of ' + RBI_POLICY.asOf + '.</div>';
   dC('mac-c');
-  var labels = ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
-  var cpi = [3.6, 3.65, 2.07, 2.36, 2.58, 3.04, 3.30, 3.34, 2.82, 3.16, 3.16, 3.16];
-  var repo = [6.5, 6.5, 6.5, 6.5, 6.25, 6.25, 6.25, 6.0, 6.0, 6.0, 5.5, 5.5];
+  var labels = MACRO_HISTORY.months, cpi = MACRO_HISTORY.cpi, repo = MACRO_HISTORY.repo;
   CH['mac-c'] = new Chart($('mac-c').getContext('2d'), { type: 'line', data: { labels: labels, datasets: [{ label: 'CPI YoY %', data: cpi, borderColor: '#F87171', borderWidth: 1.5, pointRadius: 2, fill: false }, { label: 'RBI repo %', data: repo, borderColor: '#FF9933', borderWidth: 1.5, pointRadius: 2, fill: false, borderDash: [5, 3] }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 8 } } }, scales: { x: { grid: { display: false }, ticks: { color: '#8892a4', font: { size: 10 } } }, y: { grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { color: '#8892a4', font: { size: 10 }, callback: function (v) { return v + '%'; } } } } } });
 }
 
 // ---------- EARNINGS ----------
 
 function renderEarnings() {
-  var filter = $('earn-filter').value;
-  var items = EARNINGS_DATA.filter(function (e) { if (filter === 'beat') return e.beat === true; if (filter === 'miss') return e.beat === false; return true; });
-  var html = '';
-  for (var i = 0; i < items.length; i++) {
-    var e = items[i];
-    var bdg = e.beat === true ? '<span class="bdg bs">Beat</span>' : e.beat === false ? '<span class="bdg bco">Miss</span>' : '<span class="bdg be">Expected</span>';
-    html += '<div class="earn-item"><div><span style="font-weight:700;font-size:13px">' + e.sym + '</span> <span style="color:#8892a4;font-size:11px">' + e.name + '</span> ' + bdg + '</div><div style="text-align:right"><div style="font-size:11px;color:#8892a4">' + e.date + ' ' + e.day + '</div><div style="font-size:12px">EPS est: <strong>Rs ' + f2(e.epsEst) + '</strong> <span style="color:#8892a4">prev Rs ' + f2(e.epsPrev) + '</span></div><div style="font-size:11px;color:#8892a4">Rev: ' + e.revEst + '</div></div></div>';
-  }
-  $('earn-list').innerHTML = html;
+  var list = $('earn-list');
+  loadMarket().then(function (d) {
+    if (!d) { list.innerHTML = '<div class="note">The results calendar could not be loaded. Try Refresh, or see <a href="https://www.nseindia.com/companies-listing/corporate-filings-event-calendar" target="_blank" rel="noopener">NSE\'s event calendar</a>.</div>'; return; }
+    var today = istDateStamp(), nifty = $('earn-filter').value === 'nifty', q = $('earn-q').value;
+    var items = upcomingResults(d.results, today, { nifty: nifty, q: q });
+    var html = items.map(function (e) {
+      var inDays = e.days === 0 ? 'today' : e.days === 1 ? 'tomorrow' : 'in ' + e.days + ' days';
+      return '<div class="earn-item"><div><span style="font-weight:700;font-size:13px">' + escapeHTML(e.sym) + '</span> <span style="color:#8892a4;font-size:11px">' + escapeHTML(e.name) + '</span>'
+        + '<div style="font-size:11px;color:#8892a4">' + (e.quarter ? 'Quarter ended ' + fmtDay(e.quarter) : 'Quarter not stated') + '</div></div>'
+        + '<div style="text-align:right;white-space:nowrap"><div style="font-size:12px;font-weight:700">' + fmtDay(e.date, true) + '</div><div style="font-size:11px;color:#8892a4">' + inDays + '</div></div></div>';
+    }).join('');
+    if (!html) html = '<div class="note">No announced results dates match' + (nifty ? ' in the NIFTY 50. Try All companies.' : '.') + '</div>';
+    var age = isISODate(d.updated) ? daysBetween(d.updated, today) : null;
+    list.innerHTML = html + '<div class="note">' + (age != null && age > 10 ? '<strong>This list is ' + age + ' days old, so newer dates are missing.</strong> ' : '')
+      + 'Dates companies have given NSE for the board meeting that approves their results, as of ' + (fmtDay(d.updated) || 'an unknown date')
+      + '. Updated every Saturday. Companies announce these a few weeks ahead, so one that isn\'t listed may not have set a date yet, and dates can change. Analyst estimates aren\'t shown because there is no free, reliable source for them.</div>';
+  });
 }
 
 // ---------- HEATMAP ----------
@@ -707,24 +737,43 @@ function renderHeatmap() {
 }
 
 // ---------- NEWS ----------
-
+// Links to searches and official filings, not stored headlines: those went out of date while
+// still looking current, and the free headline feeds don't allow use on a public site.
+var NEWS_TOPICS = [
+  { l: 'RBI policy', q: 'RBI monetary policy repo rate', o: ['RBI press releases', 'https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx'] },
+  { l: 'Inflation', q: 'India CPI inflation', o: ['MoSPI', 'https://www.mospi.gov.in/'] },
+  { l: 'Nifty and Sensex', q: 'Nifty Sensex market today' },
+  { l: 'FII and DII flows', q: 'FII DII flows', o: ['NSE data', 'https://www.nseindia.com/reports/fii-dii'] },
+  { l: 'Rupee', q: 'rupee dollar' },
+  { l: 'Crude oil', q: 'Brent crude oil price' }
+];
+var NEWS_DEFAULT = ['RELIANCE.NS', 'HDFCBANK.NS', 'ICICIBANK.NS', 'TCS.NS', 'INFY.NS', 'SBIN.NS', 'BHARTIARTL.NS', 'ITC.NS'];
+function newsRow(title, sub, links) {
+  return '<div class="news-item"><div class="news-title"><strong>' + escapeHTML(title) + '</strong>' + (sub ? ' <span class="news-src">' + escapeHTML(sub) + '</span>' : '') + '</div><div class="news-links">'
+    + links.map(function (l) { return '<a href="' + escapeHTML(l.url) + '" target="_blank" rel="noopener">' + escapeHTML(l.t) + '</a>'; }).join('') + '</div></div>';
+}
+function directoryName(sym) {
+  for (var i = 0; i < SYMBOL_DIRECTORY.length; i++) if (SYMBOL_DIRECTORY[i].sym === sym) return SYMBOL_DIRECTORY[i].name;
+  return null;
+}
 function loadNews() {
-  var sym = ($('news-sym').value || '').toUpperCase().trim();
-  var sent = $('news-sent').value;
-  var items = NEWS_DATA.filter(function (n) {
-    if (sym && n.sym !== sym && n.title.toUpperCase().indexOf(sym) === -1) return false;
-    if (sent !== 'all' && n.sentiment !== sent) return false;
-    return true;
-  });
-  var html = '';
-  for (var i = 0; i < items.length; i++) {
-    var n = items[i];
-    var sc = n.sentiment === 'pos' ? 'up' : n.sentiment === 'neg' ? 'dn' : 'neu';
-    var sl = n.sentiment === 'pos' ? 'Positive' : n.sentiment === 'neg' ? 'Negative' : 'Neutral';
-    var bdgClass = n.sentiment === 'pos' ? 'bs' : n.sentiment === 'neg' ? 'bco' : 'be';
-    html += '<div class="news-item"><div class="news-src">' + n.src + ' . ' + n.time + ' . <span class="bdg ' + bdgClass + '">' + n.sym + '</span></div><div class="news-title">' + n.title + '</div><div class="news-sentiment ' + sc + '">' + sl + ' sentiment</div></div>';
+  var typed = $('news-sym').value.trim(), html = '';
+  function stock(s) { var n = directoryName(s); return newsRow(n || shortSym(s), n ? shortSym(s) : '', stockNewsLinks(s, n)); }
+  if (typed) {
+    var up = typed.toUpperCase(), hits = SYMBOL_DIRECTORY.filter(function (d) { return shortSym(d.sym) === up || d.sym === up; });
+    if (!hits.length) hits = SYMBOL_DIRECTORY.filter(function (d) { return d.name.toUpperCase().indexOf(up) >= 0 || d.sym.indexOf(up) === 0; }).slice(0, 6);
+    html = '<div class="ict">Results for ' + escapeHTML(typed) + '</div>'
+      + (hits.length ? hits.map(function (d) { return stock(d.sym); }).join('')
+        : newsRow(typed, '', /\s/.test(typed) || !normSymbol(typed) ? [{ t: 'News', url: newsSearchURL(typed) }] : stockNewsLinks(up, null)));
+  } else {
+    var mine = [];
+    port.filter(function (p) { return p.typ === 'stock'; }).map(function (p) { return p.sym; }).concat(watch).forEach(function (s) { if (mine.indexOf(s) < 0) mine.push(s); });
+    html = '<div class="ict">' + (mine.length ? 'Your holdings and watchlist' : 'Large companies') + '</div>' + (mine.length ? mine.slice(0, 15) : NEWS_DEFAULT).map(stock).join('')
+      + '<div class="ict" style="margin-top:14px">Market and economy</div>' + NEWS_TOPICS.map(function (t) {
+        return newsRow(t.l, '', [{ t: 'News', url: newsSearchURL(t.q) }].concat(t.o ? [{ t: t.o[0], url: t.o[1] }] : []));
+      }).join('');
   }
-  $('news-list').innerHTML = html;
+  $('news-list').innerHTML = html + '<div class="note">Each link opens the latest coverage in a new tab: Google News for the past seven days, the company\'s own filings on NSE, and its results and reports on Screener. Headlines aren\'t copied here, so nothing on this page can go out of date.</div>';
 }
 
 // ---------- ALERTS ----------
@@ -2024,7 +2073,7 @@ function doAI_Earn() {
   askAI('earn-ai', function () {
     var list = $('earn-list').innerText;
     if (!list) return null;
-    return 'Upcoming India corporate earnings:\n' + list + '\n\nIn under 100 words, which of these results are most worth watching and why?';
+    return 'Upcoming results dates of Indian companies, as notified to NSE:\n' + list + '\n\nIn under 100 words, which of these results are most worth watching and why?';
   });
 }
 function doAI_HM() {
@@ -2110,7 +2159,7 @@ function clock() {
 
 document.addEventListener('DOMContentLoaded', function () {
   var tabs = document.querySelectorAll('.tab');
-  for (var ti = 0; ti < tabs.length; ti++) { tabs[ti].addEventListener('click', function () { sw(this.getAttribute('data-tab')); }); }
+  for (var ti = 0; ti < tabs.length; ti++) { tabs[ti].addEventListener('click', function () { var t = this.getAttribute('data-tab'); if (t === 'news') loadNews(); sw(t); }); }
 
   $('live-mode-toggle').addEventListener('change', function () {
     LIVE_MODE = this.checked; updateStatusBar();
@@ -2130,11 +2179,14 @@ document.addEventListener('DOMContentLoaded', function () {
   $('opt-ai-btn').addEventListener('click', doAI_Opt);
   $('mac-ai-btn').addEventListener('click', doAI_Mac);
   $('earn-refresh-btn').addEventListener('click', renderEarnings);
+  $('earn-filter').addEventListener('change', renderEarnings);
+  $('earn-q').addEventListener('input', renderEarnings);
   $('earn-ai-btn').addEventListener('click', doAI_Earn);
   $('hm-update-btn').addEventListener('click', buildHeatmap);
   $('hm-view').addEventListener('change', buildHeatmap);
   $('hm-ai-btn').addEventListener('click', doAI_HM);
   $('news-load-btn').addEventListener('click', loadNews);
+  $('news-sym').addEventListener('keydown', function (e) { if (e.key === 'Enter') loadNews(); });
   $('al-add-btn').addEventListener('click', addAlert);
   $('al-cond').addEventListener('change', onAlertCondChange);
   $('bt-run-btn').addEventListener('click', doBacktest);
@@ -2174,13 +2226,13 @@ document.addEventListener('DOMContentLoaded', function () {
   buildTicker();
   initMacro();
   renderEarnings();
-  loadNews();
   txns = loadTxns();
   watch = loadWatch();
   alerts = loadStored(STORE_KEYS.alerts, sanitizeAlerts);
   renderAlerts();
   $('p-date').value = istDateStamp(); $('p-date').max = istDateStamp();
   rebuildPort();
+  loadNews();
   renderP();
   if (port.length) refreshP();
   doSc();

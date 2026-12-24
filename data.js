@@ -120,30 +120,31 @@ var TICKER_SEED = [
 // RBI policy rates - the one place to update after each MPC meeting. app.js uses repo
 // as the risk-free rate (options, backtest Sharpe) and shows all three on the Macro tab.
 // SDF and MSF sit 25bp either side of repo (the RBI's policy corridor).
-var RBI_POLICY = { repo: 6.00, sdf: 5.75, msf: 6.25, asOf: '4 Dec 2026', change: '+50bp at the 4 Dec 2026 MPC' };
+var RBI_POLICY = { repo: 6.00, sdf: 5.75, msf: 6.25, asOf: '4 Dec 2026', change: '+50bp at the 4 Dec 2026 MPC', stance: 'Calibrated tightening', next: '3-5 Feb 2027' };
 
+// Typed in from the official releases; there is no free live feed for them. After updating a
+// figure, update its date here and MACRO_CHECKED: the Macro tab warns once that is 45 days old.
+// Sources: CPI, GDP, unemployment (MoSPI), WPI (DPIIT), reserves (RBI weekly supplement).
+var MACRO_CHECKED = '2026-12-24';
 var MACRO_DATA = [
-  { l: 'RBI repo rate', v: RBI_POLICY.repo.toFixed(2) + '%', s: RBI_POLICY.change + ' - periodic release', c: 'dn' },
-  { l: 'CPI inflation YoY', v: '3.16%', s: 'As of latest release - within RBI 2-6% band', c: 'up' },
-  { l: 'India GDP growth', v: '7.4%', s: 'Q4 FY26 - periodic release', c: 'up' },
-  { l: 'Unemployment', v: '7.0%', s: 'PLFS estimate - periodic release', c: 'neu' },
-  { l: '10Y G-Sec yield', v: '7.38%', s: 'Close on 4 Dec 2026, after the MPC decision - not live', c: 'neu' },
-  { l: 'INR per USD', v: '86.42', s: 'Simulated fallback', c: 'dn', ySym: 'INR=X' },
-  { l: 'India VIX', v: '12.8', s: 'Simulated fallback', c: 'up', ySym: '^INDIAVIX' },
-  { l: 'WPI inflation', v: '2.05%', s: 'Wholesale prices - periodic release', c: 'up' },
-  { l: 'Forex reserves', v: 'USD 645B', s: 'RBI weekly statistical supplement', c: 'up' }
+  { l: 'RBI repo rate', v: RBI_POLICY.repo.toFixed(2) + '%', s: RBI_POLICY.change, c: 'dn' },
+  { l: 'CPI inflation YoY', v: '6.17%', s: 'Nov 2026, provisional - above the RBI\'s 2-6% band', c: 'dn' },
+  { l: 'India GDP growth', v: '7.9%', s: 'Q2 FY27 (Jul-Sep 2026), real', c: 'up' },
+  { l: 'Unemployment', v: '4.7%', s: 'Nov 2026, age 15 and over (PLFS)', c: 'neu' },
+  { l: '10Y G-Sec yield', v: '7.27%', s: 'Close on 23 Dec 2026 - not live', c: 'neu' },
+  { l: 'INR per USD', v: '--', s: 'Loading the live price', c: 'neu', ySym: 'INR=X' },
+  { l: 'India VIX', v: '--', s: 'Loading the live price', c: 'neu', ySym: '^INDIAVIX' },
+  { l: 'WPI inflation', v: '11.92%', s: 'Nov 2026, provisional', c: 'dn' },
+  { l: 'Forex reserves', v: 'USD 702.0B', s: 'Week ended 11 Dec 2026', c: 'neu' }
 ];
-
-var EARNINGS_DATA = [
-  { sym: 'RELIANCE', name: 'Reliance Industries', date: 'Jul 18', day: 'Sat', epsEst: 24.5, epsPrev: 21.2, revEst: 'Rs 2,45,000 Cr', beat: null },
-  { sym: 'TCS', name: 'Tata Consultancy', date: 'Jul 10', day: 'Fri', epsEst: 33.2, epsPrev: 30.8, revEst: 'Rs 64,500 Cr', beat: true },
-  { sym: 'HDFCBANK', name: 'HDFC Bank', date: 'Jul 19', day: 'Sun', epsEst: 22.8, epsPrev: 21.1, revEst: 'Rs 76,200 Cr', beat: null },
-  { sym: 'INFY', name: 'Infosys', date: 'Jul 16', day: 'Thu', epsEst: 16.4, epsPrev: 15.7, revEst: 'Rs 41,200 Cr', beat: true },
-  { sym: 'ICICIBANK', name: 'ICICI Bank', date: 'Jul 22', day: 'Wed', epsEst: 14.2, epsPrev: 12.9, revEst: 'Rs 46,500 Cr', beat: null },
-  { sym: 'BHARTIARTL', name: 'Bharti Airtel', date: 'Jul 30', day: 'Thu', epsEst: 18.6, epsPrev: 14.2, revEst: 'Rs 47,800 Cr', beat: true },
-  { sym: 'ITC', name: 'ITC Ltd', date: 'Jul 25', day: 'Sat', epsEst: 4.2, epsPrev: 4.5, revEst: 'Rs 18,400 Cr', beat: false },
-  { sym: 'SBIN', name: 'State Bank of India', date: 'Aug 5', day: 'Wed', epsEst: 21.5, epsPrev: 18.9, revEst: 'Rs 1,28,000 Cr', beat: null }
-];
+// Macro chart. CPI: all-India combined, year on year, base 2024=100 (the series starts in
+// January 2026), from MoSPI's November 2026 release; null = not published yet. Repo: rate in
+// force at the end of each month (5.25% until the 7 Oct 2026 MPC).
+var MACRO_HISTORY = {
+  months: ['Jan 26', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec 26'],
+  cpi: [2.74, 3.21, 3.40, 3.48, 3.93, 4.38, 4.45, 4.83, 5.54, 6.09, 6.17, null],
+  repo: [5.25, 5.25, 5.25, 5.25, 5.25, 5.25, 5.25, 5.25, 5.25, 5.50, 5.50, 6.00]
+};
 
 var HEATMAP_DATA = {
   sector: [
@@ -175,21 +176,6 @@ var HEATMAP_DATA = {
     { s: 'KOSPI', n: 'S.Korea', chg: 0.68 }, { s: 'BVSP', n: 'Brazil', chg: -0.88 }, { s: 'AXJO', n: 'Australia', chg: 0.27 }
   ]
 };
-
-var NEWS_DATA = [
-  { sym: 'RELIANCE', src: 'Economic Times', title: 'Reliance Jio adds 4M subscribers in May as tariff hikes settle, ARPU improves sequentially', sentiment: 'pos', time: '2h ago' },
-  { sym: 'RBI', src: 'Mint', title: 'RBI holds repo rate at 5.50%, signals data-dependent stance amid stable inflation outlook', sentiment: 'neu', time: '3h ago' },
-  { sym: 'TCS', src: 'Bloomberg', title: 'TCS wins multi-year cloud transformation deal with European banking client', sentiment: 'pos', time: '4h ago' },
-  { sym: 'INR', src: 'Economic Times', title: 'Rupee slips to near record low against dollar as crude prices firm up', sentiment: 'neg', time: '5h ago' },
-  { sym: 'FII', src: 'Moneycontrol', title: 'FIIs continue selling in cash markets for third straight session, DIIs absorb the supply', sentiment: 'neg', time: '6h ago' },
-  { sym: 'HDFCBANK', src: 'BusinessLine', title: 'HDFC Bank Q4 loan growth picks up as deposit mobilisation improves', sentiment: 'pos', time: '7h ago' },
-  { sym: 'AUTO', src: 'Economic Times', title: 'Auto sector retail sales rise 8% YoY in May on rural demand recovery', sentiment: 'pos', time: '8h ago' },
-  { sym: 'ITC', src: 'Mint', title: 'ITC cigarette volumes flat amid elevated taxation, FMCG margins improve steadily', sentiment: 'neu', time: '9h ago' },
-  { sym: 'INFY', src: 'Reuters', title: 'Infosys raises FY27 revenue guidance on strong deal pipeline in BFSI', sentiment: 'pos', time: '10h ago' },
-  { sym: 'CRUDE', src: 'Economic Times', title: 'Brent crude rises above 74 dollars on supply concerns, raises CAD worries', sentiment: 'neg', time: '11h ago' },
-  { sym: 'SBIN', src: 'Moneycontrol', title: 'SBI asset quality improves further as gross NPA ratio falls to multi-year low', sentiment: 'pos', time: '12h ago' },
-  { sym: 'NIFTY', src: 'BusinessLine', title: 'NIFTY hovers near record highs, market breadth turns positive led by banks and auto', sentiment: 'pos', time: '13h ago' }
-];
 
 // ---------- SEARCH DIRECTORY ----------
 // Used to power the stock-search autocomplete across the terminal. Covers far more
@@ -253,5 +239,5 @@ var SYMBOL_DIRECTORY = (function () {
 })();
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { INSTRUMENTS: INSTRUMENTS, getSeededHistory: getSeededHistory, getSeededQuote: getSeededQuote, TICKER_SEED: TICKER_SEED, MACRO_DATA: MACRO_DATA, EARNINGS_DATA: EARNINGS_DATA, HEATMAP_DATA: HEATMAP_DATA, NEWS_DATA: NEWS_DATA, SYMBOL_DIRECTORY: SYMBOL_DIRECTORY };
+  module.exports = { INSTRUMENTS: INSTRUMENTS, getSeededHistory: getSeededHistory, getSeededQuote: getSeededQuote, TICKER_SEED: TICKER_SEED, MACRO_DATA: MACRO_DATA, HEATMAP_DATA: HEATMAP_DATA, MACRO_HISTORY: MACRO_HISTORY, MACRO_CHECKED: MACRO_CHECKED, RBI_POLICY: RBI_POLICY, SYMBOL_DIRECTORY: SYMBOL_DIRECTORY };
 }

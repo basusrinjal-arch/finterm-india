@@ -2,7 +2,7 @@
 
 A live financial terminal for Indian equity markets, built from scratch with vanilla HTML, CSS, and JavaScript — no frameworks, no build step. Anyone can open the page and search any NSE/BSE-listed symbol for live quotes, technical analysis, a statistical price forecast, an options chain, and more.
 
-**[Live demo →](#deploying)** (add your GitHub Pages URL here once deployed — see below)
+**[Live demo →](https://basusrinjal-arch.github.io/finterm-india/)**
 
 ## Features
 
@@ -10,10 +10,10 @@ A live financial terminal for Indian equity markets, built from scratch with van
 - **Technical** — SMA 20/50, EMA 12/26, Bollinger Bands, RSI 14, MACD, ATR, computed client-side from price history
 - **Forecast** — a statistical price projection: fits drift and volatility from a year of daily returns, then projects a lognormal (geometric Brownian motion) median path with 68%/90% confidence cones out to your chosen horizon. Clearly labeled as a quantitative projection, not a prediction.
 - **Options** — Black-Scholes options pricer for NIFTY and BANKNIFTY with live Greeks (Delta, Gamma, Theta, Vega), using the RBI repo rate as the risk-free rate and NSE-style strike spacing
-- **Macro** — RBI repo rate, CPI, GDP, FII/DII flows, G-Sec yields, INR/USD, India VIX
-- **Earnings** — upcoming quarterly results calendar with EPS estimates
+- **Macro** — INR/USD and India VIX live; RBI repo rate and corridor, CPI, WPI, GDP, unemployment, forex reserves and the 10-year yield from the official releases, each with the period it covers; CPI against the repo rate by month; and the latest FII/DII cash flows from NSE, with their date
+- **Earnings** — upcoming results dates that companies have notified to NSE, with a NIFTY 50 filter and search. No analyst estimates, as there is no free reliable source for them
 - **Heatmap** — live day changes for sector, NIFTY 50, Indian indices, and global market views (any tile whose live price can't be loaded shows an example value marked "sample")
-- **News** — curated headlines with sentiment tagging
+- **News** — links to the latest coverage, NSE filings and results for your holdings and watchlist, or any company or topic you type. Headlines aren't stored, so none can go out of date
 - **Alerts** — price alerts checked against live quotes (every 30s while NSE is open, every 10 min when closed), plus indicator alerts: RSI 14 above or below a level, price crossing its N-day moving average, and volume above a multiple of its 20-day average. Crossing alerts arm only once the condition is false, so they fire on the cross, not on the first check. Saved in the browser, with a browser notification when one triggers. Alerts never trigger on simulated prices.
 - **Backtest** — SMA crossover, RSI, Bollinger bounce, MACD crossover, and buy & hold strategies with Sharpe ratio and max drawdown. Signals fill at the next session's open (no same-bar look-ahead), costs are charged per side (default 15 bp, editable), prices are dividend-adjusted, Sharpe is in excess of the RBI repo rate, and the buy-and-hold comparison pays the same costs. The Nifty 50 is drawn on the same chart. Trades export to CSV.
 - **Walk-forward test** — picks each strategy's settings on a year of data, trades them on the next six months it hasn't seen, then rolls forward. Its result is shown next to the best settings chosen with hindsight, the default settings, buy and hold, and the Nifty 50, so you can see how much of a backtest's return came from tuning.
@@ -48,7 +48,9 @@ Robustness built into the data layer (`app.js`, top of file):
 - after 4 failures in a row, live calls pause for 60 seconds and the status bar says so, instead of hammering a rate-limited proxy;
 - the ticker and alert checks slow down when NSE is closed, and a new ticker round never starts while the previous one is still running.
 
-RBI policy rates live in one place, `RBI_POLICY` in `data.js`. Update it after each MPC meeting: options pricing, backtest Sharpe ratios and the Macro tab all read from it.
+RBI policy rates live in one place, `RBI_POLICY` in `data.js`. Update it after each MPC meeting: options pricing, backtest Sharpe ratios and the Macro tab all read from it. The other official figures are next to it in `MACRO_DATA` and `MACRO_HISTORY`; update them and `MACRO_CHECKED` after each monthly CPI release. The Macro tab warns visitors once `MACRO_CHECKED` is 45 days old.
+
+Results dates and FII/DII flows are in `data/market.json`, rebuilt by the same Saturday workflow as the fund, ETF and G-Sec lists. To refresh it by hand: `powershell -ExecutionPolicy Bypass -File tools\update-market-data.ps1`.
 
 There's still a **Live mode** toggle in the top right (on by default) if you want to force pure simulated mode for demos or offline use.
 
@@ -154,7 +156,9 @@ finterm-india/
 ├── index.html              # markup for all 14 tabs
 ├── style.css                # dark theme with saffron accent
 ├── lib.js                   # pure, tested logic: indicators, Black-Scholes, backtests, portfolio maths, planner, cache, validation
-├── data.js                  # seeded/fallback market data, RBI policy rates, symbol search directory
+├── data.js                  # seeded/fallback market data, RBI policy rates, macro figures, symbol search directory
+├── data/                    # lists rebuilt every Saturday: funds, ETFs and G-Secs, results dates and FII/DII flows
+├── tools/                   # the scripts that rebuild them
 ├── app.js                   # data layer (live+fallback), UI, forecast model, charts
 ├── api/claude.js             # Vercel serverless proxy for the Ask AI buttons (separate deploy)
 ├── tests/run.js              # test suite (Node or browser via tests/index.html)
