@@ -3,6 +3,7 @@ name: Refresh fund, ETF and G-Sec lists
 # Every Saturday at 06:00 IST (00:30 UTC), after Friday's NSE close:
 #   data/exchange.json  ETFs, G-Secs, SDLs, T-bills and SGBs with their NSE closes (from NSE)
 #   data/funds.json     active mutual fund schemes (AMFI, via mfapi.in)
+#   data/isin.json      fund ISINs, for importing statements (same source)
 #   data/market.json    upcoming results dates and FII/DII flows (from NSE)
 # If any changed, they are committed to main and the site is tested and deployed.
 # To run it now: Actions tab > "Refresh fund, ETF and G-Sec lists" > Run workflow.
@@ -53,14 +54,14 @@ jobs:
         id: commit
         shell: bash
         run: |
-          if git diff --quiet -- data/exchange.json data/funds.json data/market.json; then
+          if git diff --quiet -- data/exchange.json data/funds.json data/isin.json data/market.json; then
             echo "Nothing changed."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add data/exchange.json data/funds.json data/market.json
+          git add data/exchange.json data/funds.json data/isin.json data/market.json
           git commit -m "Refresh fund, ETF and G-Sec lists"
           git push origin HEAD:main
           echo "changed=true" >> "$GITHUB_OUTPUT"

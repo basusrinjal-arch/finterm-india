@@ -72,8 +72,9 @@
     <!-- TECHNICAL -->
     <div class="scr" id="scr-t">
       <div class="r">
-        <input id="t-sym" value="RELIANCE.NS" list="stock-list"/>
+        <input id="t-sym" style="min-width:140px" aria-label="Symbol" value="RELIANCE.NS" list="stock-list"/>
         <select id="t-per"><option value="3mo">3M</option><option value="6mo" selected>6M</option><option value="1y">1Y</option></select>
+        <select id="t-style" aria-label="Chart style"><option value="candle" selected>Candles</option><option value="line">Line</option></select>
         <button class="btn p" id="t-load-btn"><i class="ti ti-chart-candle" aria-hidden="true"></i> Load</button>
       </div>
       <div class="chips">
@@ -88,7 +89,8 @@
       <div class="load" id="t-load" style="display:none">Loading indicator data...</div>
       <div class="err" id="t-err" style="display:none"></div>
       <div id="t-main" style="display:none">
-        <div class="cw" style="height:210px"><canvas id="t-c" role="img" aria-label="Technical chart with overlays">Technical chart</canvas></div>
+        <div class="cw" style="height:290px;margin-bottom:4px"><canvas id="t-c" role="img" aria-label="Price chart with overlays">Price chart</canvas></div>
+        <div class="ks" id="t-note" style="color:#8892a4;margin-bottom:8px"></div>
         <div class="cw" id="t-sw" style="height:120px;display:none"><canvas id="t-sub" role="img" aria-label="Sub indicator">Sub indicator</canvas></div>
         <div class="ig">
           <div class="ic"><div class="ict">Indicator values</div><div id="t-iv"></div></div>
@@ -256,6 +258,10 @@
           <div class="kc"><div class="kl">vs buy and hold</div><div class="kv" id="bt-bh">--</div></div>
         </div>
         <div class="cw" style="height:200px"><canvas id="bt-c" role="img" aria-label="Backtest equity curve">Equity curve</canvas></div>
+        <div class="ic" style="margin-bottom:8px"><div class="ict">Fall from the highest point so far</div>
+          <div class="cw" style="height:130px;margin-bottom:4px"><canvas id="bt-ddc" role="img" aria-label="Drawdown of the strategy and of buy and hold over time">Drawdown chart</canvas></div>
+          <div class="ks" id="bt-dd-note" style="color:#8892a4"></div>
+        </div>
         <div class="note" id="bt-note" style="margin-bottom:8px"></div>
         <div class="r"><button class="btn" id="bt-csv-btn"><i class="ti ti-download" aria-hidden="true"></i> Export trades CSV</button></div>
         <button class="xbtn" id="bt-ai-btn">Ask AI to interpret these backtest results</button>
@@ -291,6 +297,32 @@
         <button class="btn" id="p-refresh-btn"><i class="ti ti-refresh" aria-hidden="true"></i> Refresh</button>
       </div>
       <div class="note" id="p-msg" style="display:none;margin-bottom:8px"></div>
+      <details class="ic" id="p-imp" style="margin-bottom:9px">
+        <summary class="ict" style="cursor:pointer">Import trades from a file</summary>
+        <div class="r" style="margin:6px 0">
+          <label class="fl">Broker trades (CSV) or fund statement (PDF)<input id="p-imp-file" type="file" accept=".csv,.txt,.pdf,text/csv,application/pdf"/></label>
+          <label class="fl">PDF password, if it has one<input id="p-imp-pass" type="password" autocomplete="off"/></label>
+          <button class="btn p" id="p-imp-btn"><i class="ti ti-file-import" aria-hidden="true"></i> Read the file</button>
+        </div>
+        <div class="ks" style="color:#8892a4">For shares and ETFs, download the tradebook from your broker as CSV. For mutual funds, ask <a href="https://www.camsonline.com/Investors/Statements/Consolidated-Account-Statement" target="_blank" rel="noopener noreferrer">CAMS</a> for the detailed Consolidated Account Statement, from the date of your first purchase. The file and its password are read inside this browser and are not sent anywhere.</div>
+        <div class="load" id="p-imp-load" style="display:none"></div>
+        <div class="err" id="p-imp-err" style="display:none"></div>
+        <div id="p-imp-out" style="display:none">
+          <div class="note" id="p-imp-sum" style="white-space:pre-line"></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Holding</th><th>Type</th><th>Buys</th><th>Sales</th><th>From</th><th>To</th></tr></thead><tbody id="p-imp-body"></tbody></table></div>
+          <div class="r" style="margin-top:8px"><button class="btn p" id="p-imp-add">Add these trades</button><button class="btn" id="p-imp-cancel">Cancel</button></div>
+        </div>
+      </details>
+      <details class="ic" id="p-sip" style="margin-bottom:9px">
+        <summary class="ict" style="cursor:pointer">Add a monthly SIP in one go</summary>
+        <div class="r" style="margin:6px 0">
+          <label class="fl">Amount a month, Rs<input id="p-sip-amt" type="number" min="1" step="any" placeholder="5000"/></label>
+          <label class="fl">First instalment<input id="p-sip-from" type="date"/></label>
+          <label class="fl">Last (blank = still running)<input id="p-sip-to" type="date"/></label>
+          <button class="btn p" id="p-sip-btn"><i class="ti ti-calendar-plus" aria-hidden="true"></i> Work out the purchases</button>
+        </div>
+        <div class="ks" style="color:#8892a4">First pick the fund, ETF or stock in the box above. Each instalment becomes one purchase at that day's NAV or closing price; if the market was shut, the next open day is used.</div>
+      </details>
       <div class="kg">
         <div class="kc"><div class="kl">Total value</div><div class="kv" id="p-tv">Rs 0</div></div>
         <div class="kc"><div class="kl">Unrealised P&amp;L</div><div class="kv" id="p-pnl">--</div><div class="ks" id="p-pnlp">--</div></div>
@@ -303,7 +335,7 @@
         <div class="kc"><div class="kl">Invested in holdings</div><div class="kv" id="p-inv">--</div></div>
       </div>
       <div class="tbl-wrap">
-        <table class="tbl">
+        <table class="tbl hold">
           <thead><tr><th>Holding</th><th>Type</th><th>Qty</th><th>Avg cost</th><th>Price</th><th>Value</th><th>P&L</th><th>P&L%</th><th></th></tr></thead>
           <tbody id="p-body"></tbody>
         </table>
@@ -312,15 +344,79 @@
         <summary class="ict" id="p-tx-sum" style="cursor:pointer">Transactions</summary>
         <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Side</th><th>Holding</th><th>Qty</th><th>Price</th><th>Value</th><th></th></tr></thead><tbody id="p-tx-body"></tbody></table></div>
       </details>
+      <div class="ic" id="p-ac" style="display:none;margin-top:9px"><div class="ict">By asset class</div>
+        <div class="ac-bar" id="p-ac-bar" role="img" aria-label="Portfolio split by asset class"></div>
+        <div id="p-ac-rows"></div>
+        <div class="ks" id="p-ac-note" style="color:#8892a4"></div>
+        <details id="p-rb" style="margin-top:8px"><summary class="ict" style="cursor:pointer">Rebalance to a target mix</summary>
+          <div class="r" id="p-rb-in" style="margin:6px 0"></div>
+          <div class="note" id="p-rb-msg" style="margin-bottom:6px"></div>
+          <div class="tbl-wrap" id="p-rb-out" style="display:none"><table class="tbl"><thead><tr><th>Class</th><th>Now</th><th>Target</th><th>To match it exactly</th><th id="p-rb-h">Using only new money</th></tr></thead><tbody id="p-rb-body"></tbody></table></div>
+        </details>
+      </div>
       <div id="p-cw" style="display:none;margin-top:9px"><div class="cw" style="height:160px"><canvas id="p-d" role="img" aria-label="Portfolio allocation donut">Allocation</canvas></div></div>
       <div class="r" style="margin-top:9px">
         <button class="btn" id="p-growth-btn" title="Your portfolio's value since your first purchase, next to the same money in the Nifty 50"><i class="ti ti-chart-line" aria-hidden="true"></i> Growth vs Nifty 50</button>
         <button class="btn" id="p-risk-btn"><i class="ti ti-chart-dots" aria-hidden="true"></i> Risk &amp; allocation</button>
         <button class="btn" id="p-stress-btn" title="What today's holdings would have lost in past Indian sell-offs"><i class="ti ti-trending-down" aria-hidden="true"></i> Stress test</button>
+        <button class="btn" id="p-tax-btn" title="Realised gains by financial year, and what is short or long term today"><i class="ti ti-receipt-tax" aria-hidden="true"></i> Tax view</button>
+        <button class="btn" id="p-inc-btn" title="Dividends and bond interest from your holdings, by financial year"><i class="ti ti-coins" aria-hidden="true"></i> Income</button>
+        <button class="btn" id="p-fvi-btn" title="Each fund you hold against an index fund of the same kind"><i class="ti ti-scale" aria-hidden="true"></i> Funds vs index</button>
+        <button class="btn" id="p-bond-btn" title="Yield to maturity and interest-rate risk of G-Secs, state loans and T-bills"><i class="ti ti-building-bank" aria-hidden="true"></i> Bond yields</button>
         <button class="btn" id="p-csv-btn"><i class="ti ti-download" aria-hidden="true"></i> Export CSV</button>
         <button class="btn" id="p-backup-btn" title="Save your transactions, alerts and watchlist to a file"><i class="ti ti-database-export" aria-hidden="true"></i> Back up</button>
         <button class="btn" id="p-restore-btn" title="Load a backup file, replacing what is saved in this browser"><i class="ti ti-database-import" aria-hidden="true"></i> Restore</button>
         <input type="file" id="p-restore-file" accept=".json,application/json" style="display:none" aria-label="Backup file"/>
+      </div>
+      <div class="err" id="p-tax-err" style="display:none"></div>
+      <div id="p-tax" style="display:none">
+        <div class="ic"><div class="ict">Capital gains</div>
+          <div class="r" style="margin:4px 0 8px"><label class="fl" style="max-width:190px">Financial year of sale<select id="p-tax-fy"></select></label></div>
+          <div class="kg">
+            <div class="kc"><div class="kl">Equity, short term</div><div class="kv" id="p-tax-s">--</div><div class="ks" id="p-tax-sn"></div></div>
+            <div class="kc"><div class="kl">Equity, long term</div><div class="kv" id="p-tax-l">--</div><div class="ks" id="p-tax-ln"></div></div>
+            <div class="kc"><div class="kl">Other, long term</div><div class="kv" id="p-tax-o">--</div><div class="ks" id="p-tax-on"></div></div>
+            <div class="kc"><div class="kl">Added to your income</div><div class="kv" id="p-tax-i">--</div><div class="ks">taxed at your slab rate</div></div>
+          </div>
+          <div class="note" id="p-tax-est"></div>
+          <div class="tbl-wrap" style="margin-top:8px"><table class="tbl"><thead><tr><th>Sold</th><th>Holding</th><th>Qty</th><th>Bought</th><th>Gain</th><th>Taxed as</th></tr></thead><tbody id="p-tax-body"></tbody></table></div>
+        </div>
+        <div class="ic" style="margin-top:9px"><div class="ict">If you sold everything today</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Holding</th><th>Short-term gain</th><th>Long-term gain</th><th>Next units turn long term</th></tr></thead><tbody id="p-tax-open"></tbody></table></div>
+        </div>
+        <div class="note" id="p-tax-note"></div>
+      </div>
+      <div class="load" id="p-fvi-load" style="display:none"></div>
+      <div class="err" id="p-fvi-err" style="display:none"></div>
+      <div id="p-fvi" style="display:none">
+        <div class="ic"><div class="ict">Your funds against an index fund</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Fund</th><th>Index</th><th>1 year</th><th>3 years, a year</th><th>5 years, a year</th><th>One-year periods it led</th></tr></thead><tbody id="p-fvi-body"></tbody></table></div>
+        </div>
+        <div class="note" id="p-fvi-note"></div>
+      </div>
+      <div class="err" id="p-bond-err" style="display:none"></div>
+      <div id="p-bond" style="display:none;margin-top:9px">
+        <div class="ic" id="p-bond-mine"><div class="ict">Your bonds</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Bond</th><th>Matures</th><th>NSE price</th><th>Built-up interest</th><th>Yield to maturity</th><th>Duration</th><th>If yields rise 1 point</th></tr></thead><tbody id="p-bond-body"></tbody></table></div>
+        </div>
+        <div class="ic" style="margin-top:9px"><div class="ict">Yields by maturity</div>
+          <div class="cw" style="height:220px;margin-bottom:4px"><canvas id="p-bond-c" role="img" aria-label="Yield to maturity of traded G-Secs, state loans and T-bills by years to maturity">Bond yields</canvas></div>
+        </div>
+        <div class="note" id="p-bond-note"></div>
+      </div>
+      <div class="load" id="p-inc-load" style="display:none"></div>
+      <div class="err" id="p-inc-err" style="display:none"></div>
+      <div id="p-inc" style="display:none">
+        <div class="kg3">
+          <div class="kc"><div class="kl" id="p-inc-k0">This year so far</div><div class="kv" id="p-inc-v0">--</div></div>
+          <div class="kc"><div class="kl" id="p-inc-k1">Last year</div><div class="kv" id="p-inc-v1">--</div></div>
+          <div class="kc"><div class="kl">Bond interest, next 12 months</div><div class="kv" id="p-inc-v2">--</div></div>
+        </div>
+        <div class="ic"><div class="ict">Dividends and interest by financial year</div>
+          <div class="cw" style="height:170px"><canvas id="p-inc-c" role="img" aria-label="Dividends and interest received by financial year">Income by year</canvas></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Holding</th><th>This year</th><th>Last year</th><th>Since purchase</th><th>Past 12 months, % of cost</th><th>Latest</th></tr></thead><tbody id="p-inc-body"></tbody></table></div>
+        </div>
+        <div class="note" id="p-inc-note"></div>
       </div>
       <div class="load" id="p-growth-load" style="display:none"></div>
       <div class="err" id="p-growth-err" style="display:none"></div>
@@ -445,7 +541,11 @@
         </div>
         <div class="note" id="pl-goal-note" style="margin-bottom:8px"></div>
         <div class="cw" style="height:210px"><canvas id="pl-c" role="img" aria-label="Savings growth under three return assumptions against the goal">Planner chart</canvas></div>
-        <div class="ic"><div class="ict">With markets that go up and down</div><div id="pl-sim" style="font-size:12px;line-height:1.6"></div></div>
+        <div class="ic"><div class="ict">With markets that go up and down</div>
+          <div class="cw" style="height:230px;margin:4px 0 6px"><canvas id="pl-fan" role="img" aria-label="Range of savings over time in 2,000 simulated markets, against the goal">Range of outcomes</canvas></div>
+          <div id="pl-sim" style="font-size:12px;line-height:1.6"></div>
+          <div class="tbl-wrap" style="margin-top:6px"><table class="tbl"><thead><tr><th>To reach the goal in</th><th>Monthly SIP</th></tr></thead><tbody id="pl-odds"></tbody></table></div>
+        </div>
         <div class="note" id="pl-note"></div>
       </div>
     </div>

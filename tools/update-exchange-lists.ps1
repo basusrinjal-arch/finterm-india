@@ -126,9 +126,39 @@ foreach ($b in ($bhav | Sort-Object { $_.date })) {   # oldest first, so later d
     $gov[$sym] = @("$sym.NS", $nm[0], $nm[1], [math]::Round([double]$value[$sym] / 1e7, 2), $close, $b.date)
   }
 }
+# A bond nobody traded in those days keeps its last close for 90 days, so a holding doesn't lose
+# its value; the app shows the close's date.
+$kept = 0
+if (Test-Path $out) {
+  $cut = (Get-Date).AddDays(-90).ToString('yyyy-MM-dd')
+  foreach ($r in ([IO.File]::ReadAllText($out) | ConvertFrom-Json).govt) {
+    $sym = ([string]$r[0]) -replace '\.NS$', ''
+    if (-not $gov.ContainsKey($sym) -and [string]$r[5] -ge $cut) { $gov[$sym] = @([string]$r[0], [string]$r[1], [string]$r[2], 0, [double]$r[4], [string]$r[5]); $kept++ }
+  }
+}
+Write-Host "Kept from the last list, not traded since: $kept"
+
+# Maturity dates, from NSE's list of debt securities (it has no gold bonds). Without the file the
+# bonds are still listed, just without a maturity date.
+$inv = [Globalization.CultureInfo]::InvariantCulture
+$matures = 0
+try {
+  Get-NseFile 'https://nsearchives.nseindia.com/content/equities/DEBT.csv' (Join-Path $tmp 'debt.csv')
+  foreach ($line in [IO.File]::ReadLines((Join-Path $tmp 'debt.csv'))) {
+    $f = $line.Split(',')
+    if ($f.Count -lt 10 -or $f[2].Trim() -notin 'GS', 'SG', 'TB') { continue }
+    $sym = $f[0].Trim().ToUpper(); $d = [datetime]::MinValue
+    if ($gov.ContainsKey($sym) -and [datetime]::TryParseExact($f[9].Trim(), 'dd-MMM-yyyy', $inv, 'None', [ref]$d)) {
+      $gov[$sym] = $gov[$sym] + $d.ToString('yyyy-MM-dd'); $matures++
+    }
+  }
+} catch { Write-Warning "Maturity dates not loaded: $($_.Exception.Message)" }
+Write-Host "Maturity dates found: $matures"
+
 # A T-bill past its maturity date is gone.
 $today = (Get-Date).Date
 $govRows = $gov.Values | Where-Object {
+  if ($_.Count -gt 6 -and [string]$_[6] -lt $today.ToString('yyyy-MM-dd')) { return $false }
   if ($_[2] -ne 'T-Bill' -or $_[1] -notmatch 'matures (\d+) (\w+) (\d{4})') { return $true }
   [datetime]::ParseExact("$($Matches[1]) $($Matches[2]) $($Matches[3])", 'd MMM yyyy', [Globalization.CultureInfo]::InvariantCulture) -ge $today
 }
@@ -148,7 +178,7 @@ $head = [ordered]@{
   updated = $today.ToString('yyyy-MM-dd')
   source  = 'NSE ETF list and cash-market bhavcopies (nsearchives.nseindia.com)'
   days    = @($bhav | ForEach-Object { $_.date })
-  note    = 'etfs: [symbol, name, category, traded value Rs cr over those days]. govt: the same, then NSE close and its date.'
+  note    = 'etfs: [symbol, name, category, traded value Rs cr over those days]. govt: the same, then NSE close and its date, and the maturity date where NSE gives one.'
 }
 $json = ($head | ConvertTo-Json -Compress).TrimEnd('}') + ',"etfs":' + (ConvertTo-JsonRows $etfs) + ',"govt":' + (ConvertTo-JsonRows $govRows) + '}'
 [IO.File]::WriteAllText($out, $json, (New-Object Text.UTF8Encoding $false))

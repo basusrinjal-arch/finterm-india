@@ -491,6 +491,7 @@ function prepareListed(list) {
     for (var i = 0; i + 1 < words.length; i++) pairs.push(words[i] + words[i + 1]);
     var close = +r[4], item = { code: sym, name: name, cat: cat, words: words, pairs: pairs, rank: +r[3] || 0, growth: false, direct: false };
     if (close > 0 && isISODate(r[5])) { item.close = close; item.date = r[5]; }
+    if (isISODate(r[6])) item.maturity = r[6];
     return item;
   });
 }
@@ -672,6 +673,34 @@ function goalSimulation(o) {
   }
   return out.sort(function (a, b) { return a - b; });
 }
+// The same simulated markets, year by year. A SIP's outcome is (what the savings grow to) +
+// (monthly amount) x (what Rs 1 a month grows to), so each path is kept as those two parts and
+// any monthly amount can be read off it. Returns:
+//   bands   { q: [value at year 0, 1, ...] } for each q in o.qs, at o.monthly
+//   sipFor  (target, chance) -> the smallest monthly amount that reaches target in that share of paths
+function goalFan(o) {
+  var rnd = mulberry32(o.seed || 1), years = Math.round(o.years), paths = o.paths || 2000;
+  var sm = o.vol / Math.sqrt(12), mu = Math.log(1 + o.mean) / 12 - sm * sm / 2, byYear = [], ends = [];
+  for (var y = 0; y <= years; y++) byYear.push([]);
+  for (var p = 0; p < paths; p++) {
+    var a = o.existing || 0, b = 0, amt = 1;
+    byYear[0].push(a);
+    for (var m = 0; m < years * 12; m++) {
+      if (m > 0 && m % 12 === 0) amt *= 1 + (o.stepUp || 0);
+      var z = Math.sqrt(-2 * Math.log(rnd() || 1e-12)) * Math.cos(2 * Math.PI * rnd()), g = Math.exp(mu + sm * z);
+      a *= g; b = (b + amt) * g;
+      if ((m + 1) % 12 === 0) byYear[(m + 1) / 12].push(a + b * o.monthly);
+    }
+    ends.push([a, b]);
+  }
+  var bands = {};
+  byYear.forEach(function (v) { v.sort(function (x, y) { return x - y; }); });
+  (o.qs || [0.1, 0.5, 0.9]).forEach(function (q) { bands[q] = byYear.map(function (v) { return percentile(v, q); }); });
+  return { bands: bands, sipFor: function (target, chance) {
+    var need = ends.map(function (e) { return Math.max(0, (target - e[0]) / e[1]); }).sort(function (x, y) { return x - y; });
+    return need[Math.min(need.length - 1, Math.max(0, Math.ceil(chance * need.length) - 1))];
+  } };
+}
 function percentile(sorted, q) {
   if (!sorted.length) return null;
   var pos = q * (sorted.length - 1), lo = Math.floor(pos), hi = Math.ceil(pos);
@@ -738,7 +767,7 @@ function betaAgainst(asset, bench, days) {
 
 var BACKUP_APP = 'finterm-india';
 function makeBackup(data, nowIso) {
-  return { app: BACKUP_APP, version: 1, exportedAt: nowIso, transactions: data.txns || [], alerts: data.alerts || [], watchlist: data.watch || [] };
+  return { app: BACKUP_APP, version: 1, exportedAt: nowIso, transactions: data.txns || [], alerts: data.alerts || [], watchlist: data.watch || [], targets: data.targets || {} };
 }
 // Validates a parsed backup file. Throws an Error with a readable message if it can't be used.
 function readBackup(obj) {
@@ -748,7 +777,7 @@ function readBackup(obj) {
   function len(a) { return Array.isArray(a) ? a.length : 0; }
   var bad = buildHoldings(txns).errors;
   if (bad.length) throw new Error('The backup can\'t be used: for ' + bad[0].sym + ', ' + bad[0].msg + '.');
-  return { txns: txns, alerts: alerts, watch: watch,
+  return { txns: txns, alerts: alerts, watch: watch, targets: sanitizeTargets(obj.targets),
     dropped: len(obj.transactions) - txns.length + len(obj.alerts) - alerts.length + len(obj.watchlist) - watch.length };
 }
 
@@ -951,6 +980,416 @@ function aiErrorMessage(status, serverMsg) {
   return 'AI analysis isn\'t available right now. Please try again later.';
 }
 
+// ---------- CAPITAL GAINS ----------
+// How a holding's gains are taxed in India, from its class and category:
+//   equity     shares, equity funds and ETFs, and hybrids that hold 65% or more in Indian shares
+//   debt       funds with over 65% in bonds: always at your slab if bought from 1 April 2023
+//   listed     gold, silver and foreign ETFs, gold bonds, G-Secs: long-term after 12 months
+//   unlisted   gold, silver and foreign funds of funds: long-term after 24 months
+//   tbill      always short-term
+//   unsure     depends on the fund's actual mix, so no tax is worked out
+function taxKind(p) {
+  var c = String(p.cat || '').toLowerCase(), cls = p.cls;
+  if (p.typ === 'stock') return 'equity';
+  if (p.typ === 'bond') return cls === 'Cash' ? 'tbill' : 'listed';
+  if (/arbitrage|aggressive hybrid|equity savings|balanced advantage/.test(c)) return 'equity';
+  if (/conservative hybrid/.test(c)) return 'debt';
+  if (/overseas|international/.test(c)) return p.typ === 'etf' ? 'listed' : 'unlisted';
+  if (cls === 'Equity') return /^fof/.test(c) ? 'unsure' : 'equity';
+  if (cls === 'Debt' || cls === 'Cash') return 'debt';
+  if (cls === 'Gold and silver') return p.typ === 'etf' ? 'listed' : 'unlisted';
+  return 'unsure';
+}
+function addMonths(iso, n) {
+  var p = iso.split('-').map(Number), y = p[0] + Math.floor((p[1] - 1 + n) / 12), m = ((p[1] - 1 + n) % 12 + 12) % 12 + 1;
+  return y + '-' + pad2(m) + '-' + pad2(Math.min(p[2], new Date(Date.UTC(y, m, 0)).getUTCDate()));
+}
+// 'long', 'short' or 'slab' (short-term taxed at your slab, however long it was held), or null.
+// listedFund: a debt ETF, which needs 12 months instead of 24 for units bought before April 2023.
+function gainTerm(kind, buy, sell, listedFund) {
+  if (!buy) return null;
+  var longAfter = function (n) { return sell > addMonths(buy, n); };
+  if (kind === 'equity') return longAfter(12) ? 'long' : 'short';
+  if (kind === 'listed') return longAfter(12) ? 'long' : 'slab';
+  if (kind === 'unlisted') return longAfter(24) ? 'long' : 'slab';
+  if (kind === 'debt') return buy >= '2023-04-01' ? 'slab' : longAfter(listedFund ? 12 : 24) ? 'long' : 'slab';
+  if (kind === 'tbill') return 'slab';
+  return null;
+}
+// Matches sales to purchases, first in first out, as buildHoldings does. Returns the matched
+// `sold` lots and the `open` ones: { key, typ, sym, name, qty, buy, buyPx, sell, sellPx, gain }.
+function gainLots(txns) {
+  var book = {}, sold = [], open = [];
+  txns.slice().sort(cmpTxn).forEach(function (t) {
+    var k = holdingKey(t), h = book[k] = book[k] || { key: k, typ: t.typ, sym: t.sym, name: null, lots: [] };
+    if (t.name) h.name = t.name;
+    if (t.side === 'buy') { h.lots.push({ qty: t.qty, buy: t.date, buyPx: t.price }); return; }
+    if (t.qty > h.lots.reduce(function (s, l) { return s + l.qty; }, 0) + 1e-9) return;
+    var left = t.qty;
+    while (left > 1e-9 && h.lots.length) {
+      var l = h.lots[0], q = Math.min(l.qty, left);
+      sold.push({ key: k, typ: h.typ, sym: h.sym, name: h.name, qty: round6(q), buy: l.buy, buyPx: l.buyPx, sell: t.date, sellPx: t.price, gain: q * (t.price - l.buyPx) });
+      l.qty -= q; left -= q; if (l.qty <= 1e-9) h.lots.shift();
+    }
+  });
+  Object.keys(book).forEach(function (k) { var h = book[k]; h.lots.forEach(function (l) { open.push({ key: k, typ: h.typ, sym: h.sym, name: h.name, qty: round6(l.qty), buy: l.buy, buyPx: l.buyPx }); }); });
+  return { sold: sold, open: open };
+}
+// The financial year a date falls in, by the year it starts: 2026 for April 2026 to March 2027.
+function finYear(iso) { return +iso.slice(0, 4) - (iso.slice(5, 7) < '04' ? 1 : 0); }
+function fyName(y) { return 'FY ' + y + '-' + pad2((y + 1) % 100); }
+// b: net gains { short (equity), slab, longEq, longOther }. Sets losses off as the law allows
+// (long-term losses only against long-term gains, short-term losses against either), then
+// applies the yearly exemption for equity. Excludes cess, surcharge and losses carried forward.
+function taxEstimate(b, rules) {
+  var s = b.short || 0, sl = b.slab || 0, le = b.longEq || 0, lo = b.longOther || 0;
+  function offset(loss, gain) { var u = Math.min(-Math.min(loss, 0), Math.max(gain, 0)); return [loss + u, gain - u]; }
+  var r = offset(le, lo); le = r[0]; lo = r[1]; r = offset(lo, le); lo = r[0]; le = r[1];
+  r = offset(sl, s); sl = r[0]; s = r[1]; r = offset(s, sl); s = r[0]; sl = r[1];
+  r = offset(s, lo); s = r[0]; lo = r[1]; r = offset(s, le); s = r[0]; le = r[1];
+  r = offset(sl, lo); sl = r[0]; lo = r[1]; r = offset(sl, le); sl = r[0]; le = r[1];
+  var exempt = Math.min(Math.max(le, 0), rules.equityExempt);
+  return { short: s, slab: Math.max(sl, 0), longEq: le, longOther: lo, exemptUsed: exempt,
+    lossLeft: Math.min(s, 0) + Math.min(sl, 0) + Math.min(le, 0) + Math.min(lo, 0),
+    tax: Math.max(s, 0) * rules.equityShort / 100 + (Math.max(le, 0) - exempt + Math.max(lo, 0)) * rules.long / 100 };
+}
+
+// ---------- DIVIDENDS AND INTEREST ----------
+// Units held just before a date: a buyer on the ex-dividend date itself gets nothing.
+function qtyBefore(txns, key, date) {
+  return round6(txns.reduce(function (s, t) { return holdingKey(t) !== key || !t.date || t.date >= date ? s : s + (t.side === 'buy' ? t.qty : -t.qty); }, 0));
+}
+// Half-yearly interest dates of a government bond, counted back from its maturity: from < date <= to.
+function couponDates(maturity, from, to) {
+  var out = [];
+  for (var n = 0; n < 200; n++) { var d = addMonths(maturity, -6 * n); if (d <= from) break; if (d <= to) out.push(d); }
+  return out.reverse();
+}
+function couponRate(name) { var m = /^(\d{1,2}(?:\.\d+)?)%/.exec(name || ''); return m ? +m[1] : null; }
+
+// ---------- FUND VS ITS INDEX ----------
+// a, b: { dates, prices }. Yearly return of each over the last 1, 3 and 5 years to the same end
+// date (null where either is too young), and how often the fund led over one-year periods
+// starting at each month since both existed.
+function fundVsIndex(a, b) {
+  if (!a || !b || !a.dates.length || !b.dates.length) return null;
+  var end = [a, b].map(function (h) { return h.dates[h.dates.length - 1]; }).sort()[0], start = a.dates[0] > b.dates[0] ? a.dates[0] : b.dates[0];
+  function at(h, d) { return valueOnOrBefore(h.dates, h.prices, d, 10); }
+  function over(from, to, yrs) {
+    var p = [at(a, from), at(a, to), at(b, from), at(b, to)];
+    if (p.some(function (x) { return !(x > 0); })) return null;
+    return [Math.pow(p[1] / p[0], 1 / yrs) - 1, Math.pow(p[3] / p[2], 1 / yrs) - 1];
+  }
+  var out = { end: end, start: start, years: {}, wins: 0, periods: 0 };
+  [1, 3, 5].forEach(function (y) { var from = addMonths(end, -12 * y); out.years[y] = from >= start ? over(from, end, y) : null; });
+  for (var m = 0; m < 600; m++) {
+    var to = addMonths(end, -m), fr = addMonths(end, -m - 12);
+    if (fr < start) break;
+    var r = over(fr, to, 1);
+    if (r) { out.periods++; if (r[0] > r[1]) out.wins++; }
+  }
+  return out;
+}
+
+// ---------- BOND YIELD AND DURATION ----------
+// For a government bond paying half-yearly interest, per Rs 100 of face value. price is the traded
+// price, which on NSE already includes the interest built up since the last payment (the "dirty"
+// price). settle and maturity are dates; days are counted 30/360, the convention for G-Secs.
+function days360(a, b) {
+  var p = a.split('-').map(Number), q = b.split('-').map(Number), d1 = Math.min(p[2], 30), d2 = q[2] === 31 && d1 === 30 ? 30 : q[2];
+  return (q[0] - p[0]) * 360 + (q[1] - p[1]) * 30 + (d2 - d1);
+}
+function bondMaths(price, coupon, maturity, settle) {
+  if (!(price > 0) || !(maturity > settle)) return null;
+  if (!(coupon > 0)) { // T-bill: no interest, Rs 100 at the end; simple yield on 365 days, as the RBI quotes it
+    var t = daysBetween(settle, maturity) / 365, y0 = (100 / price - 1) / t;
+    return { ytm: y0, accrued: 0, clean: price, duration: t, modified: t / (1 + y0 * t) };
+  }
+  var n = 0; while (addMonths(maturity, -6 * n) > settle) n++;
+  var prev = addMonths(maturity, -6 * n), next = addMonths(maturity, -6 * (n - 1));
+  var w = Math.max(0, Math.min(1, days360(settle, next) / 180)), accrued = coupon / 2 * (1 - w);
+  function pv(y, f) { var s = 0; for (var k = 0; k < n; k++) { var cf = coupon / 2 + (k === n - 1 ? 100 : 0), tm = k + w; s += (f ? tm / 2 : 1) * cf / Math.pow(1 + y / 2, tm); } return s; }
+  var lo = -0.5, hi = 1; // yields from -50% to 100%
+  if ((pv(lo) - price) * (pv(hi) - price) > 0) return null;
+  for (var i = 0; i < 200 && hi - lo > 1e-12; i++) { var mid = (lo + hi) / 2; if (pv(mid) > price) lo = mid; else hi = mid; }
+  var ytm = (lo + hi) / 2, dur = pv(ytm, true) / pv(ytm);
+  return { ytm: ytm, accrued: accrued, clean: price - accrued, duration: dur, modified: dur / (1 + ytm / 2), prev: prev, next: next };
+}
+
+// ---------- REBALANCING ----------
+// values: { class: Rs held }, targets: { class: % } adding up to 100, fresh: new money to add.
+// For each class: `change`, what to buy (+) or sell (-) to match the target exactly, and `add`,
+// how to split the new money alone, going to the classes furthest below target. null if the
+// targets don't add up.
+function rebalance(values, targets, fresh) {
+  fresh = fresh > 0 ? fresh : 0;
+  var names = ASSET_CLASSES.filter(function (c) { return values[c] > 0 || targets[c] > 0; });
+  var sum = names.reduce(function (s, c) { return s + (targets[c] || 0); }, 0), now = names.reduce(function (s, c) { return s + (values[c] || 0); }, 0), total = now + fresh;
+  if (Math.abs(sum - 100) > 0.01 || !(total > 0)) return null;
+  var rows = names.map(function (c) { var v = values[c] || 0, want = total * (targets[c] || 0) / 100; return { cls: c, value: v, now: now ? v / now * 100 : 0, target: targets[c] || 0, change: want - v, add: 0 }; });
+  var short = rows.reduce(function (s, r) { return s + Math.max(0, r.change); }, 0);
+  if (short > 0) rows.forEach(function (r) { r.add = fresh * Math.max(0, r.change) / short; });
+  rows.forEach(function (r) { r.after = (r.value + r.add) / total * 100; });
+  return { rows: rows, total: total, sells: rows.reduce(function (s, r) { return s + Math.max(0, -r.change); }, 0) };
+}
+function sanitizeTargets(o) {
+  var out = {}; if (!o || typeof o !== 'object') return out;
+  ASSET_CLASSES.forEach(function (c) { var v = o[c]; if (typeof v === 'number' && v >= 0 && v <= 100) out[c] = v; });
+  return out;
+}
+
+// ---------- IMPORTING TRADES ----------
+// Two kinds of file: a broker's trade list (CSV, any column order) and a mutual fund
+// Consolidated Account Statement from CAMS or KFintech (text taken from the PDF).
+function parseCSV(text) {
+  text = String(text || '').replace(/^﻿/, '');
+  var head = text.slice(0, 4000), sep = [',', ';', '\t'].map(function (c) { return [head.split(c).length, c]; }).sort(function (a, b) { return b[0] - a[0]; })[0][1];
+  var rows = [], row = [], cell = '', q = false;
+  for (var i = 0; i < text.length; i++) {
+    var c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === sep) { row.push(cell.trim()); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell.trim()); cell = ''; if (row.some(Boolean)) rows.push(row); row = []; }
+    else cell += c;
+  }
+  row.push(cell.trim()); if (row.some(Boolean)) rows.push(row);
+  return rows;
+}
+var MONTHS3 = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+// Dates as Indian brokers write them (day before month) -> YYYY-MM-DD, or null.
+function readTradeDate(s) {
+  var m, y, mo, d; s = String(s || '').trim();
+  if ((m = /^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/.exec(s))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if ((m = /^(\d{1,2})[-\/. ](\d{1,2})[-\/. ](\d{4}|\d{2})\b/.exec(s))) { d = +m[1]; mo = +m[2]; y = +m[3]; }
+  else if ((m = /^(\d{1,2})[-\/ ]*([A-Za-z]{3})[A-Za-z]*[-\/, ]*(\d{4}|\d{2})\b/.exec(s))) { d = +m[1]; mo = MONTHS3.indexOf(m[2].toLowerCase()) + 1; y = +m[3]; }
+  else return null;
+  if (y < 100) y += 2000;
+  var iso = y + '-' + pad2(mo) + '-' + pad2(d);
+  return isISODate(iso) ? iso : null;
+}
+function readAmount(s) {
+  var t = String(s == null ? '' : s).replace(/[,\s\u20b9]|Rs\.?|INR/gi, ''), neg = /^\(.*\)$|^-/.test(t), v = parseFloat(t.replace(/[()\-]/g, ''));
+  return isFinite(v) ? (neg ? -v : v) : null;
+}
+var TRADE_COLUMNS = {
+  date: ['tradedate', 'date', 'executiondateandtime', 'transactiondate', 'orderdate', 'orderexecutiontime', 'tradedateandtime', 'datetime', 'time'],
+  side: ['tradetype', 'buysell', 'side', 'transactiontype', 'type', 'action', 'buysellindicator', 'transaction'],
+  qty: ['quantity', 'qty', 'tradedqty', 'tradequantity', 'filledqty', 'filledquantity', 'executedqty', 'units', 'netqty'],
+  price: ['price', 'tradeprice', 'avgprice', 'averageprice', 'rate', 'tradedprice', 'executedprice', 'nav', 'pricepershare'],
+  value: ['value', 'tradevalue', 'amount', 'totalvalue', 'netamount'],
+  sym: ['symbol', 'tradingsymbol', 'scripsymbol', 'scrip', 'scripcode', 'instrument', 'ticker', 'stocksymbol', 'scripname', 'company', 'companyname', 'stockname', 'schemename'],
+  name: ['stockname', 'companyname', 'schemename', 'scripname', 'securityname', 'company'],
+  isin: ['isin', 'isincode', 'isinnumber'], exch: ['exchange', 'exch'], seg: ['segment', 'product', 'instrumenttype'], status: ['orderstatus', 'status']
+};
+// rows from parseCSV -> { trades: [{ date, side, qty, price, sym, name, isin, exch }], skipped: { reason: count }, error }
+function readBrokerRows(rows) {
+  var at = -1, col = {}, skipped = {}, trades = [];
+  function skip(why) { skipped[why] = (skipped[why] || 0) + 1; }
+  for (var r = 0; r < Math.min(rows.length, 40) && at < 0; r++) {
+    var heads = rows[r].map(function (h) { return h.toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z]/g, ''); }), c = {};
+    Object.keys(TRADE_COLUMNS).forEach(function (k) { c[k] = -1; TRADE_COLUMNS[k].some(function (n) { c[k] = heads.indexOf(n); return c[k] >= 0; }); });
+    if (c.date >= 0 && c.qty >= 0 && c.side >= 0 && (c.price >= 0 || c.value >= 0) && (c.sym >= 0 || c.isin >= 0)) { at = r; col = c; }
+  }
+  if (at < 0) return { trades: [], skipped: {}, error: 'No table of trades found. The file needs columns for the date, symbol, buy or sell, quantity and price.' };
+  rows.slice(at + 1).forEach(function (row) {
+    function get(k) { return col[k] >= 0 ? (row[col[k]] || '').trim() : ''; }
+    if (row.length < 4) return;
+    var status = get('status');
+    if (status && !/complete|execut|filled|success|traded|allot/i.test(status)) { skip('orders that were not completed'); return; }
+    if (/^(f&?o|nfo|bfo|fo|fut|opt|cds|bcd|mcx|com|currency|commodity|derivatives?)\b/i.test(get('seg')) || /^(nfo|bfo|cds|bcd|mcx|ncdex)$/i.test(get('exch'))) { skip('futures, options, currency or commodity trades'); return; }
+    var date = readTradeDate(get('date')), sd = get('side').toLowerCase(), qty = readAmount(get('qty')), px = readAmount(get('price'));
+    var side = /^(b|buy|bought|purchase|sip|p)\b/.test(sd) ? 'buy' : /^(s|sell|sold|sale|redeem|redemption)\b/.test(sd) ? 'sell' : null;
+    if (!date && !side && !(qty > 0)) return; // totals and footers
+    if (qty != null) qty = Math.abs(qty);
+    if (!(px > 0) && qty > 0) { var val = readAmount(get('value')); if (val) px = Math.abs(val) / qty; }
+    if (!date || !side || !(qty > 0) || !(px > 0)) { skip('rows with a missing or unreadable date, side, quantity or price'); return; }
+    trades.push({ date: date, side: side, qty: qty, price: px, sym: get('sym').toUpperCase(), name: get('name') || null, isin: get('isin').toUpperCase(), exch: get('exch').toUpperCase() });
+  });
+  return { trades: trades, skipped: skipped, error: trades.length ? null : 'The file has the right columns but no completed share or fund trades.' };
+}
+// Text of a detailed CAS -> one entry per folio and scheme: { isin, name, folio, open, close,
+// trades }. The running unit balance is checked against the statement's closing balance.
+function parseCAS(text) {
+  var NUM = '\\(?-?[\\d,]+\\.\\d{2,4}\\)?';
+  var line = new RegExp('^(\\d{1,2}[- ]?[A-Za-z]{3}[- ]?\\d{4})\\s+(.*?)\\s*(' + NUM + ')\\s+(' + NUM + ')\\s+(' + NUM + ')\\s+(' + NUM + ')$');
+  var out = [], cur = null, buf = [], folio = null;
+  String(text || '').split(/\r?\n/).forEach(function (raw) {
+    var s = raw.replace(/\s+/g, ' ').trim(), m;
+    if (!s) return;
+    if ((m = /Folio No\s*:\s*([\d]+(?:\s*\/\s*\d+)?)/i.exec(s))) { folio = m[1].replace(/\s/g, ''); buf = []; cur = null; }
+    if ((m = /Opening Unit Balance\s*:?\s*([\d,.]+)/i.exec(s))) {
+      var head = buf.join(' '), isin = /\bINF[0-9A-Z]{8}\d\b/.exec(head) || /INF[0-9A-Z]{8}\d/.exec((/ISIN\s*:([\s\S]*)/i.exec(head) || ['', ''])[1].replace(/\s/g, ''));
+      var nameLine = buf.filter(function (b) { return /^[A-Z0-9 ]*[A-Z][A-Z0-9 ]*-\S/i.test(b); }).pop() || buf[buf.length - 1] || '';
+      var name = nameLine.replace(/^[A-Z0-9 ]{1,14}-/i, '').replace(/\(\s*(Non-)?Demat\s*\)/i, '').replace(/[-\s]*ISIN\s*:.*$/i, '').replace(/\(?\s*Advisor\s*:.*$/i, '').replace(/Registrar\s*:.*$/i, '').trim();
+      cur = { isin: isin ? isin[0] : null, name: name.slice(0, 150), folio: folio, open: readAmount(m[1]) || 0, close: null, trades: [] };
+      out.push(cur); return;
+    }
+    if (cur && (m = /Closing Unit Balance\s*:?\s*([\d,.]+)/i.exec(s))) { cur.close = readAmount(m[1]); cur = null; buf = []; return; }
+    if (cur && (m = line.exec(s))) {
+      var date = readTradeDate(m[1]), units = readAmount(m[4]), px = readAmount(m[5]);
+      if (date && units && px > 0) cur.trades.push({ date: date, side: units > 0 ? 'buy' : 'sell', qty: Math.abs(units), price: px, note: m[2].slice(0, 80) });
+      return;
+    }
+    if (!cur) buf.push(s);
+  });
+  out.forEach(function (x) {
+    var sum = x.trades.reduce(function (t, r) { return t + (r.side === 'buy' ? r.qty : -r.qty); }, x.open);
+    x.ok = x.close != null && Math.abs(sum - x.close) < 0.0051;
+  });
+  return out;
+}
+// Broker trades -> this site's transactions. bySym: the exchange list; isins: ISIN -> AMFI code.
+// Part-fills of one order (same day, security and side) become one trade at their average price.
+function resolveTrades(trades, bySym, isins) {
+  var groups = {}, order = [], unknown = {};
+  trades.forEach(function (t) {
+    var base = t.sym.replace(/\s+/g, '').replace(/-(EQ|BE|BZ|SM|ST|GS|SG|TB|GB)$/, ''), a = null, l = bySym[base + '.NS'];
+    if (l) a = { typ: /G-Sec|SDL|T-Bill|SGB/.test(l.cat) ? 'bond' : 'etf', sym: base + '.NS', name: l.name };
+    else if (/^INF/.test(t.isin) && isins[t.isin]) a = { typ: 'mf', sym: String(isins[t.isin]), name: t.name };
+    else if (/^\d{6}$/.test(base)) a = { typ: 'stock', sym: base + '.BO', name: null };
+    else if (!/^INF/.test(t.isin) && !/\s/.test(t.sym) && /^[A-Z0-9&\-]{1,20}(\.(NS|BO))?$/.test(base)) a = { typ: 'stock', sym: /\.(NS|BO)$/.test(base) ? base : base + '.NS', name: null };
+    if (!a) { unknown[t.sym || t.isin || '?'] = 1; return; }
+    var k = t.date + '|' + t.side + '|' + a.typ + '|' + a.sym, g = groups[k];
+    if (!g) { g = groups[k] = { sym: a.sym, typ: a.typ, name: a.name, date: t.date, side: t.side, qty: 0, val: 0 }; order.push(g); }
+    g.qty += t.qty; g.val += t.qty * t.price;
+  });
+  return { txns: order.map(function (g) { return { sym: g.sym, typ: g.typ, name: g.name, date: g.date, side: g.side, qty: round6(g.qty), price: g.val / g.qty }; }), unknown: Object.keys(unknown) };
+}
+// Trades before a split or bonus, restated in today's shares: twice the shares at half the price
+// for 1:1. Yahoo's prices are already restated, so the two have to match.
+function adjustForSplits(list, splits) {
+  var n = 0, out = list.map(function (t) {
+    var f = 1; splits.forEach(function (s) { if (t.date < s.date && s.ratio > 0) f *= s.ratio; });
+    if (f === 1) return t;
+    n++; var c = {}; Object.keys(t).forEach(function (k) { c[k] = t[k]; });
+    c.qty = round6(t.qty * f); c.price = t.price / f; return c;
+  });
+  return { list: out, changed: n };
+}
+// Leaves out trades already entered. Two identical trades in the file need two in the list.
+function newTrades(existing, incoming) {
+  var have = {};
+  function key(t) { return holdingKey(t) + '|' + t.date + '|' + t.side + '|' + t.qty.toFixed(3) + '|' + t.price.toFixed(2); }
+  existing.forEach(function (t) { var k = key(t); have[k] = (have[k] || 0) + 1; });
+  return incoming.filter(function (t) { var k = key(t); if (have[k]) { have[k]--; return false; } return true; });
+}
+
+// ---------- MONTHLY SIP ENTRIES ----------
+// One purchase a month at the price on the instalment date, or on the next day that has one
+// (within a week, else the month is reported in `missed`). hist: { dates, prices }.
+// o: { amount, start, end, whole (whole shares only), stamp (0.005% stamp duty on fund
+// purchases since 1 July 2020, taken off before units are allotted) }.
+function sipEntries(hist, o) {
+  var rows = [], missed = [], small = 0, p = o.start.split('-').map(Number), j = 0, last = hist.dates[hist.dates.length - 1];
+  for (var m = 0; m < 1200; m++) {
+    var y = p[0] + Math.floor((p[1] - 1 + m) / 12), mo = (p[1] - 1 + m) % 12 + 1;
+    var due = y + '-' + pad2(mo) + '-' + pad2(Math.min(p[2], new Date(Date.UTC(y, mo, 0)).getUTCDate()));
+    if (due > o.end || due > last) break;
+    while (j < hist.dates.length && hist.dates[j] < due) j++;
+    if (daysBetween(due, hist.dates[j]) > 7) { missed.push(due); continue; }
+    if (hist.dates[j] > o.end) break;
+    var px = hist.prices[j], amt = o.stamp && hist.dates[j] >= '2020-07-01' ? o.amount / 1.00005 : o.amount;
+    var qty = o.whole ? Math.floor(amt / px + 1e-9) : Math.round(amt / px * 1000) / 1000;
+    if (!(qty > 0)) { small++; continue; }
+    rows.push({ date: hist.dates[j], qty: qty, price: px });
+  }
+  return { rows: rows, missed: missed, small: small };
+}
+
+// ---------- CANDLES ----------
+// Daily bars -> candles, at most `max` of them: grouped by week, then by month, when there are
+// more days than fit. h: { dates, opens, highs, lows, prices, volumes }. Each candle keeps `at`,
+// the index of its last day, so daily indicators can be read at the same point. null if the
+// data has no opens, highs and lows (simulated prices don't).
+function toCandles(h, max) {
+  if (!h || !h.opens || !h.highs || !h.lows || !h.dates.length) return null;
+  function week(d) { var t = Date.parse(d + 'T00:00:00Z') / 86400000; return Math.floor((t + 3) / 7); } // weeks start on Monday
+  function group(unit) {
+    var out = [], key = null;
+    for (var i = 0; i < h.dates.length; i++) {
+      var c = h.prices[i], o = h.opens[i] != null ? h.opens[i] : c;
+      var hi = Math.max(h.highs[i] != null ? h.highs[i] : c, o, c), lo = Math.min(h.lows[i] != null ? h.lows[i] : c, o, c), v = h.volumes && h.volumes[i] || 0;
+      var k = unit === 'day' ? i : unit === 'week' ? week(h.dates[i]) : h.dates[i].slice(0, 7);
+      if (k !== key) { out.push({ date: h.dates[i], o: o, h: hi, l: lo, c: c, v: v, at: i }); key = k; continue; }
+      var b = out[out.length - 1];
+      b.h = Math.max(b.h, hi); b.l = Math.min(b.l, lo); b.c = c; b.v += v; b.at = i;
+    }
+    return { unit: unit, bars: out };
+  }
+  var units = ['day', 'week', 'month'], g;
+  for (var u = 0; u < units.length; u++) { g = group(units[u]); if (g.bars.length <= max) break; }
+  return g;
+}
+// How far below its highest point so far a value is, in % (0 or negative), and the deepest
+// fall: the indexes of its peak and trough, and of the day it got back to the peak (or null).
+function drawdowns(values) {
+  var peak = -Infinity, peakAt = 0, worst = { depth: 0, from: null, to: null, back: null }, out = values.map(function (v, i) {
+    if (v >= peak) {
+      if (worst.from === peakAt && worst.back == null && worst.depth < 0) worst.back = i;
+      peak = v; peakAt = i;
+    }
+    var d = peak > 0 ? (v / peak - 1) * 100 : 0;
+    if (d < worst.depth) worst = { depth: d, from: peakAt, to: i, back: null };
+    return d;
+  });
+  return { series: out, worst: worst };
+}
+
+// ---------- ASSET CLASSES ----------
+// Equity, debt, gold and silver, cash, or hybrid, from the category in data/funds.json or
+// data/exchange.json. "Cash" means money that matures within a year: overnight, liquid and
+// money market funds, liquid ETFs and T-bills. Funds that mix classes stay "Hybrid", because
+// the lists don't say how much of each they hold. Anything that can't be told apart is "Not
+// classified" rather than guessed.
+var ASSET_CLASSES = ['Equity', 'Debt', 'Gold and silver', 'Cash', 'Hybrid', 'Not classified'];
+
+// For categories such as "Index" or "FoF Domestic" that can hold any class. null = can't tell.
+function classFromName(name) {
+  // IDCW is spelt out as "Income Distribution cum Capital Withdrawal": not an income fund
+  var n = String(name || '').toLowerCase().replace(/income distribution/g, ' ');
+  if (/gold|silver/.test(n) && !/gold(en|man)|mining|miners|equity|multi|hybrid/.test(n)) return 'Gold and silver';
+  if (/multi[- ]?asset|hybrid|balanced|asset allocat|equity savings|arbitrage|income plus/.test(n)) return 'Hybrid';
+  if (/cap\s?\d*.*g-?sec/.test(n)) return 'Hybrid'; // e.g. LargeMidcap250 plus G-Sec 70:30
+  if (/equity income/.test(n)) return 'Equity';
+  if (/\bliquid\b|overnight|money market|\b1d rate\b|\bt-?bills?\b/.test(n)) return 'Cash';
+  if (/g-?sec|gilt|\bsdl\b|bond|\bdebt\b|\bibx\b|crisil|treasury|\bincome\b|duration|credit|\baaa\b|fixed (term|maturity)|\bfmp\b/.test(n)) return 'Debt';
+  if (/nifty|sensex|\bbse\b|nasdaq|nyse|s&p|msci|ftse|equity|stock|\bcap\b|(large|mid|small|micro|flexi|multi)cap|momentum|quality|alpha|value|dividend|growth fund|bharat 22|cpse|multi (factor|sector)|hang seng/.test(n)) return 'Equity';
+  return null;
+}
+// p: { typ, sym, name, cat }. cat is the list's category, or empty if it isn't in the lists.
+function assetClass(p) {
+  var c = String(p.cat || '').toLowerCase();
+  if (c) {
+    if (/gold|silver/.test(c)) return 'Gold and silver';
+    if (/^(overnight|liquid|money market|liquid etf|t-bill)$/.test(c)) return 'Cash';
+    if (/hybrid|arbitrage|equity savings|asset allocation|balanced|retirement|children|life cycle/.test(c)) return 'Hybrid';
+    if (/debt|gilt|bond|g-sec|state loan|duration|credit risk|banking and psu|floating|fixed term|^income|(short|medium|long|dynamic) term/.test(c)) return 'Debt';
+    if (/equity|\bcap\b|focused|elss|value|contra|thematic|sectoral|dividend yield|international etf/.test(c)) return 'Equity';
+    // foreign funds are shares unless their name says otherwise
+    return classFromName(p.name) || (/overseas/.test(c) ? 'Equity' : 'Not classified');
+  }
+  if (p.typ === 'stock') return 'Equity';
+  if (p.typ === 'bond') return /^SGB/i.test(p.sym || '') ? 'Gold and silver' : /t-?bill/i.test(p.name || '') ? 'Cash' : 'Debt';
+  return classFromName(p.name) || 'Not classified';
+}
+// items: [{ cls, name, value }] -> [{ cls, value, pct, items }], largest class first and
+// "Not classified" last; each class lists its holdings, largest first.
+function assetAllocation(items) {
+  var by = {}, total = 0;
+  (items || []).forEach(function (it) {
+    if (!finitePos(it.value)) return;
+    var c = ASSET_CLASSES.indexOf(it.cls) >= 0 ? it.cls : 'Not classified';
+    (by[c] = by[c] || { cls: c, value: 0, items: [] }).items.push(it);
+    by[c].value += it.value; total += it.value;
+  });
+  return Object.keys(by).map(function (k) {
+    var g = by[k]; g.pct = g.value / total * 100;
+    g.items.sort(function (a, b) { return b.value - a.value; });
+    return g;
+  }).sort(function (a, b) { var u = 'Not classified'; return a.cls === u ? 1 : b.cls === u ? -1 : b.value - a.value; });
+}
+
 // ---------- RESULTS CALENDAR + NEWS LINKS ----------
 
 // '2027-01-12' -> '12 Jan 2027' (or 'Tue 12 Jan 2027'). '' if it isn't a date.
@@ -1018,6 +1457,14 @@ if (typeof module !== 'undefined' && module.exports) {
     sipPath: sipPath, sipRequired: sipRequired, goalSimulation: goalSimulation, percentile: percentile,
     STRESS_WINDOWS: STRESS_WINDOWS, worstFall: worstFall, valueOnOrBefore: valueOnOrBefore, stressEstimate: stressEstimate, betaAgainst: betaAgainst,
     fmtDay: fmtDay, daysBetween: daysBetween, upcomingResults: upcomingResults, readFlows: readFlows, newsSearchURL: newsSearchURL, stockNewsLinks: stockNewsLinks,
+    taxKind: taxKind, addMonths: addMonths, gainTerm: gainTerm, gainLots: gainLots, finYear: finYear, fyName: fyName, taxEstimate: taxEstimate,
+    qtyBefore: qtyBefore, couponDates: couponDates, couponRate: couponRate,
+    fundVsIndex: fundVsIndex, days360: days360, bondMaths: bondMaths,
+    goalFan: goalFan, rebalance: rebalance, sanitizeTargets: sanitizeTargets,
+    parseCSV: parseCSV, readTradeDate: readTradeDate, readAmount: readAmount, readBrokerRows: readBrokerRows, parseCAS: parseCAS,
+    resolveTrades: resolveTrades, adjustForSplits: adjustForSplits, newTrades: newTrades,
+    sipEntries: sipEntries, toCandles: toCandles, drawdowns: drawdowns,
+    ASSET_CLASSES: ASSET_CLASSES, classFromName: classFromName, assetClass: assetClass, assetAllocation: assetAllocation,
     makeBackup: makeBackup, readBackup: readBackup
   };
 }

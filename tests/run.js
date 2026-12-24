@@ -625,6 +625,177 @@
     ok(L.isISODate(M.MACRO_CHECKED));
   });
 
+  test('assetClass reads list categories, and names where the category says little', function () {
+    function c(typ, cat, name, sym) { return L.assetClass({ typ: typ, cat: cat, name: name, sym: sym || 'X' }); }
+    eq(c('stock', '', null, 'TCS.NS'), 'Equity');
+    eq(c('mf', 'Flexi Cap', 'Parag Parikh Flexi Cap Fund'), 'Equity');
+    eq(c('mf', 'Value', 'A Value Fund'), 'Equity');
+    eq(c('mf', 'Liquid', 'A Liquid Fund'), 'Cash');
+    eq(c('bond', 'T-Bill', '91-day T-Bill'), 'Cash');
+    eq(c('bond', 'G-Sec', '7.18% GOI 2033'), 'Debt');
+    eq(c('bond', 'State loan (SDL)', '7.39% Chhattisgarh SDL 2033'), 'Debt');
+    eq(c('bond', 'Gold bond (SGB)', 'SGB 2.50% 2028'), 'Gold and silver');
+    eq(c('mf', 'Banking and PSU Debt', 'x'), 'Debt');
+    eq(c('mf', 'Ultra Short to Short Term', 'x'), 'Debt');
+    eq(c('mf', 'Sectoral/Thematic', 'Banking and Financial Services Fund'), 'Equity');
+    eq(c('mf', 'Arbitrage', 'x'), 'Hybrid');
+    eq(c('mf', 'Index', 'UTI Nifty 50 Index Fund - Direct Plan - Growth'), 'Equity');
+    eq(c('mf', 'Index', 'HDFC Nifty G-Sec Jun 2027 Index Fund'), 'Debt');
+    eq(c('mf', 'Index', 'Edelweiss Nifty LargeMidcap250 Plus 8-13yr G-Sec 70:30 Index Fund'), 'Hybrid');
+    eq(c('mf', 'FoF Domestic', 'Nippon India Gold Savings Fund'), 'Gold and silver');
+    eq(c('mf', 'FoF Overseas', 'DSP World Gold Mining Overseas Equity Omni FoF'), 'Equity');
+    eq(c('mf', 'FoF Domestic', 'Some Fund - Income Distribution cum Capital Withdrawal'), 'Not classified');
+    eq(c('mf', '', 'Mystery Scheme'), 'Not classified');
+  });
+  test('assetAllocation groups by class, sums to 100% and puts unknowns last', function () {
+    var a = L.assetAllocation([{ cls: 'Not classified', name: 'u', value: 500 }, { cls: 'Equity', name: 'a', value: 100 }, { cls: 'Debt', name: 'b', value: 250 },
+      { cls: 'Equity', name: 'c', value: 150 }, { cls: 'Cash', name: 'z', value: 0 }, { cls: 'Cash', name: 'n', value: NaN }]);
+    eq(a.map(function (g) { return g.cls; }).join(), 'Equity,Debt,Not classified');
+    eq(a[0].items[0].name, 'c');
+    near(a.reduce(function (s, g) { return s + g.pct; }, 0), 100, 1e-9);
+    eq(L.assetAllocation([]).length, 0);
+  });
+
+  test('toCandles groups days into weeks and months, keeping the extremes', function () {
+    var h = { dates: ['2026-12-17', '2026-12-18', '2026-12-21', '2026-12-22', '2027-01-01'], opens: [10, 12, 11, null, 20], highs: [13, 14, 12, 16, 22], lows: [9, 11, 8, 14, 19], prices: [12, 11, 9, 15, 21], volumes: [1, 2, 3, null, 5] };
+    var d = L.toCandles(h, 10);
+    eq(d.unit, 'day'); eq(d.bars.length, 5); eq(d.bars[3].o, 15, 'a missing open uses the close');
+    var w = L.toCandles(h, 4);
+    eq(w.unit, 'week'); eq(w.bars.length, 3);
+    eq(JSON.stringify(w.bars[0]), JSON.stringify({ date: '2026-12-17', o: 10, h: 14, l: 9, c: 11, v: 3, at: 1 }));
+    eq(w.bars[1].l, 8); eq(w.bars[1].h, 16); eq(w.bars[1].at, 3);
+    eq(L.toCandles(h, 2).unit, 'month');
+    eq(L.toCandles({ dates: ['2026-01-01'], prices: [1] }, 5), null);
+  });
+  test('drawdowns finds the deepest fall and when it was made good', function () {
+    var d = L.drawdowns([100, 120, 90, 110, 130, 104]);
+    near(d.series[2], -25, 1e-9); eq(d.series[4], 0); near(d.series[5], -20, 1e-9);
+    eq(d.worst.from, 1); eq(d.worst.to, 2); eq(d.worst.back, 4); near(d.worst.depth, -25, 1e-9);
+    eq(L.drawdowns([100, 80, 60]).worst.back, null);
+    eq(L.drawdowns([1, 2, 3]).worst.from, null);
+  });
+
+  test('sipEntries buys once a month, moves off closed days and reports gaps', function () {
+    var h = { dates: ['2020-01-31', '2020-03-02', '2020-03-31', '2020-07-31', '2020-08-31'], prices: [10, 20, 25, 40, 50] };
+    var s = L.sipEntries(h, { amount: 1000, start: '2020-01-31', end: '2020-12-31' });
+    eq(s.rows.map(function (r) { return r.date; }).join(), '2020-01-31,2020-03-02,2020-03-31,2020-07-31,2020-08-31', '29 Feb was shut, so 2 March');
+    eq(s.rows[0].qty, 100); eq(s.missed.join(), '2020-04-30,2020-05-31,2020-06-30');
+    eq(L.sipEntries(h, { amount: 1000, start: '2020-01-31', end: '2020-03-01' }).rows.length, 1, 'nothing after the end date');
+    var st = L.sipEntries(h, { amount: 100000, start: '2020-07-31', end: '2020-07-31', stamp: true });
+    near(st.rows[0].qty, 2499.875, 1e-9, 'Rs 5 stamp duty on Rs 1 lakh');
+    var w = L.sipEntries(h, { amount: 45, start: '2020-07-31', end: '2020-08-31', whole: true });
+    eq(w.rows.length, 1); eq(w.rows[0].qty, 1); eq(w.small, 1);
+  });
+
+  test('broker CSVs are read whatever the column order, and bad rows are counted', function () {
+    var z = L.readBrokerRows(L.parseCSV('symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id\r\nTCS,INE467B01029,2024-02-12,NSE,EQ,EQ,buy,false,4,"3,300.50",1\r\nTCS,INE467B01029,2024-02-12,NSE,EQ,EQ,buy,false,6,3301.50,2\r\nNIFTY24FEBFUT,,2024-02-12,NFO,FO,,sell,false,50,22000,3\r\nINFY,INE009A01021,bad,NSE,EQ,EQ,buy,false,1,1500,4\r\n'));
+    eq(z.trades.length, 2); eq(z.trades[0].price, 3300.5); eq(z.skipped['futures, options, currency or commodity trades'], 1);
+    eq(z.skipped['rows with a missing or unreadable date, side, quantity or price'], 1);
+    var g = L.readBrokerRows(L.parseCSV('Order history\nName,Someone\n\nStock name,Symbol,ISIN,Type,Quantity,Value,Exchange,Execution date and time,Order status\n"Gold, ETF",GOLDBEES,INF204KB17I5,SELL,10,1000,NSE,05-06-2026 09:15 AM,Executed\nX,XYZ,,BUY,1,10,NSE,05-06-2026,Rejected'));
+    eq(g.trades.length, 1); eq(g.trades[0].price, 100); eq(g.trades[0].date, '2026-06-05'); eq(g.trades[0].side, 'sell');
+    ok(L.readBrokerRows(L.parseCSV('a,b\n1,2')).error);
+    eq(L.readTradeDate('31-Feb-2024'), null); eq(L.readTradeDate('7 Mar 2025'), '2025-03-07'); eq(L.readTradeDate('13/12/24'), '2024-12-13');
+  });
+  test('resolveTrades joins part-fills and tells shares, ETFs, bonds and funds apart', function () {
+    var by = { 'GOLDBEES.NS': { cat: 'Gold ETF', name: 'Gold ETF' }, '668GS2033.NS': { cat: 'G-Sec', name: '6.68% GOI 2033' } };
+    function t(sym, isin, qty, price) { return { date: '2026-01-05', side: 'buy', sym: sym, isin: isin || '', qty: qty || 1, price: price || 1, name: 'n' }; }
+    var r = L.resolveTrades([t('TCS', '', 4, 100), t('TCS-EQ', '', 6, 110), t('GOLDBEES', 'INF204KB17I5'), t('668GS2033'), t('SOME FUND DIRECT', 'INF879O01027'), t('532540'), t('MYSTERY FUND NAME', 'INF000000000')], by, { INF879O01027: 122639 });
+    eq(r.txns.map(function (x) { return x.typ + ':' + x.sym; }).join(), 'stock:TCS.NS,etf:GOLDBEES.NS,bond:668GS2033.NS,mf:122639,stock:532540.BO');
+    eq(r.txns[0].qty, 10); near(r.txns[0].price, 106, 1e-9); eq(r.unknown.join(), 'MYSTERY FUND NAME');
+  });
+  test('parseCAS reads purchases, redemptions and checks the closing units', function () {
+    var cas = ['Consolidated Account Statement', '01-Jan-2020 To 24-Dec-2026', 'Folio No: 12345678 / 90 PAN: ABCDE1234F KYC: OK', 'Test Investor',
+      'PP001ZG-Parag Parikh Flexi Cap Fund - Direct Plan Growth (Non-Demat) - ISIN: INF879O01027(Advisor: DIRECT) Registrar : CAMS', 'Nominee 1: X', 'Opening Unit Balance: 0.000',
+      '10-Jan-2024 Purchase - Systematic (1/12) 4,999.75 71.425 70.0000 71.425', '10-Jan-2024 *** Stamp Duty *** 0.25', '12-Feb-2024 Purchase - Systematic (2/12) 4,999.75 69.441 72.0000 140.866',
+      '05-Mar-2025 Redemption less TDS, STT (3,000.00) (37.500) 80.0000 103.366', '05-Mar-2025 *** STT Paid *** 0.03',
+      'Closing Unit Balance: 103.366 NAV on 23-Dec-2026: INR 96.3245 Total Cost Value: 7,000.00',
+      'X9-Another Fund - Growth - ISIN: INF879O', '01019(Advisor: ARN-1) Registrar : CAMS', 'Opening Unit Balance: 10.000', '01-Apr-2025 Switch-In 100.00 10.000 10.0000 20.000', 'Closing Unit Balance: 21.000'].join('\n');
+    var r = L.parseCAS(cas);
+    eq(r.length, 2); eq(r[0].isin, 'INF879O01027'); eq(r[0].name, 'Parag Parikh Flexi Cap Fund - Direct Plan Growth'); eq(r[0].folio, '12345678/90');
+    eq(r[0].trades.map(function (t) { return t.date + t.side + t.qty; }).join(), '2024-01-10buy71.425,2024-02-12buy69.441,2025-03-05sell37.5'); eq(r[0].ok, true);
+    eq(r[1].isin, 'INF879O01019', 'an ISIN broken over two lines'); eq(r[1].open, 10); eq(r[1].ok, false);
+  });
+  test('splits are applied to earlier trades only, and re-importing adds nothing', function () {
+    var l = [{ sym: 'A.NS', typ: 'stock', date: '2024-01-01', side: 'buy', qty: 10, price: 3000 }, { sym: 'A.NS', typ: 'stock', date: '2024-10-28', side: 'buy', qty: 5, price: 1400 }];
+    var a = L.adjustForSplits(l, [{ date: '2024-10-28', ratio: 2 }]);
+    eq(a.changed, 1); eq(a.list[0].qty, 20); eq(a.list[0].price, 1500); eq(a.list[1].qty, 5);
+    eq(L.newTrades(a.list, a.list).length, 0);
+    eq(L.newTrades([a.list[1]], [a.list[1], a.list[1]]).length, 1, 'two identical trades are two trades');
+  });
+
+  test('taxKind and gainTerm follow the FY 2026-27 rules', function () {
+    function k(typ, cat, cls) { return L.taxKind({ typ: typ, cat: cat, cls: cls }); }
+    eq(k('stock', '', 'Equity'), 'equity'); eq(k('mf', 'Arbitrage', 'Hybrid'), 'equity'); eq(k('mf', 'Conservative Hybrid', 'Hybrid'), 'debt');
+    eq(k('mf', 'Multi Asset Allocation', 'Hybrid'), 'unsure'); eq(k('mf', 'Liquid', 'Cash'), 'debt'); eq(k('etf', 'Gold ETF', 'Gold and silver'), 'listed');
+    eq(k('mf', 'FoF Domestic', 'Gold and silver'), 'unlisted'); eq(k('mf', 'FoF Overseas', 'Equity'), 'unlisted'); eq(k('etf', 'International ETF', 'Equity'), 'listed');
+    eq(k('bond', 'G-Sec', 'Debt'), 'listed'); eq(k('bond', 'T-Bill', 'Cash'), 'tbill');
+    eq(L.gainTerm('equity', '2025-01-10', '2026-01-10'), 'short', 'exactly 12 months is not more than 12');
+    eq(L.gainTerm('equity', '2025-01-10', '2026-01-11'), 'long');
+    eq(L.gainTerm('debt', '2023-04-01', '2030-01-01'), 'slab'); eq(L.gainTerm('debt', '2023-03-31', '2025-04-01'), 'long'); eq(L.gainTerm('debt', '2023-03-31', '2025-03-31'), 'slab');
+    eq(L.gainTerm('unlisted', '2025-01-01', '2026-06-01'), 'slab'); eq(L.gainTerm('listed', '2025-01-01', '2026-06-01'), 'long');
+    eq(L.gainTerm('equity', null, '2026-01-01'), null); eq(L.gainTerm('unsure', '2020-01-01', '2026-01-01'), null);
+    eq(L.addMonths('2024-02-29', 12), '2025-02-28'); eq(L.addMonths('2026-08-31', -6), '2026-02-28');
+  });
+  test('gainLots matches first in first out and agrees with realised P&L', function () {
+    var t = [{ id: 1, sym: 'A.NS', typ: 'stock', side: 'buy', qty: 10, price: 100, date: '2024-01-01' }, { id: 2, sym: 'A.NS', typ: 'stock', side: 'buy', qty: 10, price: 200, date: '2025-01-01' }, { id: 3, sym: 'A.NS', typ: 'stock', side: 'sell', qty: 15, price: 300, date: '2025-06-01' }];
+    var g = L.gainLots(t);
+    eq(g.sold.map(function (l) { return l.qty + '@' + l.buyPx; }).join(), '10@100,5@200'); eq(g.open.length, 1); eq(g.open[0].qty, 5);
+    near(g.sold.reduce(function (s, l) { return s + l.gain; }, 0), L.buildHoldings(t).realised, 1e-9);
+    eq(L.finYear('2026-03-31'), 2025); eq(L.finYear('2026-04-01'), 2026); eq(L.fyName(2026), 'FY 2026-27'); eq(L.fyName(1999), 'FY 1999-00');
+  });
+  test('taxEstimate applies the exemption and sets losses off in the allowed order', function () {
+    var R = { equityShort: 20, long: 12.5, equityExempt: 125000 };
+    eq(L.taxEstimate({ longEq: 125000 }, R).tax, 0); eq(L.taxEstimate({ longEq: 225000 }, R).tax, 12500); eq(L.taxEstimate({ short: 50000 }, R).tax, 10000);
+    var a = L.taxEstimate({ short: 50000, longEq: -80000 }, R); eq(a.tax, 10000, 'a long-term loss cannot reduce short-term gains'); eq(a.lossLeft, -80000);
+    var b = L.taxEstimate({ short: -60000, longOther: 100000 }, R); eq(b.tax, 5000); eq(b.lossLeft, 0);
+    eq(L.taxEstimate({ longEq: 100000, longOther: 40000 }, R).tax, 5000, 'the exemption is only for equity');
+    eq(L.taxEstimate({ slab: 30000 }, R).slab, 30000);
+  });
+  test('income: units held before the ex-date and half-yearly coupon dates', function () {
+    var t = [{ id: 1, sym: 'A.NS', typ: 'stock', side: 'buy', qty: 10, price: 1, date: '2026-01-10' }, { id: 2, sym: 'A.NS', typ: 'stock', side: 'sell', qty: 4, price: 1, date: '2026-05-01' }];
+    eq(L.qtyBefore(t, 'A.NS', '2026-01-10'), 0); eq(L.qtyBefore(t, 'A.NS', '2026-01-11'), 10); eq(L.qtyBefore(t, 'A.NS', '2026-06-01'), 6);
+    eq(L.couponDates('2033-01-27', '2025-07-27', '2026-12-24').join(), '2026-01-27,2026-07-27');
+    eq(L.couponRate('6.68% GOI 2033'), 6.68); eq(L.couponRate('SGB 2.50% 2028'), null);
+  });
+
+  test('bondMaths: par bonds yield their coupon, and price, yield and duration agree', function () {
+    var p = L.bondMaths(100, 7, '2036-06-15', '2026-06-15');
+    near(p.ytm, 0.07, 1e-9); near(p.accrued, 0, 1e-9); near(p.modified, 7.106, 0.001, 'textbook 10-year 7% par bond');
+    var h = L.bondMaths(101.75, 7, '2036-06-15', '2026-09-15');
+    near(h.accrued, 1.75, 1e-9); near(h.clean, 100, 1e-9); near(h.ytm, 0.07, 2e-4, 'half-way through the period');
+    ok(L.bondMaths(90, 7, '2036-06-15', '2026-06-15').ytm > 0.07);
+    var up = L.bondMaths(100 * (1 - p.modified * 0.0001), 7, '2036-06-15', '2026-06-15'); near(up.ytm - p.ytm, 0.0001, 1e-6, 'duration predicts a small move');
+    near(L.bondMaths(98, 0, '2027-06-24', '2026-12-24').ytm, (100 / 98 - 1) / (182 / 365), 1e-9);
+    eq(L.bondMaths(100, 7, '2026-01-01', '2026-06-01'), null); eq(L.days360('2026-01-31', '2026-07-31'), 180);
+  });
+  test('fundVsIndex compares over the same dates and only where both exist', function () {
+    var d = [], a = [], b = [];
+    for (var m = 0; m <= 48; m++) { d.push(L.addMonths('2022-01-15', m)); a.push(100 * Math.pow(1.12, m / 12)); b.push(50 * Math.pow(1.10, m / 12)); }
+    var r = L.fundVsIndex({ dates: d, prices: a }, { dates: d.slice(6), prices: b.slice(6) });
+    near(r.years[1][0], 0.12, 1e-9); near(r.years[3][1], 0.10, 1e-9); eq(r.years[5], null);
+    eq(r.periods, 31); eq(r.wins, 31); eq(L.fundVsIndex(null, null), null);
+  });
+
+  test('goalFan matches goalSimulation and its SIPs reach the goal as often as promised', function () {
+    var o = { monthly: 10000, years: 10, mean: 0.11, vol: 0.15, existing: 50000, stepUp: 0.05, paths: 1000, seed: 7 }, f = L.goalFan(o), s = L.goalSimulation(o);
+    eq(f.bands[0.5].length, 11); eq(f.bands[0.5][0], 50000);
+    near(f.bands[0.5][10] / L.percentile(s, 0.5), 1, 1e-9); near(f.bands[0.9][10] / L.percentile(s, 0.9), 1, 1e-9);
+    ok(f.bands[0.1][5] < f.bands[0.5][5] && f.bands[0.5][5] < f.bands[0.9][5]);
+    var sip = f.sipFor(3000000, 0.8), hit = L.goalSimulation(Object.assign({}, o, { monthly: sip * 1.0000001 })).filter(function (v) { return v >= 3000000; }).length;
+    eq(hit, 800); ok(f.sipFor(3000000, 0.9) > sip); eq(f.sipFor(1, 0.9), 0);
+  });
+  test('rebalance: trades net to the new money, and new money goes where it is short', function () {
+    var r = L.rebalance({ Equity: 80000, Debt: 20000 }, { Equity: 60, Debt: 30, 'Gold and silver': 10 }, 10000);
+    function row(c) { return r.rows.filter(function (x) { return x.cls === c; })[0]; }
+    near(row('Equity').change, -14000, 1e-6); near(row('Debt').change, 13000, 1e-6); near(row('Gold and silver').change, 11000, 1e-6);
+    near(r.rows.reduce(function (s, x) { return s + x.change; }, 0), 10000, 1e-6);
+    eq(row('Equity').add, 0); near(row('Debt').add + row('Gold and silver').add, 10000, 1e-6);
+    near(r.rows.reduce(function (s, x) { return s + x.after; }, 0), 100, 1e-9);
+    eq(L.rebalance({ Equity: 1 }, { Equity: 90 }, 0), null);
+    eq(JSON.stringify(L.sanitizeTargets({ Equity: 60, Debt: 'x', Junk: 5, Cash: -1 })), '{"Equity":60}');
+    eq(L.readBackup(L.makeBackup({ targets: { Equity: 70, Debt: 30 } }, 'x')).targets.Debt, 30);
+  });
+
   // ---------- runner ----------
   async function run() {
     var passed = 0, failed = [], lines = [];
