@@ -491,6 +491,7 @@ function prepareListed(list) {
     for (var i = 0; i + 1 < words.length; i++) pairs.push(words[i] + words[i + 1]);
     var close = +r[4], item = { code: sym, name: name, cat: cat, words: words, pairs: pairs, rank: +r[3] || 0, growth: false, direct: false };
     if (close > 0 && isISODate(r[5])) { item.close = close; item.date = r[5]; }
+    if (isISODate(r[6])) item.maturity = r[6];
     return item;
   });
 }
@@ -951,6 +952,93 @@ function aiErrorMessage(status, serverMsg) {
   return 'AI analysis isn\'t available right now. Please try again later.';
 }
 
+// ---------- CAPITAL GAINS ----------
+// How a holding's gains are taxed in India, from its class and category:
+//   equity     shares, equity funds and ETFs, and hybrids that hold 65% or more in Indian shares
+//   debt       funds with over 65% in bonds: always at your slab if bought from 1 April 2023
+//   listed     gold, silver and foreign ETFs, gold bonds, G-Secs: long-term after 12 months
+//   unlisted   gold, silver and foreign funds of funds: long-term after 24 months
+//   tbill      always short-term
+//   unsure     depends on the fund's actual mix, so no tax is worked out
+function taxKind(p) {
+  var c = String(p.cat || '').toLowerCase(), cls = p.cls;
+  if (p.typ === 'stock') return 'equity';
+  if (p.typ === 'bond') return cls === 'Cash' ? 'tbill' : 'listed';
+  if (/arbitrage|aggressive hybrid|equity savings|balanced advantage/.test(c)) return 'equity';
+  if (/conservative hybrid/.test(c)) return 'debt';
+  if (/overseas|international/.test(c)) return p.typ === 'etf' ? 'listed' : 'unlisted';
+  if (cls === 'Equity') return /^fof/.test(c) ? 'unsure' : 'equity';
+  if (cls === 'Debt' || cls === 'Cash') return 'debt';
+  if (cls === 'Gold and silver') return p.typ === 'etf' ? 'listed' : 'unlisted';
+  return 'unsure';
+}
+function addMonths(iso, n) {
+  var p = iso.split('-').map(Number), y = p[0] + Math.floor((p[1] - 1 + n) / 12), m = ((p[1] - 1 + n) % 12 + 12) % 12 + 1;
+  return y + '-' + pad2(m) + '-' + pad2(Math.min(p[2], new Date(Date.UTC(y, m, 0)).getUTCDate()));
+}
+// 'long', 'short' or 'slab' (short-term taxed at your slab, however long it was held), or null.
+// listedFund: a debt ETF, which needs 12 months instead of 24 for units bought before April 2023.
+function gainTerm(kind, buy, sell, listedFund) {
+  if (!buy) return null;
+  var longAfter = function (n) { return sell > addMonths(buy, n); };
+  if (kind === 'equity') return longAfter(12) ? 'long' : 'short';
+  if (kind === 'listed') return longAfter(12) ? 'long' : 'slab';
+  if (kind === 'unlisted') return longAfter(24) ? 'long' : 'slab';
+  if (kind === 'debt') return buy >= '2023-04-01' ? 'slab' : longAfter(listedFund ? 12 : 24) ? 'long' : 'slab';
+  if (kind === 'tbill') return 'slab';
+  return null;
+}
+// Matches sales to purchases, first in first out, as buildHoldings does. Returns the matched
+// `sold` lots and the `open` ones: { key, typ, sym, name, qty, buy, buyPx, sell, sellPx, gain }.
+function gainLots(txns) {
+  var book = {}, sold = [], open = [];
+  txns.slice().sort(cmpTxn).forEach(function (t) {
+    var k = holdingKey(t), h = book[k] = book[k] || { key: k, typ: t.typ, sym: t.sym, name: null, lots: [] };
+    if (t.name) h.name = t.name;
+    if (t.side === 'buy') { h.lots.push({ qty: t.qty, buy: t.date, buyPx: t.price }); return; }
+    if (t.qty > h.lots.reduce(function (s, l) { return s + l.qty; }, 0) + 1e-9) return;
+    var left = t.qty;
+    while (left > 1e-9 && h.lots.length) {
+      var l = h.lots[0], q = Math.min(l.qty, left);
+      sold.push({ key: k, typ: h.typ, sym: h.sym, name: h.name, qty: round6(q), buy: l.buy, buyPx: l.buyPx, sell: t.date, sellPx: t.price, gain: q * (t.price - l.buyPx) });
+      l.qty -= q; left -= q; if (l.qty <= 1e-9) h.lots.shift();
+    }
+  });
+  Object.keys(book).forEach(function (k) { var h = book[k]; h.lots.forEach(function (l) { open.push({ key: k, typ: h.typ, sym: h.sym, name: h.name, qty: round6(l.qty), buy: l.buy, buyPx: l.buyPx }); }); });
+  return { sold: sold, open: open };
+}
+// The financial year a date falls in, by the year it starts: 2026 for April 2026 to March 2027.
+function finYear(iso) { return +iso.slice(0, 4) - (iso.slice(5, 7) < '04' ? 1 : 0); }
+function fyName(y) { return 'FY ' + y + '-' + pad2((y + 1) % 100); }
+// b: net gains { short (equity), slab, longEq, longOther }. Sets losses off as the law allows
+// (long-term losses only against long-term gains, short-term losses against either), then
+// applies the yearly exemption for equity. Excludes cess, surcharge and losses carried forward.
+function taxEstimate(b, rules) {
+  var s = b.short || 0, sl = b.slab || 0, le = b.longEq || 0, lo = b.longOther || 0;
+  function offset(loss, gain) { var u = Math.min(-Math.min(loss, 0), Math.max(gain, 0)); return [loss + u, gain - u]; }
+  var r = offset(le, lo); le = r[0]; lo = r[1]; r = offset(lo, le); lo = r[0]; le = r[1];
+  r = offset(sl, s); sl = r[0]; s = r[1]; r = offset(s, sl); s = r[0]; sl = r[1];
+  r = offset(s, lo); s = r[0]; lo = r[1]; r = offset(s, le); s = r[0]; le = r[1];
+  r = offset(sl, lo); sl = r[0]; lo = r[1]; r = offset(sl, le); sl = r[0]; le = r[1];
+  var exempt = Math.min(Math.max(le, 0), rules.equityExempt);
+  return { short: s, slab: Math.max(sl, 0), longEq: le, longOther: lo, exemptUsed: exempt,
+    lossLeft: Math.min(s, 0) + Math.min(sl, 0) + Math.min(le, 0) + Math.min(lo, 0),
+    tax: Math.max(s, 0) * rules.equityShort / 100 + (Math.max(le, 0) - exempt + Math.max(lo, 0)) * rules.long / 100 };
+}
+
+// ---------- DIVIDENDS AND INTEREST ----------
+// Units held just before a date: a buyer on the ex-dividend date itself gets nothing.
+function qtyBefore(txns, key, date) {
+  return round6(txns.reduce(function (s, t) { return holdingKey(t) !== key || !t.date || t.date >= date ? s : s + (t.side === 'buy' ? t.qty : -t.qty); }, 0));
+}
+// Half-yearly interest dates of a government bond, counted back from its maturity: from < date <= to.
+function couponDates(maturity, from, to) {
+  var out = [];
+  for (var n = 0; n < 200; n++) { var d = addMonths(maturity, -6 * n); if (d <= from) break; if (d <= to) out.push(d); }
+  return out.reverse();
+}
+function couponRate(name) { var m = /^(\d{1,2}(?:\.\d+)?)%/.exec(name || ''); return m ? +m[1] : null; }
+
 // ---------- IMPORTING TRADES ----------
 // Two kinds of file: a broker's trade list (CSV, any column order) and a mutual fund
 // Consolidated Account Statement from CAMS or KFintech (text taken from the PDF).
@@ -1270,6 +1358,8 @@ if (typeof module !== 'undefined' && module.exports) {
     sipPath: sipPath, sipRequired: sipRequired, goalSimulation: goalSimulation, percentile: percentile,
     STRESS_WINDOWS: STRESS_WINDOWS, worstFall: worstFall, valueOnOrBefore: valueOnOrBefore, stressEstimate: stressEstimate, betaAgainst: betaAgainst,
     fmtDay: fmtDay, daysBetween: daysBetween, upcomingResults: upcomingResults, readFlows: readFlows, newsSearchURL: newsSearchURL, stockNewsLinks: stockNewsLinks,
+    taxKind: taxKind, addMonths: addMonths, gainTerm: gainTerm, gainLots: gainLots, finYear: finYear, fyName: fyName, taxEstimate: taxEstimate,
+    qtyBefore: qtyBefore, couponDates: couponDates, couponRate: couponRate,
     parseCSV: parseCSV, readTradeDate: readTradeDate, readAmount: readAmount, readBrokerRows: readBrokerRows, parseCAS: parseCAS,
     resolveTrades: resolveTrades, adjustForSplits: adjustForSplits, newTrades: newTrades,
     sipEntries: sipEntries, toCandles: toCandles, drawdowns: drawdowns,

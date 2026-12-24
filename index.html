@@ -354,10 +354,44 @@
         <button class="btn" id="p-growth-btn" title="Your portfolio's value since your first purchase, next to the same money in the Nifty 50"><i class="ti ti-chart-line" aria-hidden="true"></i> Growth vs Nifty 50</button>
         <button class="btn" id="p-risk-btn"><i class="ti ti-chart-dots" aria-hidden="true"></i> Risk &amp; allocation</button>
         <button class="btn" id="p-stress-btn" title="What today's holdings would have lost in past Indian sell-offs"><i class="ti ti-trending-down" aria-hidden="true"></i> Stress test</button>
+        <button class="btn" id="p-tax-btn" title="Realised gains by financial year, and what is short or long term today"><i class="ti ti-receipt-tax" aria-hidden="true"></i> Tax view</button>
+        <button class="btn" id="p-inc-btn" title="Dividends and bond interest from your holdings, by financial year"><i class="ti ti-coins" aria-hidden="true"></i> Income</button>
         <button class="btn" id="p-csv-btn"><i class="ti ti-download" aria-hidden="true"></i> Export CSV</button>
         <button class="btn" id="p-backup-btn" title="Save your transactions, alerts and watchlist to a file"><i class="ti ti-database-export" aria-hidden="true"></i> Back up</button>
         <button class="btn" id="p-restore-btn" title="Load a backup file, replacing what is saved in this browser"><i class="ti ti-database-import" aria-hidden="true"></i> Restore</button>
         <input type="file" id="p-restore-file" accept=".json,application/json" style="display:none" aria-label="Backup file"/>
+      </div>
+      <div class="err" id="p-tax-err" style="display:none"></div>
+      <div id="p-tax" style="display:none">
+        <div class="ic"><div class="ict">Capital gains</div>
+          <div class="r" style="margin:4px 0 8px"><label class="fl" style="max-width:190px">Financial year of sale<select id="p-tax-fy"></select></label></div>
+          <div class="kg">
+            <div class="kc"><div class="kl">Equity, short term</div><div class="kv" id="p-tax-s">--</div><div class="ks" id="p-tax-sn"></div></div>
+            <div class="kc"><div class="kl">Equity, long term</div><div class="kv" id="p-tax-l">--</div><div class="ks" id="p-tax-ln"></div></div>
+            <div class="kc"><div class="kl">Other, long term</div><div class="kv" id="p-tax-o">--</div><div class="ks" id="p-tax-on"></div></div>
+            <div class="kc"><div class="kl">Added to your income</div><div class="kv" id="p-tax-i">--</div><div class="ks">taxed at your slab rate</div></div>
+          </div>
+          <div class="note" id="p-tax-est"></div>
+          <div class="tbl-wrap" style="margin-top:8px"><table class="tbl"><thead><tr><th>Sold</th><th>Holding</th><th>Qty</th><th>Bought</th><th>Gain</th><th>Taxed as</th></tr></thead><tbody id="p-tax-body"></tbody></table></div>
+        </div>
+        <div class="ic" style="margin-top:9px"><div class="ict">If you sold everything today</div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Holding</th><th>Short-term gain</th><th>Long-term gain</th><th>Next units turn long term</th></tr></thead><tbody id="p-tax-open"></tbody></table></div>
+        </div>
+        <div class="note" id="p-tax-note"></div>
+      </div>
+      <div class="load" id="p-inc-load" style="display:none"></div>
+      <div class="err" id="p-inc-err" style="display:none"></div>
+      <div id="p-inc" style="display:none">
+        <div class="kg3">
+          <div class="kc"><div class="kl" id="p-inc-k0">This year so far</div><div class="kv" id="p-inc-v0">--</div></div>
+          <div class="kc"><div class="kl" id="p-inc-k1">Last year</div><div class="kv" id="p-inc-v1">--</div></div>
+          <div class="kc"><div class="kl">Bond interest, next 12 months</div><div class="kv" id="p-inc-v2">--</div></div>
+        </div>
+        <div class="ic"><div class="ict">Dividends and interest by financial year</div>
+          <div class="cw" style="height:170px"><canvas id="p-inc-c" role="img" aria-label="Dividends and interest received by financial year">Income by year</canvas></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Holding</th><th>This year</th><th>Last year</th><th>Since purchase</th><th>Past 12 months, % of cost</th><th>Latest</th></tr></thead><tbody id="p-inc-body"></tbody></table></div>
+        </div>
+        <div class="note" id="p-inc-note"></div>
       </div>
       <div class="load" id="p-growth-load" style="display:none"></div>
       <div class="err" id="p-growth-err" style="display:none"></div>

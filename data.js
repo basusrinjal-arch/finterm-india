@@ -125,6 +125,11 @@ var RBI_POLICY = { repo: 6.00, sdf: 5.75, msf: 6.25, asOf: '4 Dec 2026', change:
 // Typed in from the official releases; there is no free live feed for them. After updating a
 // figure, update its date here and MACRO_CHECKED: the Macro tab warns once that is 45 days old.
 // Sources: CPI, GDP, unemployment (MoSPI), WPI (DPIIT), reserves (RBI weekly supplement).
+// Capital gains rules used by the Portfolio tab's tax view, checked against the FY 2026-27 tax
+// tables of two fund houses. They hold for sales from FY 2025-26 (`from`) to `to`; sales in
+// other years show their gains without a tax estimate. Check them after every Budget.
+var TAX_RULES = { checked: '2026-12-24', from: 2025, to: 2026, equityShort: 20, long: 12.5, equityExempt: 125000 };
+
 var MACRO_CHECKED = '2026-12-24';
 var MACRO_DATA = [
   { l: 'RBI repo rate', v: RBI_POLICY.repo.toFixed(2) + '%', s: RBI_POLICY.change, c: 'dn' },

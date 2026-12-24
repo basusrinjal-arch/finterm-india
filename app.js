@@ -1487,7 +1487,7 @@ function realPrice(src) { return src === 'live' || src === 'close'; }
 function pMsg(text) { var el = $('p-msg'); el.textContent = text || ''; el.style.display = text ? 'block' : 'none'; }
 function nextTxnId() { return txns.reduce(function (m, t) { return Math.max(m, t.id); }, 0) + 1; }
 // Holdings, risk and stress figures describe the transactions they were run on.
-function portChanged() { saveTxns(); hideGrowth(); hideRisk(); hideStress(); rebuildPort(); renderP(); }
+function portChanged() { saveTxns(); hideGrowth(); hideRisk(); hideStress(); hideTax(); hideIncome(); rebuildPort(); renderP(); }
 
 function addPos() {
   var typ = $('p-type').value, side = $('p-side').value, raw = ($('p-sym').value || '').trim();
@@ -1816,6 +1816,142 @@ function renderAlloc() {
   if (has['Not classified']) notes.push('Not classified means the lists don\'t say what the holding invests in.');
   if (unpriced) notes.push(unpriced + ' holding' + (unpriced === 1 ? ' has' : 's have') + ' no price yet and ' + (unpriced === 1 ? 'is' : 'are') + ' left out.');
   $('p-ac-note').textContent = notes.join(' ');
+}
+
+// Loads whichever lists the holdings need, so their categories and names are known.
+function loadLists() {
+  return Promise.all([txns.some(function (t) { return t.typ === 'mf'; }) ? loadFundList() : null, loadListed()]);
+}
+
+// ---------- TAX VIEW ----------
+function hideTax() { $('p-tax').style.display = 'none'; $('p-tax-err').style.display = 'none'; }
+function doTax() {
+  hideTax(); hideIncome();
+  if (!txns.length) { $('p-tax-err').textContent = 'Add at least one purchase first.'; $('p-tax-err').style.display = 'block'; return; }
+  loadLists().then(function () {
+    var years = {}; years[finYear(istDateStamp())] = 1;
+    txns.forEach(function (t) { if (t.side === 'sell' && t.date) years[finYear(t.date)] = 1; });
+    $('p-tax-fy').innerHTML = Object.keys(years).sort().reverse().map(function (y) { return '<option value="' + y + '">' + fyName(+y) + '</option>'; }).join('');
+    renderTax(); $('p-tax').style.display = 'block';
+  });
+}
+function renderTax() {
+  var fy = +$('p-tax-fy').value, lots = gainLots(txns), today = istDateStamp(), R = TAX_RULES;
+  function kind(l) { return taxKind({ typ: l.typ, cat: assetCat(l), cls: classOf(l) }); }
+  function term(l, k, end) { return gainTerm(k, l.buy, end, l.typ === 'etf'); }
+  var LABEL = { short: 'Equity, short term', long: 'long', slab: 'Added to income' };
+  function bucket(k, t) { return t == null ? 'unsure' : t === 'long' ? (k === 'equity' ? 'longEq' : 'longOther') : t; }
+  var b = { short: 0, slab: 0, longEq: 0, longOther: 0, unsure: 0 }, old = false, sgb = false;
+  var rows = lots.sold.filter(function (l) { return l.sell && finYear(l.sell) === fy; }).map(function (l) {
+    var k = kind(l), t = term(l, k, l.sell), bk = bucket(k, t);
+    b[bk] += l.gain;
+    if (k === 'equity' && l.buy && l.buy < '2018-02-01') old = true;
+    if (/^SGB/.test(l.sym)) sgb = true;
+    return { l: l, as: bk === 'unsure' ? (l.buy ? 'Not worked out' : 'No purchase date') : bk === 'longEq' ? 'Equity, long term' : bk === 'longOther' ? 'Other, long term' : LABEL[t] };
+  }).sort(function (x, y) { return x.l.sell < y.l.sell ? 1 : -1; });
+  function put(id, v) { var e = $(id); e.textContent = v ? signedIN(v) : 'Rs 0'; e.className = 'kv ' + (v > 0 ? 'up' : v < 0 ? 'dn' : ''); }
+  put('p-tax-s', b.short); put('p-tax-l', b.longEq); put('p-tax-o', b.longOther); put('p-tax-i', b.slab);
+  var known = fy >= R.from && fy <= R.to, e = taxEstimate(b, R), msg;
+  $('p-tax-sn').textContent = known ? 'taxed at ' + R.equityShort + '%' : ''; $('p-tax-on').textContent = known ? 'taxed at ' + R.long + '%' : '';
+  $('p-tax-ln').textContent = known ? R.long + '% above ' + fIN(R.equityExempt) + ' a year' : '';
+  if (!known) msg = 'The rates here are for sales from ' + fyName(R.from) + ' to ' + fyName(R.to) + ', so only the gains are shown for ' + fyName(fy) + '.';
+  else {
+    msg = 'Estimated tax on these sales: ' + fIN(Math.round(e.tax)) + ', before cess and surcharge' + (e.slab > 0 ? ', plus tax at your slab rate on ' + fIN(e.slab) : '') + '. '
+      + 'Used ' + fIN(e.exemptUsed) + ' of the ' + fIN(R.equityExempt) + ' yearly exemption for long-term equity gains.'
+      + (e.lossLeft < -0.5 ? ' A loss of ' + fIN(-e.lossLeft) + ' is left after setting it against gains; it can be carried forward if you file on time.' : '');
+  }
+  if (b.unsure) msg += ' ' + signedIN(b.unsure) + ' is not in the estimate (marked "Not worked out" or "No purchase date" below).';
+  $('p-tax-est').textContent = msg;
+  $('p-tax-body').innerHTML = rows.length ? rows.map(function (r) {
+    return '<tr><td>' + fmtDay(r.l.sell) + '</td><td>' + escapeHTML(dispName(r.l, 30)) + '</td><td>' + round6(r.l.qty) + '</td><td>' + (r.l.buy ? fmtDay(r.l.buy) : 'no date') + '</td><td class="' + (r.l.gain >= 0 ? 'up' : 'dn') + '">' + signedIN(r.l.gain) + '</td><td>' + r.as + '</td></tr>';
+  }).join('') : '<tr><td colspan="6" style="color:#8892a4">No sales in ' + fyName(fy) + '.</td></tr>';
+  var openBy = {}, px = {}; port.forEach(function (p) { px[p.key] = p.price; });
+  lots.open.forEach(function (l) {
+    var o = openBy[l.key] = openBy[l.key] || { l: l, s: 0, g: 0, next: null, nq: 0, k: kind(l) }, t = term(l, o.k, today), gain = px[l.key] ? l.qty * (px[l.key] - l.buyPx) : null;
+    if (gain == null || t == null) { o.no = gain == null ? 'no price yet' : o.k === 'unsure' ? 'depends on the fund\'s mix' : 'no purchase date'; return; }
+    if (t === 'long') o.g += gain; else o.s += gain;
+    if (t !== 'long' && o.k !== 'tbill' && !(o.k === 'debt' && l.buy >= '2023-04-01')) {
+      var months = o.k === 'unlisted' || (o.k === 'debt' && l.typ !== 'etf') ? 24 : 12, d = new Date(Date.parse(addMonths(l.buy, months)) + 86400000).toISOString().slice(0, 10);
+      if (!o.next || d < o.next) { o.next = d; o.nq = l.qty; } else if (d === o.next) o.nq += l.qty;
+    }
+  });
+  function cell(v) { return Math.abs(v) < 0.005 ? '<td style="color:#8892a4">--</td>' : '<td class="' + (v >= 0 ? 'up' : 'dn') + '">' + signedIN(v) + '</td>'; }
+  $('p-tax-open').innerHTML = Object.keys(openBy).map(function (k) {
+    var o = openBy[k], who = '<tr><td>' + escapeHTML(dispName(o.l, 34)) + '</td>';
+    if (o.no) return who + '<td colspan="3" style="color:#8892a4">Not worked out: ' + o.no + '</td></tr>';
+    return who + cell(o.s) + cell(o.g) + '<td>' + (o.next ? fmtDay(o.next) + ' (' + round6(o.nq) + ')' : o.k === 'debt' && o.s ? 'never: always at your slab rate' : o.k === 'tbill' ? 'never' : 'all long term') + '</td></tr>';
+  }).join('') || '<tr><td colspan="4" style="color:#8892a4">Nothing held.</td></tr>';
+  $('p-tax-note').textContent = 'Sales are matched to your earliest purchases first. For funds, the law does this folio by folio, so your statement can differ if you hold one fund in several folios. '
+    + 'Rules checked on ' + fmtDay(R.checked) + ' for ' + fyName(R.from) + ' and ' + fyName(R.to) + '. '
+    + (old ? 'Shares and equity funds bought before 1 Feb 2018 can use their 31 Jan 2018 price as cost, which is not done here, so that gain may be overstated. ' : '')
+    + (sgb ? 'Gold bonds held from original issue to maturity by an individual are tax-free; the gain shown here assumes they were sold or bought on the exchange. ' : '')
+    + 'An estimate for learning, not tax advice: check with your broker\'s tax report or a chartered accountant before filing.';
+}
+
+// ---------- DIVIDENDS AND INTEREST ----------
+var incomeBusy = false, incomeSeq = 0;
+function hideIncome() { incomeSeq++; incomeBusy = false; $('p-inc').style.display = 'none'; $('p-inc-err').style.display = 'none'; $('p-inc-load').style.display = 'none'; }
+async function doIncome() {
+  if (incomeBusy) return;
+  hideTax(); hideIncome();
+  var err = $('p-inc-err'), load = $('p-inc-load'), seq = incomeSeq;
+  if (!txns.length) { err.textContent = 'Add at least one purchase first.'; err.style.display = 'block'; return; }
+  if (!LIVE_MODE) { err.textContent = 'Dividends are only loaded in live mode: switch it on first.'; err.style.display = 'block'; return; }
+  incomeBusy = true; load.style.display = 'block'; load.textContent = 'Loading dividends...';
+  await loadLists();
+  var seen = {}, all = txns.filter(function (t) { var k = holdingKey(t); if (seen[k]) return false; return (seen[k] = 1); }), rows = [], notes = [], failed = [], undated = [], today = istDateStamp(), sgb = 0, funds = 0, idcw = 0;
+  for (var i = 0; i < all.length; i++) {
+    var a = all[i], key = holdingKey(a), pays = [], next = 0;
+    if (txns.some(function (t) { return holdingKey(t) === key && !t.date; })) { undated.push(dispName(a, 24)); continue; }
+    if (a.typ === 'mf') { if (/idcw|dividend|income distribution/i.test(a.name || '')) idcw++; else funds++; continue; }
+    if (a.typ === 'bond') {
+      var b = listed && listed.bySym[a.sym], rate = b && couponRate(b.name);
+      if (/^SGB/.test(a.sym)) { sgb++; continue; }
+      if (b && b.cat === 'T-Bill') continue;
+      if (!b || !rate || !b.maturity) { failed.push(dispName(a, 24)); continue; }
+      var first = txns.filter(function (t) { return holdingKey(t) === key; }).map(function (t) { return t.date; }).sort()[0];
+      couponDates(b.maturity, first, today).forEach(function (d) { var q = qtyBefore(txns, key, d); if (q > 0) pays.push({ date: d, amt: q * rate / 2 }); });
+      var held = qtyBefore(txns, key, '9999-12-31');
+      next = couponDates(b.maturity, today, addMonths(today, 12)).length * held * rate / 2;
+    } else {
+      load.textContent = 'Loading dividends: ' + dispName(a, 30) + ' (' + (i + 1) + ' of ' + all.length + ')...';
+      try { (await fetchEvents(a.sym)).divs.forEach(function (d) { var q = d.date <= today ? qtyBefore(txns, key, d.date) : 0; if (q > 0) pays.push({ date: d.date, amt: q * d.amt }); }); }
+      catch (e) { failed.push(dispName(a, 24)); continue; }
+      if (seq !== incomeSeq) return;
+    }
+    rows.push({ a: a, key: key, pays: pays, next: next });
+  }
+  if (seq !== incomeSeq) return;
+  incomeBusy = false; load.style.display = 'none';
+  var fy = finYear(today), years = {}, cost = {}; port.forEach(function (p) { cost[p.key] = p.invested; });
+  function sum(p, f) { return p.reduce(function (s, x) { return f(x) ? s + x.amt : s; }, 0); }
+  function inYear(y) { return function (x) { return finYear(x.date) === y; }; }
+  rows.forEach(function (r) {
+    r.now = sum(r.pays, inYear(fy)); r.last = sum(r.pays, inYear(fy - 1)); r.all = sum(r.pays, function () { return true; });
+    r.ttm = sum(r.pays, function (x) { return x.date > addMonths(today, -12); });
+    r.pays.forEach(function (x) { var y = years[finYear(x.date)] = years[finYear(x.date)] || { div: 0, int: 0 }; y[r.a.typ === 'bond' ? 'int' : 'div'] += x.amt; });
+  });
+  function tot(k) { return rows.reduce(function (s, r) { return s + r[k]; }, 0); }
+  $('p-inc-k0').textContent = fyName(fy) + ' so far'; $('p-inc-v0').textContent = fIN(tot('now'));
+  $('p-inc-k1').textContent = fyName(fy - 1); $('p-inc-v1').textContent = fIN(tot('last')); $('p-inc-v2').textContent = fIN(tot('next'));
+  var ys = Object.keys(years).map(Number).sort(), lab = []; for (var y = ys.length ? ys[0] : fy; y <= fy; y++) lab.push(y);
+  dC('p-inc-c');
+  $('p-inc').style.display = 'block';
+  CH['p-inc-c'] = new Chart($('p-inc-c').getContext('2d'), { type: 'bar', data: { labels: lab.map(fyName), datasets: [
+    { label: 'Dividends', data: lab.map(function (y) { return years[y] ? r2(years[y].div) : 0; }), backgroundColor: '#FF9933', maxBarThickness: 46 },
+    { label: 'Bond interest', data: lab.map(function (y) { return years[y] ? r2(years[y].int) : 0; }), backgroundColor: '#60A5FA', maxBarThickness: 46 }] },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 6 } }, tooltip: { callbacks: { label: function (it) { return it.dataset.label + ': ' + fIN(it.raw); } } } }, scales: { x: { stacked: true, grid: { display: false }, ticks: { color: '#8892a4', font: { size: 10 } } }, y: { stacked: true, grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { maxTicksLimit: 5, color: '#8892a4', font: { size: 10 }, callback: function (v) { return fIN(v); } } } } } });
+  rows.sort(function (x, y) { return y.ttm - x.ttm || y.all - x.all; });
+  $('p-inc-body').innerHTML = rows.map(function (r) {
+    var l = r.pays[r.pays.length - 1];
+    return '<tr><td>' + escapeHTML(dispName(r.a, 30)) + '</td><td>' + (r.now ? fIN(r.now) : '--') + '</td><td>' + (r.last ? fIN(r.last) : '--') + '</td><td>' + (r.all ? fIN(r.all) : '--') + '</td><td>' + (r.ttm && cost[r.key] ? f1(r.ttm / cost[r.key] * 100) + '%' : '--') + '</td><td>' + (l ? fIN(l.amt) + ', ' + fmtDay(l.date) : 'none yet') + '</td></tr>';
+  }).join('') || '<tr><td colspan="6" style="color:#8892a4">No shares, ETFs or bonds with income found.</td></tr>';
+  if (failed.length) notes.push('Could not work out: ' + failed.join(', ') + '.');
+  if (undated.length) notes.push('Left out because a trade has no date: ' + undated.join(', ') + '.');
+  if (funds) notes.push('Growth-plan funds pay nothing out; their income is already in the NAV.');
+  if (idcw) notes.push('Payouts from IDCW funds are not in the free data, so ' + (idcw === 1 ? 'one fund is' : idcw + ' funds are') + ' left out.');
+  if (sgb) notes.push('Gold bond interest is 2.5% a year on the issue price, which is not in the free data, so ' + (sgb === 1 ? 'one gold bond is' : sgb + ' gold bonds are') + ' left out.');
+  $('p-inc-note').textContent = 'Dividends are counted on the ex-dividend date for the shares you held the day before, and reach your bank some weeks later. Bond interest is counted on its due date. Amounts are before tax and TDS; both are taxed at your slab rate. ' + notes.join(' ');
 }
 
 function renderXirr(sim) {
@@ -2488,6 +2624,9 @@ document.addEventListener('DOMContentLoaded', function () {
   $('p-growth-btn').addEventListener('click', doGrowth);
   $('p-risk-btn').addEventListener('click', doRisk);
   $('p-stress-btn').addEventListener('click', doStress);
+  $('p-tax-btn').addEventListener('click', doTax);
+  $('p-tax-fy').addEventListener('change', renderTax);
+  $('p-inc-btn').addEventListener('click', doIncome);
   $('pl-run-btn').addEventListener('click', doPlan);
   $('p-backup-btn').addEventListener('click', downloadBackup);
   $('p-restore-btn').addEventListener('click', function () { $('p-restore-file').value = ''; $('p-restore-file').click(); });

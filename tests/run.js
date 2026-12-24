@@ -723,6 +723,41 @@
     eq(L.newTrades([a.list[1]], [a.list[1], a.list[1]]).length, 1, 'two identical trades are two trades');
   });
 
+  test('taxKind and gainTerm follow the FY 2026-27 rules', function () {
+    function k(typ, cat, cls) { return L.taxKind({ typ: typ, cat: cat, cls: cls }); }
+    eq(k('stock', '', 'Equity'), 'equity'); eq(k('mf', 'Arbitrage', 'Hybrid'), 'equity'); eq(k('mf', 'Conservative Hybrid', 'Hybrid'), 'debt');
+    eq(k('mf', 'Multi Asset Allocation', 'Hybrid'), 'unsure'); eq(k('mf', 'Liquid', 'Cash'), 'debt'); eq(k('etf', 'Gold ETF', 'Gold and silver'), 'listed');
+    eq(k('mf', 'FoF Domestic', 'Gold and silver'), 'unlisted'); eq(k('mf', 'FoF Overseas', 'Equity'), 'unlisted'); eq(k('etf', 'International ETF', 'Equity'), 'listed');
+    eq(k('bond', 'G-Sec', 'Debt'), 'listed'); eq(k('bond', 'T-Bill', 'Cash'), 'tbill');
+    eq(L.gainTerm('equity', '2025-01-10', '2026-01-10'), 'short', 'exactly 12 months is not more than 12');
+    eq(L.gainTerm('equity', '2025-01-10', '2026-01-11'), 'long');
+    eq(L.gainTerm('debt', '2023-04-01', '2030-01-01'), 'slab'); eq(L.gainTerm('debt', '2023-03-31', '2025-04-01'), 'long'); eq(L.gainTerm('debt', '2023-03-31', '2025-03-31'), 'slab');
+    eq(L.gainTerm('unlisted', '2025-01-01', '2026-06-01'), 'slab'); eq(L.gainTerm('listed', '2025-01-01', '2026-06-01'), 'long');
+    eq(L.gainTerm('equity', null, '2026-01-01'), null); eq(L.gainTerm('unsure', '2020-01-01', '2026-01-01'), null);
+    eq(L.addMonths('2024-02-29', 12), '2025-02-28'); eq(L.addMonths('2026-08-31', -6), '2026-02-28');
+  });
+  test('gainLots matches first in first out and agrees with realised P&L', function () {
+    var t = [{ id: 1, sym: 'A.NS', typ: 'stock', side: 'buy', qty: 10, price: 100, date: '2024-01-01' }, { id: 2, sym: 'A.NS', typ: 'stock', side: 'buy', qty: 10, price: 200, date: '2025-01-01' }, { id: 3, sym: 'A.NS', typ: 'stock', side: 'sell', qty: 15, price: 300, date: '2025-06-01' }];
+    var g = L.gainLots(t);
+    eq(g.sold.map(function (l) { return l.qty + '@' + l.buyPx; }).join(), '10@100,5@200'); eq(g.open.length, 1); eq(g.open[0].qty, 5);
+    near(g.sold.reduce(function (s, l) { return s + l.gain; }, 0), L.buildHoldings(t).realised, 1e-9);
+    eq(L.finYear('2026-03-31'), 2025); eq(L.finYear('2026-04-01'), 2026); eq(L.fyName(2026), 'FY 2026-27'); eq(L.fyName(1999), 'FY 1999-00');
+  });
+  test('taxEstimate applies the exemption and sets losses off in the allowed order', function () {
+    var R = { equityShort: 20, long: 12.5, equityExempt: 125000 };
+    eq(L.taxEstimate({ longEq: 125000 }, R).tax, 0); eq(L.taxEstimate({ longEq: 225000 }, R).tax, 12500); eq(L.taxEstimate({ short: 50000 }, R).tax, 10000);
+    var a = L.taxEstimate({ short: 50000, longEq: -80000 }, R); eq(a.tax, 10000, 'a long-term loss cannot reduce short-term gains'); eq(a.lossLeft, -80000);
+    var b = L.taxEstimate({ short: -60000, longOther: 100000 }, R); eq(b.tax, 5000); eq(b.lossLeft, 0);
+    eq(L.taxEstimate({ longEq: 100000, longOther: 40000 }, R).tax, 5000, 'the exemption is only for equity');
+    eq(L.taxEstimate({ slab: 30000 }, R).slab, 30000);
+  });
+  test('income: units held before the ex-date and half-yearly coupon dates', function () {
+    var t = [{ id: 1, sym: 'A.NS', typ: 'stock', side: 'buy', qty: 10, price: 1, date: '2026-01-10' }, { id: 2, sym: 'A.NS', typ: 'stock', side: 'sell', qty: 4, price: 1, date: '2026-05-01' }];
+    eq(L.qtyBefore(t, 'A.NS', '2026-01-10'), 0); eq(L.qtyBefore(t, 'A.NS', '2026-01-11'), 10); eq(L.qtyBefore(t, 'A.NS', '2026-06-01'), 6);
+    eq(L.couponDates('2033-01-27', '2025-07-27', '2026-12-24').join(), '2026-01-27,2026-07-27');
+    eq(L.couponRate('6.68% GOI 2033'), 6.68); eq(L.couponRate('SGB 2.50% 2028'), null);
+  });
+
   // ---------- runner ----------
   async function run() {
     var passed = 0, failed = [], lines = [];
