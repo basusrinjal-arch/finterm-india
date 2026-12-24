@@ -381,7 +381,7 @@ function renderT() {
   if (!tdata) return;
   var closes = tdata.closes, vols = tdata.vols, dates = tdata.dates;
   var s20 = sma(closes, 20), s50 = sma(closes, 50), e12 = ema(closes, 12), e26 = ema(closes, 26);
-  var bb = boll(closes), r = rsiCalc(closes), macdR = macdCalc(closes), at = atrCalc(closes);
+  var bb = boll(closes), r = rsiCalc(closes), macdR = macdCalc(closes), at = atrCalc(tdata.hist);
   var ml = macdR.line, ms = macdR.signal;
   // About one candle per 7 pixels, so a year on a phone shows weekly candles
   var wantCandles = $('t-style').value === 'candle';
@@ -393,7 +393,7 @@ function renderT() {
   dC('t-c');
   var sim = tdata.hist.src !== 'live' ? ' SIMULATED prices: live data could not be loaded.' : '';
   $('t-note').textContent = (cd ? 'Each candle is one ' + cd.unit + ': green closed above its open, red below. Bars at the bottom are volume.' + (cd.unit === 'day' ? '' : ' Indicators are still worked out on daily closes.')
-    : wantCandles ? 'Candles need live prices with opens, highs and lows, so this is a line of closes.' : 'Daily closes.') + sim;
+    : wantCandles ? 'Candles need live prices with opens, highs and lows, so this is a line of closes.' : 'Daily closes.') + (lastVal(at) == null && closes.length >= 14 ? ' ATR needs highs and lows, so it is not shown.' : '') + sim;
   if (cd) drawCandles(cd, ds);
   else CH['t-c'] = new Chart($('t-c').getContext('2d'), { type: 'line', data: { labels: dates, datasets: ds }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 9, padding: 6 } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7, color: '#8892a4', font: { size: 10 } } }, y: { grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { color: '#8892a4', font: { size: 10 }, callback: function (v) { return 'Rs ' + v.toFixed(0); } } } } } });
 

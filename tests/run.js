@@ -796,6 +796,24 @@
     eq(L.readBackup(L.makeBackup({ targets: { Equity: 70, Debt: 30 } }, 'x')).targets.Debt, 30);
   });
 
+  test('atrCalc uses highs, lows and gaps with Wilder smoothing', function () {
+    var h = { prices: [10, 11, 15, 14], highs: [11, 12, 16, 15], lows: [9, 10, 14, 13] };
+    // true ranges: 2; 2; 16 - 11 = 5 (gap up from 11); 15 - 13 = 2
+    eq(L.atrCalc(h, 2).join(), ',2,3.5,2.75');
+    eq(L.atrCalc({ prices: [10, 5], highs: [10, 6], lows: [10, 4] }, 2)[1], 3, 'gap down: 10 - 4');
+    var flat = { prices: [], highs: [], lows: [] }; for (var i = 0; i < 20; i++) { flat.prices.push(100); flat.highs.push(103); flat.lows.push(98); }
+    eq(L.lastVal(L.atrCalc(flat)), 5, 'closes never move but the daily range is 5');
+    eq(L.atrCalc(flat)[12], null); eq(L.atrCalc(flat)[13], 5);
+    eq(L.lastVal(L.atrCalc({ prices: [1, 2, 3] }, 2)), null, 'no highs and lows');
+    eq(L.lastVal(L.atrCalc({ prices: [1, 2], highs: [null, null], lows: [null, null] }, 2)), null);
+  });
+
+  test('rsiCalc matches the published worked example of Wilder\'s RSI', function () {
+    var c = [44.34, 44.09, 44.15, 43.61, 44.33, 44.83, 45.10, 45.42, 45.84, 46.08, 45.89, 46.03, 45.61, 46.28, 46.28, 46.00, 46.03, 46.41, 46.22, 45.64];
+    var r = L.rsiCalc(c, 14); eq(r.length, c.length); eq(r[13], null);
+    [70.53, 66.32, 66.55, 69.41, 66.36, 57.97].forEach(function (v, i) { near(r[14 + i], v, 0.12); }); // the example's own prices have two more decimals
+  });
+
   // ---------- runner ----------
   async function run() {
     var passed = 0, failed = [], lines = [];
