@@ -383,9 +383,9 @@ function renderT() {
   var s20 = sma(closes, 20), s50 = sma(closes, 50), e12 = ema(closes, 12), e26 = ema(closes, 26);
   var bb = boll(closes), r = rsiCalc(closes), macdR = macdCalc(closes), at = atrCalc(closes);
   var ml = macdR.line, ms = macdR.signal;
-  // At most one candle per 7 pixels, so a year on a phone shows weekly candles
+  // About one candle per 7 pixels, so a year on a phone shows weekly candles
   var wantCandles = $('t-style').value === 'candle';
-  var cd = wantCandles ? toCandles(tdata.hist, Math.max(30, Math.floor(($('t-main').clientWidth || 700) / 7))) : null;
+  var cd = wantCandles ? toCandles(tdata.hist, Math.max(60, Math.floor(($('t-main').clientWidth || 700) / 7))) : null;
   var ds = cd ? candleDatasets(cd.bars) : [{ label: 'Price', data: closes, borderColor: '#FF9933', borderWidth: 1.5, pointRadius: 0, fill: false, order: 10 }];
   if (inds.sma) { ds.push({ label: 'SMA 20', data: s20, borderColor: '#4ADE80', borderWidth: 1, pointRadius: 0, fill: false, order: 5, borderDash: [4, 2] }); ds.push({ label: 'SMA 50', data: s50, borderColor: '#F87171', borderWidth: 1, pointRadius: 0, fill: false, order: 4, borderDash: [6, 3] }); }
   if (inds.ema) { ds.push({ label: 'EMA 12', data: e12, borderColor: '#60A5FA', borderWidth: 1, pointRadius: 0, fill: false, order: 3, borderDash: [3, 1] }); ds.push({ label: 'EMA 26', data: e26, borderColor: '#C29CF0', borderWidth: 1, pointRadius: 0, fill: false, order: 2, borderDash: [5, 2] }); }
@@ -988,8 +988,23 @@ function doBacktest() {
     dC('bt-c');
     addNiftyToBacktest(++btSeq, period, dates.slice(0, equity.length), capital);
     var bhEquity = bh.equity;
+    renderDrawdown(dates.slice(0, equity.length), equity, bhEquity);
     CH['bt-c'] = new Chart($('bt-c').getContext('2d'), { type: 'line', data: { labels: dates.slice(0, equity.length), datasets: [{ label: 'Strategy', data: equity, borderColor: '#4ADE80', borderWidth: 1.5, pointRadius: 0, fill: false }, { label: 'Buy and hold', data: bhEquity, borderColor: '#8892a4', borderWidth: 1, pointRadius: 0, fill: false, borderDash: [5, 3] }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 6 } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7, color: '#8892a4', font: { size: 10 } } }, y: { grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { color: '#8892a4', font: { size: 10 }, callback: function (v) { return fIN(v); } } } } } });
   });
+}
+
+// Drawdowns of the strategy and of buy and hold, with the dates of each one's deepest fall.
+function renderDrawdown(dates, equity, bhEquity) {
+  var a = drawdowns(equity), b = drawdowns(bhEquity);
+  function line(label, d, col, dash) { return { label: label, data: d.series, borderColor: col, backgroundColor: col === '#F87171' ? 'rgba(248,113,113,0.12)' : 'transparent', borderWidth: dash ? 1 : 1.5, borderDash: dash || [], pointRadius: 0, fill: dash ? false : 'origin' }; }
+  dC('bt-ddc');
+  CH['bt-ddc'] = new Chart($('bt-ddc').getContext('2d'), { type: 'line', data: { labels: dates, datasets: [line('Strategy', a, '#F87171'), line('Buy and hold', b, '#8892a4', [5, 3])] }, options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { display: true, labels: { color: '#8892a4', font: { size: 10 }, boxWidth: 10, padding: 6 } }, tooltip: { callbacks: { label: function (it) { return it.dataset.label + ': ' + f1(it.raw) + '%'; } } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7, maxRotation: 0, color: '#8892a4', font: { size: 10 } } }, y: { max: 0, grid: { color: 'rgba(136,146,164,0.1)' }, ticks: { maxTicksLimit: 5, color: '#8892a4', font: { size: 10 }, callback: function (v) { return f1(v) + '%'; } } } } } });
+  function say(who, d) {
+    var w = d.worst;
+    if (w.from == null) return who + ' never fell below an earlier high.';
+    return who + ': deepest fall ' + f1(w.depth) + '%, from ' + fmtDay(dates[w.from]) + ' to ' + fmtDay(dates[w.to]) + ', ' + (w.back == null ? 'not made good by the end.' : 'made good on ' + fmtDay(dates[w.back]) + '.');
+  }
+  $('bt-dd-note').textContent = (btResult && btResult.src !== 'live' ? 'SIMULATED prices. ' : '') + say('Strategy', a) + ' ' + say('Buy and hold', b);
 }
 
 // Benchmark price on each of `dates`: the last close on or before that day (null before
