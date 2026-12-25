@@ -1,16 +1,19 @@
 name: Refresh fund, ETF and G-Sec lists
 
-# Every Saturday at 06:00 IST (00:30 UTC), after Friday's NSE close:
+# Monday to Friday at 23:50 IST (18:20 UTC), skipping NSE holidays. NSE's last file of the day, the
+# index closes, comes out at about 23:20 IST.
 #   data/exchange.json  ETFs, G-Secs, SDLs, T-bills and SGBs with their NSE closes (from NSE)
+#   data/market.json    upcoming results dates, FII/DII flows, holidays and coming dividends (from NSE)
+#   data/stocks.json    name, close, P/E, market cap and dividend yield of every NSE company (from NSE)
+#   data/options.json   NIFTY and BANKNIFTY expiries, lot sizes and option closes (from NSE)
+# Every Saturday at 06:00 IST (00:30 UTC), all of those again and:
 #   data/funds.json     active mutual fund schemes (AMFI, via mfapi.in)
 #   data/isin.json      fund ISINs, for importing statements (same source)
-#   data/market.json    upcoming results dates, FII/DII flows, holidays and coming dividends (from NSE)
-#   data/stocks.json    P/E, market cap and dividend yield of every NSE company (from NSE)
-#   data/options.json   NIFTY and BANKNIFTY expiries, lot sizes and option closes (from NSE)
 # If any changed, they are committed to main and the site is tested and deployed.
 # To run it now: Actions tab > "Refresh fund, ETF and G-Sec lists" > Run workflow.
 on:
   schedule:
+    - cron: '20 18 * * 1-5'
     - cron: '30 0 * * 6'
   workflow_dispatch:
 
@@ -19,7 +22,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # At 18:20 UTC the date is the same in UTC and in India, and it stays so in UTC if GitHub starts late.
+  trading-day:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      go: ${{ steps.day.outputs.go }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: main
+      - name: Was NSE open today?
+        id: day
+        env:
+          CRON: ${{ github.event.schedule }}
+        run: |
+          holiday=$(jq -r --arg d "$(date -u +%F)" '.holidays[$d] // empty' data/market.json)
+          if [ "$CRON" = '20 18 * * 1-5' ] && [ -n "$holiday" ]; then
+            echo "NSE was closed today ($holiday), so there is nothing new."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
   refresh:
+    needs: trading-day
+    if: ${{ needs.trading-day.outputs.go == 'true' }}
     # Windows, because the scripts are written for Windows PowerShell 5.1.
     runs-on: windows-latest
     permissions:
@@ -42,6 +72,7 @@ jobs:
 
       - name: Rebuild the fund list (AMFI)
         id: amfi
+        if: ${{ github.event.schedule != '20 18 * * 1-5' }}
         continue-on-error: true
         shell: powershell
         run: .\tools\update-fund-list.ps1
@@ -64,6 +95,15 @@ jobs:
         shell: powershell
         run: .\tools\update-options-data.ps1
 
+      - name: Say so if NSE's files for today were not out yet
+        if: ${{ github.event.schedule == '20 18 * * 1-5' }}
+        shell: bash
+        run: |
+          for f in stocks options; do
+            d=$(sed -n 's/^"date":"\([0-9-]*\)".*/\1/p' "data/$f.json" | head -1)
+            [ "$d" = "$(date -u +%F)" ] || echo "::warning::data/$f.json is for $d, not today. The next run will catch up."
+          done
+
       - name: Commit the lists if they changed
         id: commit
         shell: bash
@@ -76,7 +116,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add data/exchange.json data/funds.json data/isin.json data/market.json data/stocks.json data/options.json
-          git commit -m "Refresh fund, ETF and G-Sec lists"
+          git commit -m "Refresh NSE prices and lists"
           git push origin HEAD:main
           echo "changed=true" >> "$GITHUB_OUTPUT"
 

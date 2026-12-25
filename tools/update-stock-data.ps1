@@ -1,10 +1,13 @@
-# Rebuilds data/stocks.json: P/E, market cap and dividend yield of every company listed on NSE's
-# main board, for the Analyse, Compare and Screener tabs.
+# Rebuilds data/stocks.json: name, close, P/E, market cap and dividend yield of every company listed
+# on NSE's main board, for search and the Analyse, Compare and Screener tabs.
 #   powershell -ExecutionPolicy Bypass -File tools\update-stock-data.ps1
 # Sources (NSE, no login), all for the latest trading day that has been published:
 #   archives/equities/bhavcopy/pr/PRddmmyy.zip     closes, market cap
-#   content/equities/peDetail/PE_ddmmyy.csv        P/E (NSE's "symbol P/E", last four quarters)
-#   content/indices/ind_close_all_ddmmyyyy.csv     index closes, P/E and dividend yield
+#   content/equities/peDetail/PE_ddmmyy.csv        P/E (NSE's "symbol P/E", last four quarters).
+#                                                  Out at 09:25 IST, so it uses the close of the day
+#                                                  before; it is restated here for the day's own close
+#   content/equities/EQUITY_L.csv                  company names
+#   content/indices/ind_close_all_ddmmyyyy.csv     index closes, P/E and dividend yield (out at 23:20 IST)
 #   content/indices/ind_nifty50list.csv            NIFTY 50 members and their industries
 #   nseindia.com/api/corporates-corporateActions   dividends, splits and bonus issues, 1 year
 # Dividend yield = dividends that went ex in the last 12 months / the close. Dividends paid
@@ -76,6 +79,16 @@ try {
     }
   }
 
+  # ---------- names ----------
+  $names = @{}
+  foreach ($r in ((Get-Nse "$arch/content/equities/EQUITY_L.csv" -timeout 30) | ConvertFrom-Csv)) {
+    $n = (([string]$r.'NAME OF COMPANY') -replace '\s+', ' ' -replace '(?i)[\s,.]+(Limited|Ltd)\.?\s*$', '').Trim()
+    # some are all in capitals: long words are eased, short ones may be initials
+    if ($n -ceq $n.ToUpper()) { $n = [regex]::Replace($n, '[A-Z]{5,}', { param($m) $m.Value.Substring(0, 1) + $m.Value.Substring(1).ToLower() }) }
+    if ($r.SYMBOL -and $n) { $names[$r.SYMBOL.Trim()] = $n }
+  }
+  if ($names.Count -lt 1500) { throw "NSE's company list has only $($names.Count) names." }
+
   # ---------- prices, market cap, P/E ----------
   $pe = @{}; foreach ($r in (Import-Csv "$tmp\pe.csv")) { $pe[$r.SYMBOL.Trim()] = ConvertTo-Num $r.'SYMBOL P/E' }
   $px = @{}; foreach ($r in (Import-Csv "$tmp\pd$dmY4.csv")) { if ($r.SERIES.Trim() -in 'EQ', 'BE', 'BZ') { $px[$r.SYMBOL.Trim()] = $r } }
@@ -92,9 +105,9 @@ try {
       $k = 1.0; foreach ($f in $factors[$s]) { if ($f.ex -gt $v.ex) { $k *= $f.v } }
       $dps += $v.v / $k
     }
-    $cr = $m / 1e7
-    $stocks[$s] = @($close, (ConvertTo-Num $p.PREV_CL_PR), [math]::Round($cr, $(if ($cr -lt 100) { 2 } else { 0 })), $(if ($pe[$s] -gt 0) { $pe[$s] } else { $null }),
-      $(if ($unread.ContainsKey($s)) { $null } else { [math]::Round($dps / $close * 100, 2) }))
+    $cr = $m / 1e7; $prev = ConvertTo-Num $p.PREV_CL_PR
+    $stocks[$s] = @($close, $prev, [math]::Round($cr, $(if ($cr -lt 100) { 2 } else { 0 })), $(if ($pe[$s] -gt 0 -and $prev -gt 0) { [math]::Round($pe[$s] * $close / $prev, 2) } else { $null }),
+      $(if ($unread.ContainsKey($s)) { $null } else { [math]::Round($dps / $close * 100, 2) }), $(if ($names[$s]) { $names[$s] } else { $r.name.Trim() }))
   }
   if ($stocks.Count -lt 1500) { throw "Only $($stocks.Count) companies read." }
 
@@ -116,7 +129,7 @@ try {
     ('"updated":"' + (Get-Date).ToString('yyyy-MM-dd') + '"')
     ('"date":"' + $date + '"')
     '"source":"NSE daily reports, index list and corporate actions (nseindia.com)"'
-    '"note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %]; null = NSE gives none. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close]."'
+    '"note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %, company]; null = NSE gives none. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close]."'
     ('"index":{' + (($idx.Keys | Sort-Object | ForEach-Object { (ConvertTo-JsonValue $_) + ':' + (ConvertTo-JsonRow $idx[$_]) }) -join ',') + '}')
     ('"nifty50":[' + "`n" + (($n50 | ForEach-Object { ConvertTo-JsonRow $_ }) -join ",`n") + "`n]")
     ('"stocks":{' + "`n" + (($stocks.Keys | Sort-Object | ForEach-Object { (ConvertTo-JsonValue $_) + ':' + (ConvertTo-JsonRow $stocks[$_]) }) -join ",`n") + "`n}")

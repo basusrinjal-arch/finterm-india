@@ -193,6 +193,8 @@ input[type=file] { height: auto; padding: 6px 8px; }
 .ac-list li[aria-selected="true"] { background: var(--saf-bg); }
 .ac-list li:hover { background: var(--sur2); }
 .ac-list .ac-sub { display: block; margin-top: 2px; font-size: 12px; color: var(--mut); }
+#sym-dd { position: fixed; top: 0; z-index: 70; max-width: none; }
+#sym-dd li { font-size: 14px; }
 .ac-list li.ac-empty { cursor: default; color: var(--mut); background: none; }
 
 /* ---------- the stock on screen ---------- */
@@ -214,7 +216,7 @@ input[type=file] { height: auto; padding: 6px 8px; }
 .split > div:first-child { background: var(--sur); border: 1px solid var(--line); padding: 10px 12px 6px; min-width: 0; display: flex; flex-direction: column; }
 .split .cw { flex: 1; min-height: 330px; margin: 0; }
 /* out of the flow, so a chart that grew in full screen can shrink back */
-.split .cw canvas { position: absolute; inset: 0; }
+.split .cw canvas { position: absolute; inset: 0; max-width: 100%; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-content: start; }
 @container main (min-width: 860px) { .split { grid-template-columns: minmax(0, 1fr) 272px; } .facts { grid-template-columns: 1fr; } }
 

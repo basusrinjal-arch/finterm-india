@@ -1016,6 +1016,75 @@ function nseFigures(st, sym) {
   return { pe: r[3], eps: r[3] > 0 ? Math.round(r[0] / r[3] * 100) / 100 : null, divYield: r[4], mcapCr: r[2], date: st.date };
 }
 
+// ---------- STOCK SEARCH ----------
+// Every NSE company (data/stocks.json) plus the short directory in data.js, whose names win and
+// which adds the indices. Each entry keeps the forms it is matched on.
+function searchWords(s) { return String(s == null ? '' : s).toUpperCase().replace(/'/g, '').split(/[^A-Z0-9]+/).filter(function (w) { return w && !/^(AND|THE|OF|LTD|LIMITED)$/.test(w); }); }
+function prepareStocks(dir, st) {
+  var seen = {}, out = [];
+  function add(sym, name, cap) {
+    if (seen[sym]) return;
+    var words = searchWords(name);
+    seen[sym] = true;
+    out.push({ sym: sym, name: name, cap: cap, tick: searchWords(sym.replace(/\.(NS|BO)$/, '')).join(''), words: words, run: words.join(''), init: words.map(function (w) { return w[0]; }).join('') });
+  }
+  var rows = (st && st.stocks) || {};
+  (dir || []).forEach(function (d) {
+    var r = /\.NS$/.test(d.sym) ? rows[d.sym.slice(0, -3)] : null;
+    add(d.sym, d.name, d.sym.charAt(0) === '^' ? Infinity : r ? r[2] : 0);
+  });
+  Object.keys(rows).forEach(function (s) { if (rows[s][5]) add(s + '.NS', rows[s][5], rows[s][2]); });
+  return out;
+}
+// The best n matches, largest company first within each kind of match:
+//   0  the symbol itself                            tcs
+//   1  the start of the symbol or name, or initials tata, info, sbi
+//   2  every word starts a word of the name         tata mot, steel jindal
+//   3  letters anywhere in the name or symbol       leyland
+//   4  one letter wrong, only if nothing else fits  relianse
+function searchStocks(list, text, n) {
+  var words = searchWords(String(text == null ? '' : text).trim().replace(/\.(NS|BO)$/i, '')), q = words.join('');
+  if (!q) return [];
+  function hits(kindOf) {
+    return list.map(function (e) { return { e: e, k: kindOf(e) }; }).filter(function (h) { return h.k >= 0; })
+      .sort(function (a, b) { return a.k - b.k || (b.e.cap === a.e.cap ? 0 : b.e.cap - a.e.cap) || (a.e.name < b.e.name ? -1 : 1); }).slice(0, n || 8);
+  }
+  var out = hits(function (e) {
+    if (e.tick === q) return 0;
+    if (e.tick.indexOf(q) === 0 || e.run.indexOf(q) === 0 || (q.length > 2 && (e.init === q || e.init + 'L' === q))) return 1;
+    var left = e.words.slice(); // each typed word needs a word of its own, so "m&m" isn't Tata Motors
+    if (words.every(function (w) { for (var i = 0; i < left.length; i++) if (left[i].indexOf(w) === 0) { left.splice(i, 1); return true; } return false; })) return 2;
+    return q.length > 2 && (e.run.indexOf(q) >= 0 || e.tick.indexOf(q) >= 0) ? 3 : -1;
+  });
+  if (!out.length && q.length > 4) out = hits(function (e) {
+    return words.every(function (w) { return e.words.some(function (x) { return x.indexOf(w) === 0 || (w.length > 3 && editDistance(w, x, 1) <= 1); }); }) ? 4 : -1;
+  });
+  return out.map(function (h) { return { sym: h.e.sym, name: h.e.name, kind: h.k }; });
+}
+
+// ---------- LINKS ----------
+// The part of the address after #, so a screen can be linked to and the back button works:
+//   #TCS  #TCS/technical  #500325.BO  #portfolio
+// Tools use lower case. A symbol is on NSE unless it says otherwise.
+var TAB_LINKS = { t: 'technical', fc: 'forecast', bt: 'backtest', opt: 'options', hm: 'heatmap', sc: 'screener', earn: 'earnings', news: 'news', mac: 'macro', wl: 'watchlist', al: 'alerts', port: 'portfolio', plan: 'planner', size: 'position-size' };
+var STOCK_TABS = ['a', 't', 'fc', 'bt'];
+function linkFor(tab, sym) {
+  if (STOCK_TABS.indexOf(tab) < 0) return '#' + TAB_LINKS[tab];
+  return '#' + encodeURIComponent(String(sym).replace(/\.NS$/, '')) + (tab === 'a' ? '' : '/' + TAB_LINKS[tab]);
+}
+// { tab, sym } with sym null for tools that aren't about one stock, or null if it isn't a link
+function readLink(hash) {
+  var parts;
+  try { parts = decodeURIComponent(String(hash || '').replace(/^#/, '')).split('/'); } catch (e) { return null; }
+  function tabNamed(s) { return Object.keys(TAB_LINKS).filter(function (k) { return TAB_LINKS[k] === s; })[0]; }
+  var tab = tabNamed(parts[0]);
+  if (tab && STOCK_TABS.indexOf(tab) < 0) return parts.length === 1 ? { tab: tab, sym: null } : null;
+  var sym = normSymbol(parts[0]);
+  tab = parts.length === 1 ? 'a' : tabNamed(parts[1]);
+  if (!sym || parts.length > 2 || STOCK_TABS.indexOf(tab) < 0) return null;
+  return { tab: tab, sym: /[.^=]/.test(sym) ? sym : sym + '.NS' };
+}
+
 // The last NSE close as a quote, for when no live price can be loaded. Null if NSE has no row.
 function closeQuote(st, sym) {
   if (!nseFigures(st, sym)) return null;
@@ -1729,6 +1798,7 @@ if (typeof module !== 'undefined' && module.exports) {
     projectCappedSimplex: projectCappedSimplex, equalWeights: equalWeights,
     minVarianceWeights: minVarianceWeights, minVolCap: minVolCap, riskParityWeights: riskParityWeights, csvCell: csvCell, toCSV: toCSV,
     quoteDayChange: quoteDayChange, heatmapYahooSymbol: heatmapYahooSymbol, sparkDayChange: sparkDayChange, sparkBatches: sparkBatches,
+    prepareStocks: prepareStocks, searchStocks: searchStocks, linkFor: linkFor, readLink: readLink,
     aiErrorMessage: aiErrorMessage, installWay: installWay,
     STRATEGY_DEFAULTS: STRATEGY_DEFAULTS, STRATEGY_GRID: STRATEGY_GRID, strategyParamLabel: strategyParamLabel, walkForward: walkForward,
     isISODate: isISODate, isMfCode: isMfCode, sanitizeTxns: sanitizeTxns, legacyToTxns: legacyToTxns, buildHoldings: buildHoldings,

@@ -49,8 +49,6 @@
 </head>
 <body>
 
-<datalist id="stock-list"></datalist>
-
 <div class="ft" id="ft">
   <nav class="rail" aria-label="Sections">
     <span class="mark" title="FINTERM INDIA"><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><path d="M7 5v22M7 7h18M7 16h12" fill="none" stroke="currentColor" stroke-width="3.4"/><path d="M19 11.6v8.8" stroke="var(--saf)" stroke-width="3.4"/></svg></span>
@@ -75,7 +73,7 @@
   <aside class="mw" id="mw" aria-label="Watchlist">
     <form class="mw-find" id="mw-form">
       <i class="ti ti-search" aria-hidden="true"></i>
-      <input id="mw-q" list="stock-list" placeholder="Find a stock or index" aria-label="Find a stock or index" autocomplete="off"/>
+      <input id="mw-q" data-find placeholder="Find a stock or index" aria-label="Find a stock or index" autocomplete="off"/>
       <button type="button" class="icon-btn" id="mw-add" title="Add it to your watchlist" aria-label="Add to watchlist"><i class="ti ti-plus" aria-hidden="true"></i></button>
     </form>
     <div class="wl-tabs" id="mw-lists" role="group" aria-label="Watchlists"></div>
@@ -114,7 +112,7 @@
     <!-- ANALYSE -->
     <div class="scr on" id="scr-a">
       <div class="r finder">
-        <input id="a-sym" value="RELIANCE.NS" placeholder="Search any NSE/BSE symbol..." list="stock-list"/>
+        <input id="a-sym" value="RELIANCE.NS" placeholder="Search any NSE/BSE symbol..." data-find/>
         <select id="a-type"><option value="stock">Stock</option><option value="etf">ETF</option><option value="index">Index</option><option value="bond">Bond/G-Sec</option></select>
         <button class="btn p" id="a-fetch-btn"><i class="ti ti-search" aria-hidden="true"></i> Fetch</button>
       </div>
@@ -129,6 +127,7 @@
             <button class="btn" id="q-alert"><i class="ti ti-bell" aria-hidden="true"></i> Set alert</button>
             <button class="btn" id="q-size" title="How many shares fit your risk limit"><i class="ti ti-calculator" aria-hidden="true"></i> Position size</button>
             <button class="btn" id="q-watch"><i class="ti ti-eye-plus" aria-hidden="true"></i> <span>Watch</span></button>
+            <button class="btn" id="q-share" title="Share a link that opens on this stock"><i class="ti ti-share" aria-hidden="true"></i> <span>Share</span></button>
             <button class="btn" id="a-ai-btn">Ask AI</button>
           </div>
           <div class="q-range">
@@ -162,7 +161,7 @@
     <!-- TECHNICAL -->
     <div class="scr" id="scr-t">
       <div class="r">
-        <input id="t-sym" style="min-width:140px" aria-label="Symbol" value="RELIANCE.NS" list="stock-list"/>
+        <input id="t-sym" style="min-width:140px" aria-label="Symbol" value="RELIANCE.NS" data-find/>
         <select id="t-per"><option value="3mo">3M</option><option value="6mo" selected>6M</option><option value="1y">1Y</option></select>
         <select id="t-style" aria-label="Chart style"><option value="candle" selected>Candles</option><option value="line">Line</option></select>
         <button class="btn p" id="t-load-btn"><i class="ti ti-chart-candle" aria-hidden="true"></i> Load</button>
@@ -196,7 +195,7 @@
     <!-- FORECAST -->
     <div class="scr" id="scr-fc">
       <div class="r">
-        <input id="fc-sym" value="RELIANCE.NS" list="stock-list" placeholder="Search any NSE/BSE symbol..."/>
+        <input id="fc-sym" value="RELIANCE.NS" data-find placeholder="Search any NSE/BSE symbol..."/>
         <select id="fc-horizon"><option value="7">1 week</option><option value="30" selected>1 month</option><option value="90">3 months</option><option value="180">6 months</option></select>
         <button class="btn p" id="fc-run-btn"><i class="ti ti-chart-line" aria-hidden="true"></i> Project</button>
       </div>
@@ -311,7 +310,7 @@
     <!-- NEWS -->
     <div class="scr" id="scr-news">
       <div class="r">
-        <input id="news-sym" placeholder="Company, symbol or topic" aria-label="Company, symbol or topic" list="stock-list" style="flex:1"/>
+        <input id="news-sym" placeholder="Company, symbol or topic" aria-label="Company, symbol or topic" data-find="free" style="flex:1"/>
         <button class="btn p" id="news-load-btn"><i class="ti ti-news" aria-hidden="true"></i> Find news</button>
       </div>
       <div id="news-list"></div>
@@ -320,7 +319,7 @@
     <!-- ALERTS -->
     <div class="scr" id="scr-al">
       <div class="r">
-        <input id="al-sym" placeholder="Symbol" style="width:90px" list="stock-list"/>
+        <input id="al-sym" placeholder="Symbol" style="width:90px" data-find/>
         <select id="al-cond" aria-label="Condition">
           <option value="above">Price above</option><option value="below">Price below</option>
           <option value="rsi_below">RSI (14) below</option><option value="rsi_above">RSI (14) above</option>
@@ -337,7 +336,7 @@
     <!-- BACKTEST -->
     <div class="scr" id="scr-bt">
       <div class="r">
-        <input id="bt-sym" value="RELIANCE.NS" list="stock-list"/>
+        <input id="bt-sym" value="RELIANCE.NS" data-find/>
         <select id="bt-strat">
           <option value="sma_cross">SMA crossover (20/50)</option>
           <option value="rsi_ob">RSI overbought/oversold</option>
@@ -405,7 +404,7 @@
       <div class="r ticket">
         <select id="p-type" style="width:105px" aria-label="Asset type"><option value="stock">Stock</option><option value="etf">ETF</option><option value="bond">G-Sec</option><option value="mf">Mutual fund</option></select>
         <div class="ac">
-          <input id="p-sym" placeholder="Symbol e.g. TCS.NS" list="stock-list" aria-label="Symbol or fund" autocomplete="off" aria-controls="mf-dd" aria-autocomplete="list" aria-expanded="false"/>
+          <input id="p-sym" placeholder="Symbol e.g. TCS.NS" data-find aria-label="Symbol or fund" autocomplete="off" aria-controls="mf-dd" aria-autocomplete="list" aria-expanded="false"/>
           <ul class="ac-list" id="mf-dd" role="listbox" aria-label="Matching mutual funds" hidden></ul>
         </div>
         <select id="p-side" style="width:68px" aria-label="Buy or sell"><option value="buy">Buy</option><option value="sell">Sell</option></select>
@@ -588,7 +587,7 @@
         <button class="btn" type="button" id="wl-cancel">Cancel</button>
       </form>
       <div class="r">
-        <input id="wl-sym" placeholder="Add a symbol, e.g. INFY.NS" list="stock-list" aria-label="Symbol to watch"/>
+        <input id="wl-sym" placeholder="Add a symbol, e.g. INFY.NS" data-find aria-label="Symbol to watch"/>
         <button class="btn p" id="wl-add-btn"><i class="ti ti-plus" aria-hidden="true"></i> Add</button>
         <button class="btn" id="wl-refresh-btn"><i class="ti ti-refresh" aria-hidden="true"></i> Refresh</button>
       </div>
@@ -606,8 +605,8 @@
       <div class="hm-src" id="wl-src" style="margin-top:6px"></div>
       <div class="ic" style="margin-top:10px"><div class="ict">Compare two</div>
         <div class="r">
-          <input id="cmp-a" value="TCS.NS" list="stock-list" aria-label="First symbol"/>
-          <input id="cmp-b" value="INFY.NS" list="stock-list" aria-label="Second symbol"/>
+          <input id="cmp-a" value="TCS.NS" data-find aria-label="First symbol"/>
+          <input id="cmp-b" value="INFY.NS" data-find aria-label="Second symbol"/>
           <select id="cmp-per" aria-label="Period"><option value="1y" selected>1 year</option><option value="2y">2 years</option><option value="5y">5 years</option></select>
           <button class="btn p" id="cmp-btn"><i class="ti ti-arrows-left-right" aria-hidden="true"></i> Compare</button>
         </div>
@@ -680,7 +679,7 @@
       <div class="pg">
         <label>Your capital, ₹<input id="sz-cap" type="number" min="0" step="any" value="100000"/></label>
         <label>Risk per trade, % of capital<input id="sz-risk" type="number" min="0" max="100" step="any" value="1"/></label>
-        <label>Stock<span class="sz-sym"><input id="sz-sym" list="stock-list" placeholder="e.g. TCS.NS" autocomplete="off"/><button class="btn" type="button" id="sz-price">Get price</button></span></label>
+        <label>Stock<span class="sz-sym"><input id="sz-sym" data-find placeholder="e.g. TCS.NS" autocomplete="off"/><button class="btn" type="button" id="sz-price">Get price</button></span></label>
         <label>Buy at, ₹<input id="sz-entry" type="number" min="0" step="any"/></label>
         <label>Stop-loss, ₹<input id="sz-stop" type="number" min="0" step="any" placeholder="where you would sell"/></label>
         <label>Target, ₹ (optional)<input id="sz-target" type="number" min="0" step="any"/></label>
@@ -710,6 +709,8 @@
     <span>Built by <a href="https://basusrinjal-arch.github.io/?campaign=finterm" target="_blank" rel="noopener">Srinjal Basu</a>. See my other projects.</span>
   </footer>
 </div>
+
+<ul class="ac-list" id="sym-dd" role="listbox" aria-label="Matching stocks" hidden></ul>
 
 <dialog class="dlg" id="inst-dlg" aria-labelledby="inst-t">
   <h2 id="inst-t">Put Finterm on your home screen</h2>
