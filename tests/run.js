@@ -946,6 +946,38 @@
     [70.53, 66.32, 66.55, 69.41, 66.36, 57.97].forEach(function (v, i) { near(r[14 + i], v, 0.12); }); // the example's own prices have two more decimals
   });
 
+  // ---------- search and links ----------
+  test('searchStocks finds companies by symbol, name, initials and near misses', function () {
+    var dir = [{ sym: '^NSEI', name: 'NIFTY 50' }, { sym: 'SBIN.NS', name: 'State Bank of India' }, { sym: 'NIFTYBEES.NS', name: 'Nippon Nifty 50 ETF' }];
+    var st = { stocks: { TCS: [1, 1, 900, 1, 1, 'Tata Consultancy Services'], TATASTEEL: [1, 1, 200, 1, 1, 'Tata Steel'], TMCV: [1, 1, 150, 1, 1, 'Tata Motors'], SBIN: [1, 1, 800, 1, 1, 'STATE BANK'], SBILIFE: [1, 1, 180, 1, 1, 'SBI Life Insurance Company'],
+      RELIANCE: [1, 1, 1600, 1, 1, 'Reliance Industries'], ASHOKLEY: [1, 1, 60, 1, 1, 'Ashok Leyland'], 'M&M': [1, 1, 400, 1, 1, 'Mahindra & Mahindra'], LT: [1, 1, 500, 1, 1, 'Larsen & Toubro'], OLD: [1, 1, 5, 1, 1] } };
+    var list = L.prepareStocks(dir, st);
+    function find(q) { return L.searchStocks(list, q, 5).map(function (h) { return h.sym; }).join(); }
+    eq(find('tcs'), 'TCS.NS'); eq(find('TCS.NS'), 'TCS.NS');
+    eq(find('tata'), 'TCS.NS,TATASTEEL.NS,TMCV.NS', 'largest first'); eq(find('tata mot'), 'TMCV.NS');
+    eq(find('sbi').split(',')[0], 'SBIN.NS'); eq(find('ril'), 'RELIANCE.NS', 'initials with Limited');
+    eq(find('leyland'), 'ASHOKLEY.NS'); eq(find('m&m'), 'M&M.NS'); eq(find('L&T'), 'LT.NS'); eq(find('mahindra and mahindra'), 'M&M.NS');
+    eq(find('relianse'), 'RELIANCE.NS'); eq(find('nifty').split(',')[0], '^NSEI');
+    eq(find('AAPL'), ''); eq(find(''), ''); eq(find('&'), ''); eq(find(null), '');
+    eq(list.filter(function (e) { return e.sym === 'SBIN.NS'; }).map(function (e) { return e.name; }).join(), 'State Bank of India', 'listed once, with the directory name');
+    eq(L.searchStocks(L.prepareStocks(dir, null), 'state', 5)[0].sym, 'SBIN.NS', 'before stocks.json has loaded');
+  });
+  test('links to a tab or stock read back as written', function () {
+    eq(L.linkFor('a', 'TCS.NS'), '#TCS'); eq(L.linkFor('t', 'TCS.NS'), '#TCS/technical'); eq(L.linkFor('port', 'TCS.NS'), '#portfolio');
+    [['a', 'TCS.NS'], ['t', 'M&M.NS'], ['bt', '500325.BO'], ['fc', '^NSEI'], ['a', 'BAJAJ-AUTO.NS'], ['a', 'INR=X']].forEach(function (x) {
+      var r = L.readLink(L.linkFor(x[0], x[1])); eq(r.tab + ' ' + r.sym, x.join(' '));
+    });
+    ['opt', 'hm', 'sc', 'earn', 'news', 'mac', 'wl', 'al', 'port', 'plan', 'size'].forEach(function (t) { var r = L.readLink(L.linkFor(t, 'TCS.NS')); eq(r.tab, t); eq(r.sym, null); });
+    eq(L.readLink('#tcs').sym, 'TCS.NS');
+    ['', '#', '#a b', '#TCS/nothing', '#TCS/portfolio', '#TCS/technical/x', '#technical', '#%', '#<img src=x>', null].forEach(function (h) {
+      var r = L.readLink(h); if (h === '#technical') { eq(r.sym, 'TECHNICAL.NS'); return; } eq(r, null, String(h));
+    });
+  });
+  if (isNode) test('data/stocks.json has a name for every company', function () {
+    var st = require('../data/stocks.json'), k = Object.keys(st.stocks);
+    ok(k.length > 1500); eq(k.filter(function (s) { return typeof st.stocks[s][5] !== 'string' || !st.stocks[s][5]; }).length, 0);
+  });
+
   // ---------- phone app ----------
   test('installWay picks the right steps for each browser', function () {
     var ios = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ', droid = 'Mozilla/5.0 (Linux; Android 15; Pixel 8', mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15';

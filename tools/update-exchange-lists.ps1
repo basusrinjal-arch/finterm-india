@@ -20,7 +20,8 @@ function Get-NseFile($url, $path) {
 }
 
 # ---------- bhavcopies: last 10 trading days ----------
-$bhav = @(); $day = (Get-Date).Date; $tries = 0
+# starts from today in India, whose file is out by 17:00 IST (on a morning run it isn't there yet and is skipped)
+$bhav = @(); $day = [DateTime]::UtcNow.AddHours(5.5).Date.AddDays(1); $tries = 0
 while ($bhav.Count -lt 10 -and $tries -lt 25) {
   $day = $day.AddDays(-1); $tries++
   if ($day.DayOfWeek -eq 'Saturday' -or $day.DayOfWeek -eq 'Sunday') { continue }
