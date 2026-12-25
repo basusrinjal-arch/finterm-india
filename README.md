@@ -33,6 +33,7 @@ A live financial terminal for Indian equity markets, built from scratch with van
 - **Planner** — the monthly SIP needed to reach a goal after inflation at three return assumptions you set, with an optional yearly step-up, and 2,000 simulated markets for the chance of getting there: a chart of the range of outcomes by year, and the SIP that reaches the goal in 5, 7, 8 or 9 markets out of 10. Before tax and fees; an educational calculator, not advice.
 - **Position size** — how many shares fit your risk limit, from your capital, entry, stop-loss and costs, with the reward against the risk if you add a target
 - **Coming up** — results, dividends, splits and bonus issues announced to NSE for what you hold, and interest and maturity dates of your G-Secs and state loans, for the next 90 days
+- **Install it on a phone** — the Install button puts Finterm on the home screen with its own icon and no browser bar (on iPhones it shows the steps, as Safari has no install window). It opens without internet too, showing the last NSE closes with their dates, and fetches prices again when you come back to it after 10 minutes. Price alerts are checked only while it is open
 - **Search** — type-ahead over 40+ NSE symbols, or type any symbol directly (e.g. `TATAPOWER.NS`) — if Yahoo Finance has it, the terminal will fetch it live
 
 ## How live data actually works
@@ -65,6 +66,8 @@ RBI policy rates live in one place, `RBI_POLICY` in `data.js`. Update it after e
 Results dates, FII/DII flows, NSE trading holidays and coming dividends are in `data/market.json`, rebuilt by the same Saturday workflow as the fund, ETF and G-Sec lists. To refresh by hand: `powershell -ExecutionPolicy Bypass -File tools\update-market-data.ps1`, `tools\update-stock-data.ps1` for `data/stocks.json`, and `tools\update-options-data.ps1` for `data/options.json` (expiry dates, lot sizes and closing prices of index options). The one-hour Diwali session is not covered.
 
 Each deploy stamps `style.css`, `lib.js`, `data.js` and `app.js` with the commit (`app.js?v=...`) and writes `version.txt`, so a visitor with an older saved page is moved to the new version when they open it.
+
+`sw.js` is what lets the site install and open offline. It saves the page with its own scripts one version at a time, the lists in `data/`, and the chart, icon and font libraries. It never saves a quote: Yahoo, the proxy, mfapi.in and the AI service go straight to the network. The deploy stamps it with the commit too, and only a deployed page uses it, so nothing is cached while you work locally. If you upgrade a library, raise the number in `LIBS`.
 
 There's still a **Live mode** toggle in the top right (on by default) if you want to force pure simulated mode for demos or offline use.
 

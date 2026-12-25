@@ -1247,6 +1247,21 @@ function aiErrorMessage(status, serverMsg) {
   return 'AI analysis isn\'t available right now. Please try again later.';
 }
 
+// ---------- INSTALLING ----------
+// Which way this browser can put Finterm on a home screen, when it hasn't offered its own install
+// window. touchPoints tells an iPad from a Mac, as both say Macintosh.
+//   ios, android              from the browser's menu
+//   app-ios, app-android      the page is inside another app (LinkedIn, Instagram...), which can't;
+//                             it has to be opened in a real browser first
+//   ''                        a computer, where the browser's own window is the only way
+function installWay(ua, touchPoints) {
+  ua = String(ua || '');
+  var inApp = /LinkedInApp|FBAN|FBAV|Instagram|WhatsApp|Twitter|GSA\//.test(ua);
+  if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && touchPoints > 1)) return inApp || !/Safari\//.test(ua) ? 'app-ios' : 'ios';
+  if (/Android/.test(ua)) return inApp || /; wv\)/.test(ua) ? 'app-android' : 'android';
+  return '';
+}
+
 // ---------- CAPITAL GAINS ----------
 // How a holding's gains are taxed in India, from its class and category:
 //   equity     shares, equity funds and ETFs, and hybrids that hold 65% or more in Indian shares
@@ -1714,7 +1729,7 @@ if (typeof module !== 'undefined' && module.exports) {
     projectCappedSimplex: projectCappedSimplex, equalWeights: equalWeights,
     minVarianceWeights: minVarianceWeights, minVolCap: minVolCap, riskParityWeights: riskParityWeights, csvCell: csvCell, toCSV: toCSV,
     quoteDayChange: quoteDayChange, heatmapYahooSymbol: heatmapYahooSymbol, sparkDayChange: sparkDayChange, sparkBatches: sparkBatches,
-    aiErrorMessage: aiErrorMessage,
+    aiErrorMessage: aiErrorMessage, installWay: installWay,
     STRATEGY_DEFAULTS: STRATEGY_DEFAULTS, STRATEGY_GRID: STRATEGY_GRID, strategyParamLabel: strategyParamLabel, walkForward: walkForward,
     isISODate: isISODate, isMfCode: isMfCode, sanitizeTxns: sanitizeTxns, legacyToTxns: legacyToTxns, buildHoldings: buildHoldings,
     xirr: xirr, portfolioCashflows: portfolioCashflows, growthSeries: growthSeries, parseMfapi: parseMfapi,
