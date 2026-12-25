@@ -6,6 +6,7 @@ A live financial terminal for Indian equity markets, built from scratch with van
 
 ## Features
 
+- **Layout** — a watchlist that stays on screen beside every tool on a computer, with the tools grouped into Stocks, Markets, Watch, Portfolio and Planner. Pick a stock once and it opens in Analyse, Technical, Forecast and Backtest. Light and dark themes, and a phone layout with a bottom bar. Trades are recorded, never sent to a broker
 - **Analyse** — live quote, price chart (line, or candles with volume), valuation, fundamentals, and a heuristic Fundamental Score (0-100) for any NSE/BSE symbol
 - **Technical** — SMA 20/50, EMA 12/26, Bollinger Bands, RSI 14, MACD, ATR, computed client-side from price history
 - **Forecast** — a statistical price projection: fits drift and volatility from a year of daily returns, then projects a lognormal (geometric Brownian motion) median path with 68%/90% confidence cones out to your chosen horizon. Clearly labeled as a quantitative projection, not a prediction.
@@ -159,8 +160,8 @@ HTML5 · CSS3 · Vanilla JavaScript · Chart.js · Yahoo Finance (unofficial, vi
 
 ```
 finterm-india/
-├── index.html              # markup for all 14 tabs
-├── style.css                # dark theme with saffron accent
+├── index.html              # page layout: section bar, watchlist panel and all 14 tabs
+├── style.css                # light and dark themes, computer, tablet and phone layouts
 ├── lib.js                   # pure, tested logic: indicators, Black-Scholes, backtests, portfolio maths, planner, cache, validation
 ├── data.js                  # seeded/fallback market data, RBI policy rates, macro figures, symbol search directory
 ├── data/                    # lists rebuilt every Saturday: funds and their ISINs, ETFs and G-Secs, results dates and FII/DII flows
