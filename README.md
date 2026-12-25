@@ -2,7 +2,7 @@
 
 A live financial terminal for Indian equity markets, built from scratch with vanilla HTML, CSS, and JavaScript — no frameworks, no build step. Anyone can open the page and search any NSE/BSE-listed symbol for live quotes, technical analysis, a statistical price forecast, an options chain, and more.
 
-**[Live demo →](https://basusrinjal-arch.github.io/finterm-india/)**
+**[Live demo →](https://basusrinjal-arch.github.io/finterm-india/)** · Built by [Srinjal Basu](https://basusrinjal-arch.github.io/) · [How it works](https://basusrinjal-arch.github.io/projects/finterm-india/)
 
 ## Features
 
