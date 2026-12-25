@@ -13,7 +13,7 @@ A live financial terminal for Indian equity markets, built from scratch with van
 - **Options** — NIFTY and BANKNIFTY options for NSE's real expiry dates and lot sizes: a payoff chart for up to six options (or a ready-made spread, straddle, strangle or iron condor) with breakevens, the most you can make or lose and a model chance of profit, plus a Black-Scholes chain with Greeks next to NSE's closing prices. Volatility is what those closing prices imply
 - **Macro** — INR/USD and India VIX live; RBI repo rate and corridor, CPI, WPI, GDP, unemployment, forex reserves and the 10-year yield from the official releases, each with the period it covers; CPI against the repo rate by month; and the latest FII/DII cash flows from NSE, with their date
 - **Earnings** — upcoming results dates that companies have notified to NSE, with a NIFTY 50 filter and search. No analyst estimates, as there is no free reliable source for them
-- **Heatmap** — live day changes for sector, NIFTY 50, Indian indices, and global market views (any tile whose live price can't be loaded shows an example value marked "sample")
+- **Heatmap** — live day changes for sector, NIFTY 50 (its 25 largest companies, from NSE's list), Indian indices, and global market views (a tile whose live price can't be loaded shows NSE's last closing change with its date in the NIFTY 50 view, and an example value marked "sample" elsewhere)
 - **News** — links to the latest coverage, NSE filings and results for your holdings and watchlist, or any company or topic you type. Headlines aren't stored, so none can go out of date
 - **Alerts** — price alerts checked against live quotes (every 30s while NSE is open, every 10 min when closed), plus indicator alerts: RSI 14 above or below a level, price crossing its N-day moving average, and volume above a multiple of its 20-day average. Crossing alerts arm only once the condition is false, so they fire on the cross, not on the first check. Saved in the browser, with a browser notification when one triggers. Alerts never trigger on simulated prices.
 - **Backtest** — SMA crossover, RSI, Bollinger bounce, MACD crossover, and buy & hold strategies with Sharpe ratio and max drawdown. Signals fill at the next session's open (no same-bar look-ahead), costs are charged per side (default 15 bp, editable), prices are dividend-adjusted, Sharpe is in excess of the RBI repo rate, and the buy-and-hold comparison pays the same costs. The Nifty 50 is drawn on the same chart. A drawdown chart shows how far the strategy and buy-and-hold fell below their peaks, and for how long. Trades export to CSV.
@@ -171,7 +171,7 @@ HTML5 · CSS3 · Vanilla JavaScript · Chart.js · Yahoo Finance (unofficial, vi
 
 ```
 finterm-india/
-├── index.html              # page layout: section bar, watchlist panel and all 14 tabs
+├── index.html              # page layout: section bar, watchlist panel and all 15 tabs
 ├── style.css                # light and dark themes, computer, tablet and phone layouts
 ├── lib.js                   # pure, tested logic: indicators, Black-Scholes, backtests, portfolio maths, planner, cache, validation
 ├── data.js                  # seeded/fallback market data, RBI policy rates, macro figures, symbol search directory

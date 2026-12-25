@@ -1495,18 +1495,29 @@ function renderEarnings() {
 // Tiles show live day changes from Yahoo's spark endpoint, which returns up to 20
 // symbols in one request (one request per view instead of one per tile keeps the CORS
 // proxy from rate-limiting us). A tile whose live price can't be loaded falls back to
-// the example value in HEATMAP_DATA and is labelled "sample", never passed off as live.
+// NSE's last close in the NIFTY 50 view, with its date, and elsewhere to the example value in
+// HEATMAP_DATA, labelled "sample". Neither is passed off as live.
 var HM_SPARK = 'https://query1.finance.yahoo.com/v8/finance/spark?symbols=';
 var HM_FRESH_MS = 15 * 60000;
 var hmLive = {}, hmLoading = 0;
 
+function heatmapTiles(view) { return view === 'nifty50' ? largestNifty50(nseStocks, 25) : HEATMAP_DATA[view] || []; }
 function buildHeatmap() {
+  var view = $('hm-view').value;
+  if (view === 'nifty50' && !nseStocks) {
+    $('hm-grid').innerHTML = ''; $('hm-src').textContent = 'Loading the NIFTY 50 list...';
+    loadStocks().then(function (st) {
+      if ($('hm-view').value !== view) return;
+      if (st) buildHeatmap(); else $('hm-src').textContent = 'The NIFTY 50 list could not be loaded. Press Update to try again.';
+    });
+    return;
+  }
   renderHeatmap();
-  if (LIVE_MODE) loadHeatmapLive($('hm-view').value);
+  if (LIVE_MODE) loadHeatmapLive(view);
 }
 
 function loadHeatmapLive(view) {
-  var syms = (HEATMAP_DATA[view] || []).map(function (d) { return heatmapYahooSymbol(d.s); });
+  var syms = heatmapTiles(view).map(function (d) { return heatmapYahooSymbol(d.s); });
   var plan = sparkBatches(syms, 20), chain = Promise.resolve();
   hmLoading++; renderHeatmap();
   plan.batches.forEach(function (b) {
@@ -1533,7 +1544,7 @@ function loadHeatmapLive(view) {
 
 function renderHeatmap() {
   var view = $('hm-view').value;
-  var data = HEATMAP_DATA[view] || [];
+  var data = heatmapTiles(view), nse = view === 'nifty50' && nseStocks ? fmtDay(nseStocks.date) : '', tag = nse ? 'NSE ' + nse.replace(/ \d{4}$/, '') : 'sample';
   var grid = $('hm-grid');
   var cols = (view === 'global' || view === 'indices') ? 3 : 5;
   grid.style.gridTemplateColumns = 'repeat(' + cols + ',1fr)';
@@ -1553,7 +1564,7 @@ function renderHeatmap() {
       '<div class="hm-sym" style="color:' + tc + '">' + escapeHTML(d.s) + '</div>' +
       (d.n ? '<div style="font-size:12px;color:' + tc + ';opacity:0.85">' + escapeHTML(d.n) + '</div>' : '') +
       '<div class="hm-chg" style="color:' + tc + '">' + chgText + '</div>' +
-      (!isLive && !pending ? '<div class="hm-tag">sample</div>' : '') + '</div>';
+      (!isLive && !pending ? '<div class="hm-tag">' + tag + '</div>' : '') + '</div>';
   }
   grid.innerHTML = html;
   var cells = grid.querySelectorAll('.hm-cell');
@@ -1561,11 +1572,11 @@ function renderHeatmap() {
     cells[j].addEventListener('click', function () { openSymbol(this.getAttribute('data-sym'), 'a'); });
   }
   var src = $('hm-src'), when = newest ? ' Updated ' + fmtISTTime(new Date(newest)) + '.' : '';
-  if (!LIVE_MODE) src.textContent = 'Sample data: live mode is off.';
+  if (!LIVE_MODE) src.textContent = nse ? 'Day change at the NSE close on ' + nse + ': live mode is off.' : 'Sample data: live mode is off.';
   else if (hmLoading && !nLive) src.textContent = 'Loading live prices...';
   else if (nLive === data.length) src.textContent = 'Live day change from Yahoo Finance (latest trading session).' + when;
-  else if (nLive) src.textContent = nLive + ' of ' + data.length + ' tiles are live.' + when + ' Tiles marked "sample" show example values because their live price could not be loaded.';
-  else src.textContent = 'Sample data: live prices could not be loaded right now. Press Update to try again.';
+  else if (nLive) src.textContent = nLive + ' of ' + data.length + ' tiles are live.' + when + ' Tiles marked "' + tag + '" show ' + (nse ? 'that day\'s closing change' : 'example values') + ' because their live price could not be loaded.';
+  else src.textContent = (nse ? 'Day change at the NSE close on ' + nse : 'Sample data') + ': live prices could not be loaded right now. Press Update to try again.';
 }
 
 // ---------- NEWS ----------

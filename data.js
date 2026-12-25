@@ -170,14 +170,6 @@ var HEATMAP_DATA = {
     { s: 'MARUTI', n: 'Maruti', chg: 1.45 }, { s: 'TMPV', n: 'Tata Mtr PV', chg: 2.18 },
     { s: 'SUNPHARMA', n: 'Sun Pharma', chg: -0.55 }, { s: 'BHARTIARTL', n: 'Airtel', chg: 0.72 }
   ],
-  nifty50: [
-    { s: 'TMPV', chg: 2.18 }, { s: 'MARUTI', chg: 1.45 }, { s: 'SBIN', chg: 1.02 }, { s: 'ICICIBANK', chg: 0.94 },
-    { s: 'RELIANCE', chg: 0.85 }, { s: 'BHARTIARTL', chg: 0.72 }, { s: 'HDFCBANK', chg: 0.61 }, { s: 'HINDUNILVR', chg: 0.34 },
-    { s: 'LT', chg: 0.42 }, { s: 'INFY', chg: 0.18 }, { s: 'NIFTY50', chg: 0.42 }, { s: 'TCS', chg: -0.32 },
-    { s: 'AXISBANK', chg: -0.22 }, { s: 'ITC', chg: -0.18 }, { s: 'SUNPHARMA', chg: -0.55 }, { s: 'WIPRO', chg: -0.85 },
-    { s: 'KOTAKBANK', chg: 0.28 }, { s: 'M&M', chg: 1.12 }, { s: 'ASIANPAINT', chg: -0.41 }, { s: 'TITAN', chg: 0.66 },
-    { s: 'ULTRACEMCO', chg: 0.51 }, { s: 'NESTLEIND', chg: -0.12 }, { s: 'BAJFINANCE', chg: 0.88 }, { s: 'POWERGRID', chg: 0.22 }, { s: 'NTPC', chg: 0.35 }
-  ],
   indices: [
     { s: 'NIFTY50', n: 'NSE', chg: 0.42 }, { s: 'SENSEX', n: 'BSE', chg: 0.38 }, { s: 'NIFTYBANK', n: 'Banking', chg: 0.55 },
     { s: 'NIFTYIT', n: 'IT', chg: -0.28 }, { s: 'NIFTYAUTO', n: 'Auto', chg: 1.32 }, { s: 'NIFTYFMCG', n: 'FMCG', chg: 0.15 },
