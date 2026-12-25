@@ -15,6 +15,7 @@
   function ok(c, msg) { if (!c) fail(msg || 'expected truthy'); }
   function eq(a, b, msg) { if (a !== b) fail((msg || 'not equal') + ': got ' + JSON.stringify(a) + ', expected ' + JSON.stringify(b)); }
   function near(a, b, tol, msg) { if (!(Math.abs(a - b) <= tol)) fail((msg || 'not near') + ': got ' + a + ', expected ' + b + ' +/- ' + tol); }
+  function throws(fn, msg) { var t = false; try { fn(); } catch (e) { t = true; } if (!t) fail(msg || "expected an error"); }
 
   // ---------- safety ----------
   test('escapeHTML neutralises markup', function () {
@@ -56,6 +57,97 @@
     eq(L.nseSession(new Date('2026-01-15T06:00:00Z'), hol).label, 'NSE closed (holiday)');   // long names are shortened
     eq(L.nseSession(new Date('2026-08-15T06:00:00Z'), hol).label, 'NSE closed (weekend)');
     eq(L.nseSession(new Date('2026-12-25T06:00:00Z'), null).open, true);                // no list loaded: weekends only
+  });
+
+  // ---------- today's chart and zoom ----------
+  test('intraday bars become one NSE session in India time', function () {
+    var t0 = Date.parse('2026-12-24T03:45:00Z') / 1000; // 09:15 IST
+    var d = { chart: { result: [{ meta: { previousClose: 100, regularMarketPrice: 103 }, timestamp: [t0 - 86400, t0, t0 + 300, t0 + 600, t0 + 900],
+      indicators: { quote: [{ close: [90, 101, null, 102.456, 103] }] } }] } };
+    var r = L.parseIntraday(d);
+    eq(r.date, '2026-12-24'); eq(r.labels.length, 76); eq(r.labels[0], '09:15'); eq(r.labels[75], '15:30');
+    eq(r.prices[0], 101); eq(r.prices[1], null); eq(r.prices[2], 102.46); eq(r.prices[3], 103); eq(r.prices[4], null); // the rest of the day is blank
+    eq(r.prev, 100); eq(r.price, 103);
+    throws(function () { L.parseIntraday({ chart: { result: [{ meta: {}, indicators: { quote: [{}] } }] } }); });
+  });
+  test('chart zoom and pan stay inside the data', function () {
+    eq(L.zoomRange([0, 99], 100, 0.5, 99, 8).join(), '49,99');       // zooming at the right edge keeps it
+    eq(L.zoomRange([0, 99], 100, 0.5, 0, 8).join(), '0,50');
+    eq(L.zoomRange([49, 99], 100, 2, 99, 8).join(), '0,99');         // and back out
+    eq(L.zoomRange([10, 18], 100, 0.5, 14, 8).join(), '10,18');      // never fewer than 8 bars
+    eq(L.zoomRange([0, 4], 5, 0.5, 2, 8).join(), '0,4');
+    eq(L.slideRange([20, 40], 100, -50).join(), '0,20'); eq(L.slideRange([20, 40], 100, 500).join(), '79,99');
+  });
+
+  // ---------- watchlists ----------
+  test('several watchlists: cleaning, moving, sorting', function () {
+    var r = L.sanitizeLists({ active: 1, lists: [{ name: ' Banks ', syms: ['hdfcbank.ns', '<b>', 'HDFCBANK.NS'] }, { name: 'banks', syms: [] }, null, { name: '', syms: 'x' }] });
+    eq(r.lists.map(function (l) { return l.name; }).join('|'), 'Banks|banks 2|Watchlist'); eq(r.active, 1); eq(r.lists[0].syms.join(), 'HDFCBANK.NS');
+    eq(L.sanitizeLists(null).lists.length, 1); eq(L.sanitizeLists({ active: 9, lists: [{ name: 'A', syms: [] }] }).active, 0);
+    eq(L.moveItem(['a', 'b', 'c'], 0, 2).join(''), 'bca'); eq(L.moveItem(['a', 'b', 'c'], 2, 0).join(''), 'cab'); eq(L.moveItem(['a'], 0, 5).join(''), 'a');
+    var data = { A: { day: 1, stats: { price: 9, hi: 10, lo: 5 } }, B: { day: -2, stats: { price: 5, hi: 10, lo: 5 } }, C: { failed: true } };
+    eq(L.sortWatch(['C', 'A', 'B'], data, 'own').join(''), 'CAB'); eq(L.sortWatch(['C', 'A', 'B'], data, 'up').join(''), 'ABC');
+    eq(L.sortWatch(['C', 'A', 'B'], data, 'down').join(''), 'BAC'); eq(L.sortWatch(['C', 'A', 'B'], data, 'low').join(''), 'BAC'); eq(L.sortWatch(['C', 'A', 'B'], data, 'name').join(''), 'ABC');
+  });
+  test('backup keeps every watchlist, and old backups still load', function () {
+    var lists = { active: 1, lists: [{ name: 'Banks', syms: ['SBIN.NS'] }, { name: 'IT', syms: ['TCS.NS', 'INFY.NS'] }] };
+    var b = L.readBackup(JSON.parse(JSON.stringify(L.makeBackup({ lists: lists }, '2026-12-25T00:00:00Z'))));
+    eq(b.lists.lists.length, 2); eq(b.lists.active, 1); eq(b.lists.lists[1].syms.join(), 'TCS.NS,INFY.NS'); eq(b.dropped, 0);
+    var old = L.readBackup({ app: 'finterm-india', version: 1, transactions: [], alerts: [], watchlist: ['TCS.NS', '!!'] });
+    eq(old.lists.lists.length, 1); eq(old.lists.lists[0].syms.join(), 'TCS.NS'); eq(old.dropped, 1);
+  });
+
+  // ---------- option payoff ----------
+  function leg(type, side, k, prem, lots) { return { type: type, side: side, k: k, prem: prem, lots: lots || 1 }; }
+  test('payoff of single options', function () {
+    var c = L.payoffStats([leg('call', 1, 100, 5)], 10);
+    eq(c.maxProfit, Infinity); eq(c.maxLoss, -50); eq(c.breakevens.join(), '105'); eq(c.net, -50);
+    var sc = L.payoffStats([leg('call', -1, 100, 5)], 10); eq(sc.maxProfit, 50); eq(sc.maxLoss, -Infinity); eq(sc.net, 50);
+    var p = L.payoffStats([leg('put', 1, 100, 5)], 10); eq(p.maxProfit, 950); eq(p.maxLoss, -50); eq(p.breakevens.join(), '95');
+    var sp = L.payoffStats([leg('put', -1, 100, 5)], 10); eq(sp.maxProfit, 50); eq(sp.maxLoss, -950); // an index can't go below zero
+    eq(L.payoffStats([], 10), null);
+  });
+  test('payoff of spreads, straddles and condors', function () {
+    var bull = L.payoffStats([leg('call', 1, 100, 6), leg('call', -1, 110, 2)], 10);
+    eq(bull.maxProfit, 60); eq(bull.maxLoss, -40); eq(bull.breakevens.join(), '104');
+    var str = L.payoffStats([leg('call', 1, 100, 6), leg('put', 1, 100, 4)], 1); eq(str.maxLoss, -10); eq(str.breakevens.join(), '90,110');
+    var ic = L.payoffStats([leg('put', 1, 80, 1), leg('put', -1, 90, 3), leg('call', -1, 110, 3), leg('call', 1, 120, 1)], 1);
+    eq(ic.maxProfit, 4); eq(ic.maxLoss, -6); eq(ic.breakevens.join(), '86,114'); eq(ic.net, 4);
+    var ratio = L.payoffStats([leg('call', 1, 100, 6), leg('call', -1, 110, 2, 2)], 1); eq(ratio.maxLoss, -Infinity); eq(ratio.breakevens.join(), '102,118');
+  });
+  test('implied volatility and expiry time', function () {
+    near(L.impliedVol(L.bsm(25000, 25200, 0.05, 0.06, 0.14, 'call').price, 25000, 25200, 0.05, 0.06, 'call'), 0.14, 1e-6);
+    eq(L.impliedVol(0, 100, 100, 1, 0.06, 'call'), null); eq(L.impliedVol(500, 100, 100, 1, 0.06, 'call'), null);
+    var T = 0.1, S = 25000, c = L.bsm(S, 25000, T, 0.06, 0.12, 'call').price, p = L.bsm(S, 25000, T, 0.06, 0.12, 'put').price;
+    near(L.atmVol([[24000, null, 5], [25000, c, p], [26000, 1, null]], S, T, 0.06), 0.12, 1e-6); eq(L.atmVol([[20000, 5, 5]], S, T, 0.06), null);
+    near(L.yearsToExpiry('2026-12-29', new Date('2026-12-24T10:00:00Z')) * 365, 5, 1e-9);
+    near(L.chanceBetween(100, 1, 0.06, 0.2, 0, Infinity), 1, 1e-9); near(L.chanceBetween(100, 0.0001, 0, 0.2, 0, 100), 0.5, 0.01);
+  });
+
+  // ---------- position size ----------
+  test('position size', function () {
+    var r = L.positionSize({ capital: 500000, riskPct: 1, entry: 1000, stop: 950, target: 1100 });
+    eq(r.qty, 100); eq(r.risk, 5000); eq(r.amount, 100000); near(r.share, 0.2, 1e-12); eq(r.ratio, 2); near(r.winRate, 1 / 3, 1e-12); eq(r.capped, false); eq(r.gain, 10000);
+    var tight = L.positionSize({ capital: 100000, riskPct: 2, entry: 1000, stop: 995 });
+    eq(tight.qty, 100); eq(tight.byRisk, 400); eq(tight.capped, true); eq(tight.risk, 500); eq(tight.ratio, null); // money runs out before the risk limit
+    eq(L.positionSize({ capital: 100000, riskPct: 1, entry: 1000, stop: 900, costPct: 1 }).qty, 9);                 // costs are part of the loss
+    eq(L.positionSize({ capital: 1000, riskPct: 1, entry: 5000, stop: 4000 }).qty, 0);
+    throws(function () { L.positionSize({ capital: 1000, riskPct: 1, entry: 100, stop: 110 }); });
+    throws(function () { L.positionSize({ capital: 1000, riskPct: 1, entry: 100, stop: 90, target: 95 }); });
+    throws(function () { L.positionSize({ capital: 0, riskPct: 1, entry: 100, stop: 90 }); });
+  });
+
+  // ---------- coming up ----------
+  test('events for holdings', function () {
+    var m = { results: [['2027-01-12', 'TCS', 'TCS', '2026-12-31', 1], ['2026-12-01', 'TCS', 'TCS', '', 1], ['2027-01-14', 'WIPRO', 'Wipro', '', 1]],
+      actions: [['2026-12-30', 'IOC', 'Interim Dividend - Rs 3 Per Share'], ['2027-01-08', 'STYLAMIND', 'Face Value Split (Sub-Division) - From Rs 5/- Per Share To Re 1/- Per Share']] };
+    var h = [{ sym: 'TCS.NS', typ: 'stock', qty: 5 }, { sym: 'IOC.NS', typ: 'stock', qty: 100 }, { sym: 'STYLAMIND.NS', typ: 'stock', qty: 1 }, { sym: '120503', typ: 'mf', qty: 10 },
+      { sym: '577GS2030.NS', typ: 'bond', qty: 200, maturity: '2030-08-03', coupon: 5.77 }, { sym: '182D010427.NS', typ: 'bond', qty: 100, maturity: '2027-03-01', coupon: null }];
+    var e = L.holdingEvents(h, m, '2026-12-25', '2027-03-25');
+    eq(e.map(function (x) { return x.date.slice(5) + x.kind; }).join(' '), '12-30Dividend 01-08Split 01-12Results 02-03Interest 03-01Maturity');
+    eq(e[0].amount, 300); eq(e[0].days, 5); eq(e[1].amount, null); near(e[3].amount, 577, 1e-9); eq(e[4].amount, 10000);
+    eq(L.holdingEvents(h, null, '2026-12-25', '2027-01-01').length, 0);
+    eq(L.dividendPerShare('Interim Dividend - Rs 5 Per Share/Special Dividend - Re 0.50 Per Share'), 5.5); eq(L.dividendPerShare('Dividend - Rs1 50 Per Share'), null); eq(L.dividendPerShare('Dividend 50%'), null);
   });
 
   // ---------- NSE figures and the screener ----------
@@ -492,9 +584,9 @@
   // ---------- backup ----------
   test('backup round trip, and bad files are rejected with a reason', function () {
     var data = { txns: L.sanitizeTxns([{ sym: 'TCS.NS', side: 'buy', qty: 1, price: 10, date: '2024-01-01' }]),
-      alerts: L.sanitizeAlerts([{ id: 1, sym: 'TCS.NS', cond: 'above', val: 5 }]), watch: ['INFY.NS'] };
+      alerts: L.sanitizeAlerts([{ id: 1, sym: 'TCS.NS', cond: 'above', val: 5 }]), lists: { active: 0, lists: [{ name: 'My picks', syms: ['INFY.NS'] }] } };
     var back = L.readBackup(JSON.parse(JSON.stringify(L.makeBackup(data, '2026-12-19T00:00:00Z'))));
-    eq(back.txns.length, 1); eq(back.alerts.length, 1); eq(back.watch[0], 'INFY.NS'); eq(back.dropped, 0);
+    eq(back.txns.length, 1); eq(back.alerts.length, 1); eq(back.lists.lists[0].syms[0], 'INFY.NS'); eq(back.dropped, 0);
     function msg(o) { try { L.readBackup(o); return ''; } catch (e) { return e.message; } }
     ok(/not a FINTERM/.test(msg({ hello: 1 })));
     ok(/version/.test(msg({ app: 'finterm-india', version: 9 })));

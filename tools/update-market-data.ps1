@@ -1,9 +1,11 @@
 # Rebuilds data/market.json: upcoming results dates (Earnings tab), the latest FII/DII
-# cash-market flows (Macro tab) and the trading holidays (the clock), as published by NSE.
+# cash-market flows (Macro tab), the trading holidays (the clock) and the dividends, splits and
+# bonus issues coming up in the next 90 days (Portfolio tab), as published by NSE.
 #   powershell -ExecutionPolicy Bypass -File tools\update-market-data.ps1
 # Sources (no login):
 #   nseindia.com/api/event-calendar      board meetings companies have notified to NSE
 #   nseindia.com/api/fiidiiTradeReact    FII/FPI and DII cash trades, latest session
+#   nseindia.com/api/corporates-corporateActions  ex-dates of dividends, splits, bonuses
 #   nseindia.com/api/holiday-master      trading holidays, cash market (CM)
 #   nsearchives ind_nifty50list.csv      which of those companies are in the NIFTY 50
 # Nothing is written unless all of them load and look right, so a failed run keeps the old file.
@@ -67,14 +69,24 @@ $new = foreach ($h in $cm) { $d = ConvertTo-IsoDate $h.tradingDate; $years[$d.Su
 foreach ($d in @($hol.Keys)) { if ($years[$d.Substring(0, 4)]) { $hol.Remove($d) } }   # NSE's current list wins
 foreach ($n in $new) { $hol[$n[0]] = $n[1] }
 
+# ---------- upcoming dividends, splits and bonus issues ----------
+$ist = [DateTime]::UtcNow.AddHours(5.5).Date
+$acts = Get-NseJson ('corporates-corporateActions?index=equities&from_date={0}&to_date={1}' -f $ist.ToString('dd-MM-yyyy'), $ist.AddDays(90).ToString('dd-MM-yyyy')) 30
+$actions = @(foreach ($a in ($acts | Where-Object { $_.series -in 'EQ', 'BE', 'BZ', 'IV', 'RR' -and $_.exDate -match '^\d' })) {
+  $sym = ([string]$a.symbol).Trim().ToUpper()
+  if ($sym -match '^[A-Z0-9&\-_]{1,20}$') { , @((ConvertTo-IsoDate $a.exDate), $sym, ((([string]$a.subject) -replace '\s+', ' ').Trim())) }
+})
+$actions = @($actions | Sort-Object { $_[0] }, { $_[1] })
+
 # ---------- write (one company per line, so changes are easy to read in git) ----------
 $json = "{`n" + (@(
   ('"updated":"' + (Get-Date).ToString('yyyy-MM-dd') + '"')
   '"source":"NSE event calendar, trading holidays and FII/DII trading activity (nseindia.com)"'
-  '"note":"results: [board meeting date, symbol, company, quarter end, in NIFTY 50]. flows: [buy, sell, net] in Rs crore, cash market."'
+  '"note":"results: [board meeting date, symbol, company, quarter end, in NIFTY 50]. flows: [buy, sell, net] in Rs crore, cash market. actions: [ex-date, symbol, notice]."'
   ('"flows":{"date":"' + $flow.fii.date + '","fii":' + (ConvertTo-JsonRow $flow.fii.v) + ',"dii":' + (ConvertTo-JsonRow $flow.dii.v) + '}')
   ('"holidays":{' + "`n" + (($hol.Keys | Sort-Object | ForEach-Object { (ConvertTo-JsonValue $_) + ':' + (ConvertTo-JsonValue $hol[$_]) }) -join ",`n") + "`n}")
+  ('"actions":[' + "`n" + (($actions | ForEach-Object { ConvertTo-JsonRow $_ }) -join ",`n") + "`n]")
   ('"results":[' + "`n" + (($results | ForEach-Object { ConvertTo-JsonRow $_ }) -join ",`n") + "`n]")
 ) -join ",`n") + "`n}`n"
 [IO.File]::WriteAllText($out, $json, (New-Object Text.UTF8Encoding $false))
-Write-Host ("Wrote {0}: {1} results dates ({2} in the NIFTY 50), FII/DII flows for {3}, {4} holidays" -f $out, $results.Count, @($results | Where-Object { $_[4] }).Count, $flow.fii.date, $hol.Count)
+Write-Host ("Wrote {0}: {1} results dates ({2} in the NIFTY 50), FII/DII flows for {3}, {4} holidays, {5} dividends and other actions" -f $out, $results.Count, @($results | Where-Object { $_[4] }).Count, $flow.fii.date, $hol.Count, $actions.Count)
