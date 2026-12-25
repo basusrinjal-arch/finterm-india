@@ -382,7 +382,7 @@ function renderPanel() {
       + '<button data-act="x" title="Remove" aria-label="Remove ' + e + '"><i class="ti ti-trash" aria-hidden="true"></i></button></span></div>';
   }).join('') || '<p class="mw-empty">Nothing here yet. Find a stock above and press + to follow it.</p>';
   var sim = watch.some(function (s) { return wlData[s] && wlData[s].src && wlData[s].src !== 'live'; });
-  $('mw-foot').textContent = wlLoading ? 'Loading prices...' : sim ? 'SIMULATED prices: live mode is off.' : wlUpdated ? 'Yahoo Finance, updated ' + fmtISTTime(new Date(wlUpdated)) : '';
+  $('mw-foot').textContent = wlLoading ? 'Loading prices...' : sim ? 'SIMULATED prices: live mode is off.' : wlAllFailed() ? 'Live prices did not load.' + (wlTimer ? ' Trying again in a minute.' : '') : wlUpdated ? 'Yahoo Finance, updated ' + fmtISTTime(new Date(wlUpdated)) : '';
   markCurrent();
 }
 function panelShown() { return $('mw').offsetWidth > 0; }
@@ -1259,7 +1259,15 @@ function addNiftyToBacktest(seq, period, dates, capital) {
 // loads in a request or two instead of one per symbol.
 
 var WL_DEFAULT = ['RELIANCE.NS', 'TCS.NS', 'HDFCBANK.NS', 'INFY.NS', '^NSEI'];
-var WL_FRESH_MS = 5 * 60000, wlData = {}, wlLoading = 0, wlUpdated = 0;
+var WL_FRESH_MS = 5 * 60000, wlData = {}, wlLoading = 0, wlUpdated = 0, wlTries = 0, wlTimer = null;
+function wlAllFailed() { return watch.length > 0 && watch.every(function (s) { return wlData[s] && wlData[s].failed; }); }
+// Nothing loaded: live data is probably paused for a minute (see netBreaker), so try again after that, a few times.
+function wlRetry() {
+  clearTimeout(wlTimer); wlTimer = null;
+  if (!wlAllFailed()) { wlTries = 0; return; }
+  if (wlTries >= 5) return;
+  wlTimer = setTimeout(function () { wlTimer = null; wlTries++; if (LIVE_MODE && !wlLoading && wlAllFailed() && (panelShown() || $('scr-wl').classList.contains('on'))) loadWatchData(); }, 65000);
+}
 function loadWatch() {
   var raw = null;
   try { raw = localStorage.getItem(STORE_KEYS.watch); } catch (e) {}
@@ -1299,7 +1307,7 @@ function loadWatchData(only) {
   wlLoading++; renderWatch();
   var i = 0;
   function next() {
-    if (i >= jobs.length) { wlLoading--; wlUpdated = Date.now(); renderWatch(); return; }
+    if (i >= jobs.length) { wlLoading--; if (!wlAllFailed()) wlUpdated = Date.now(); if (!wlLoading) wlRetry(); renderWatch(); return; }
     var j = jobs[i++];
     if (j.batch) {
       fetchJSON(HM_SPARK + j.batch.map(encodeURIComponent).join(',') + '&range=1y&interval=1d', WL_FRESH_MS)
@@ -1337,7 +1345,7 @@ function renderWatch() {
   $('wl-body').innerHTML = html || '<tr><td colspan="7" style="color:var(--mut)">The watchlist is empty. Add a symbol above.</td></tr>';
   $('wl-src').textContent = !watch.length ? ''
     : wlLoading ? 'Loading prices...'
-    : (sim ? 'SIMULATED data: live mode is off. ' : 'Live prices from Yahoo Finance' + (wlUpdated ? ', updated ' + fmtISTTime(new Date(wlUpdated)) : '') + '. ')
+    : (sim ? 'SIMULATED data: live mode is off. ' : wlAllFailed() ? 'Live prices did not load. ' : 'Live prices from Yahoo Finance' + (wlUpdated ? ', updated ' + fmtISTTime(new Date(wlUpdated)) : '') + '. ')
       + 'High and low are of daily closing prices over the past year. Click a symbol to analyse it.'
       + (failed ? ' ' + failed + ' symbol' + (failed > 1 ? 's' : '') + ' returned no data: check the symbol, or press Refresh.' : '');
   var rm = document.querySelectorAll('.wl-remove');
@@ -3011,5 +3019,7 @@ document.addEventListener('DOMContentLoaded', function () {
   setInterval(buildTicker, 60000);
   renderPanel();
   if (panelShown()) loadWatchData();
+  // the panel is hidden on narrow windows, so fetch its prices when a wider window brings it back
+  window.matchMedia('(min-width: 1081px)').addEventListener('change', function () { if (panelShown()) openWatch(); });
   setInterval(function () { if (panelShown() && !wlLoading && LIVE_MODE && nseSession(new Date()).open) loadWatchData(); }, WL_FRESH_MS);
 });
