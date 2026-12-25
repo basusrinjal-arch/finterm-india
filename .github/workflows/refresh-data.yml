@@ -4,7 +4,8 @@ name: Refresh fund, ETF and G-Sec lists
 #   data/exchange.json  ETFs, G-Secs, SDLs, T-bills and SGBs with their NSE closes (from NSE)
 #   data/funds.json     active mutual fund schemes (AMFI, via mfapi.in)
 #   data/isin.json      fund ISINs, for importing statements (same source)
-#   data/market.json    upcoming results dates and FII/DII flows (from NSE)
+#   data/market.json    upcoming results dates, FII/DII flows and trading holidays (from NSE)
+#   data/stocks.json    P/E, market cap and dividend yield of every NSE company (from NSE)
 # If any changed, they are committed to main and the site is tested and deployed.
 # To run it now: Actions tab > "Refresh fund, ETF and G-Sec lists" > Run workflow.
 on:
@@ -44,33 +45,39 @@ jobs:
         shell: powershell
         run: .\tools\update-fund-list.ps1
 
-      - name: Rebuild results dates and FII/DII flows (NSE)
+      - name: Rebuild results dates, FII/DII flows and holidays (NSE)
         id: market
         continue-on-error: true
         shell: powershell
         run: .\tools\update-market-data.ps1
 
+      - name: Rebuild P/E, market cap and dividend yields (NSE)
+        id: stocks
+        continue-on-error: true
+        shell: powershell
+        run: .\tools\update-stock-data.ps1
+
       - name: Commit the lists if they changed
         id: commit
         shell: bash
         run: |
-          if git diff --quiet -- data/exchange.json data/funds.json data/isin.json data/market.json; then
+          if git diff --quiet -- data/exchange.json data/funds.json data/isin.json data/market.json data/stocks.json; then
             echo "Nothing changed."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add data/exchange.json data/funds.json data/isin.json data/market.json
+          git add data/exchange.json data/funds.json data/isin.json data/market.json data/stocks.json
           git commit -m "Refresh fund, ETF and G-Sec lists"
           git push origin HEAD:main
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Fail the run if a list could not be rebuilt
-        if: steps.nse.outcome == 'failure' || steps.amfi.outcome == 'failure' || steps.market.outcome == 'failure'
+        if: steps.nse.outcome == 'failure' || steps.amfi.outcome == 'failure' || steps.market.outcome == 'failure' || steps.stocks.outcome == 'failure'
         shell: bash
         run: |
-          echo "::error::NSE list: ${{ steps.nse.outcome }}, fund list: ${{ steps.amfi.outcome }}, results and flows: ${{ steps.market.outcome }}. Anything that did rebuild was still committed. Run the failed script on your computer instead (see the README)."
+          echo "::error::NSE list: ${{ steps.nse.outcome }}, fund list: ${{ steps.amfi.outcome }}, results, flows and holidays: ${{ steps.market.outcome }}, P/E and yields: ${{ steps.stocks.outcome }}. Anything that did rebuild was still committed. Run the failed script on your computer instead (see the README)."
           exit 1
 
   # A commit pushed by this workflow does not start pages.yml by itself, so it is called here.

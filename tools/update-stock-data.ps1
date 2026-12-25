@@ -1,0 +1,127 @@
+# Rebuilds data/stocks.json: P/E, market cap and dividend yield of every company listed on NSE's
+# main board, for the Analyse, Compare and Screener tabs.
+#   powershell -ExecutionPolicy Bypass -File tools\update-stock-data.ps1
+# Sources (NSE, no login), all for the latest trading day that has been published:
+#   archives/equities/bhavcopy/pr/PRddmmyy.zip     closes, market cap
+#   content/equities/peDetail/PE_ddmmyy.csv        P/E (NSE's "symbol P/E", last four quarters)
+#   content/indices/ind_close_all_ddmmyyyy.csv     index closes, P/E and dividend yield
+#   content/indices/ind_nifty50list.csv            NIFTY 50 members and their industries
+#   nseindia.com/api/corporates-corporateActions   dividends, splits and bonus issues, 1 year
+# Dividend yield = dividends that went ex in the last 12 months / the close. Dividends paid
+# before a split or bonus issue are restated per today's share. Blank for trusts (REITs and
+# InvITs), which pay interest and capital too.
+# Nothing is written unless everything loads and looks right, so a failed run keeps the old file.
+$out = Join-Path (Split-Path -Parent $PSScriptRoot) 'data\stocks.json'
+. (Join-Path $PSScriptRoot 'nse.ps1')
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$arch = 'https://nsearchives.nseindia.com'
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ('nse-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+function ConvertTo-Num($s) { $v = 0.0; if ([double]::TryParse(([string]$s).Trim(), 'Float', $inv, [ref]$v)) { $v } }
+
+function Add-Entry($table, $sym, $ex, $v) {
+  if (-not $table.ContainsKey($sym)) { $table[$sym] = New-Object Collections.ArrayList }
+  [void]$table[$sym].Add(@{ ex = $ex; v = $v })
+}
+
+try {
+  # ---------- the latest day that has every file ----------
+  $day = $null
+  for ($i = 0; $i -lt 12 -and -not $day; $i++) {
+    $d = [DateTime]::UtcNow.AddHours(5.5).Date.AddDays(-$i)
+    if ($d.DayOfWeek -in 'Saturday', 'Sunday') { continue }
+    $dmy = $d.ToString('ddMMyy'); $dmY4 = $d.ToString('ddMMyyyy')
+    try {
+      Get-Nse "$arch/archives/equities/bhavcopy/pr/PR$dmy.zip" -outFile "$tmp\pr.zip" -timeout 30
+      Get-Nse "$arch/content/equities/peDetail/PE_$dmy.csv" -outFile "$tmp\pe.csv" -timeout 30
+      Get-Nse "$arch/content/indices/ind_close_all_$dmY4.csv" -outFile "$tmp\idx.csv" -timeout 30
+      $day = $d
+    } catch { if ("$_" -notmatch '\(404\)') { throw } }
+  }
+  if (-not $day) { throw 'No NSE daily files in the last 12 days.' }
+  $date = $day.ToString('yyyy-MM-dd'); $dmY4 = $day.ToString('ddMMyyyy')
+  # only the two files needed, by exact name
+  $zip = [IO.Compression.ZipFile]::OpenRead("$tmp\pr.zip")
+  try {
+    foreach ($n in "pd$dmY4.csv", "mcap$dmY4.csv") {
+      $e = $zip.Entries | Where-Object { $_.FullName -eq $n }
+      if (-not $e) { throw "$n is missing from the NSE zip." }
+      [IO.Compression.ZipFileExtensions]::ExtractToFile($e, "$tmp\$n")
+    }
+  } finally { $zip.Dispose() }
+
+  # ---------- dividends, splits and bonus issues ----------
+  $from = $day.AddYears(-1).AddDays(1)
+  $acts = Get-NseJson ('corporates-corporateActions?index=equities&from_date={0}&to_date={1}' -f $from.ToString('dd-MM-yyyy'), $day.ToString('dd-MM-yyyy')) 40
+  if ($acts.Count -lt 500) { throw "NSE returned only $($acts.Count) corporate actions for a year." }
+  $divs = @{}; $factors = @{}; $unread = @{}
+  foreach ($a in $acts) {
+    if ($a.series -notin 'EQ', 'BE', 'BZ' -or -not $a.exDate -or $a.exDate -eq '-') { continue }
+    $s = $a.symbol; $ex = [datetime]::ParseExact($a.exDate, 'dd-MMM-yyyy', $inv); $t = [string]$a.subject
+    if ($ex -lt $from -or $ex -gt $day) { continue }
+    if ($t -match '(?i)split' -and $t -match '(?i)from\s+R[se]\.?\s*([\d.]+).*?to\s+R[se]\.?\s*([\d.]+)') {
+      $f = [double]::Parse($Matches[1], $inv) / [double]::Parse($Matches[2], $inv)
+      Add-Entry $factors $s $ex $f
+    }
+    if ($t -match '(?i)\bbonus\s+(\d+)\s*:\s*(\d+)') {
+      $f = ([double]$Matches[1] + [double]$Matches[2]) / [double]$Matches[2]
+      Add-Entry $factors $s $ex $f
+    }
+    if ($t -match '(?i)dividend') {
+      # every "Rs 5.50" in the notice: one row can hold a final and a special dividend
+      $m = [regex]::Matches(($t -replace '(?i)\bbonus.*$', '' -replace '(?i)face value split.*$', ''), '(?i)R[se]\.?\s*(\d+(?:\.\d+)?|\.\d+)(\s+\d+)?')
+      $sum = 0.0; $ok = $m.Count -gt 0
+      foreach ($x in $m) { if ($x.Groups[2].Success) { $ok = $false } else { $sum += [double]::Parse($x.Groups[1].Value, $inv) } }
+      if ($ok) { Add-Entry $divs $s $ex $sum } else { $unread[$s] = $t }
+    }
+  }
+
+  # ---------- prices, market cap, P/E ----------
+  $pe = @{}; foreach ($r in (Import-Csv "$tmp\pe.csv")) { $pe[$r.SYMBOL.Trim()] = ConvertTo-Num $r.'SYMBOL P/E' }
+  $px = @{}; foreach ($r in (Import-Csv "$tmp\pd$dmY4.csv")) { if ($r.SERIES.Trim() -in 'EQ', 'BE', 'BZ') { $px[$r.SYMBOL.Trim()] = $r } }
+  $cap = Import-Csv "$tmp\mcap$dmY4.csv" -Header date, sym, series, name, cat, last, face, issue, close, mcap | Select-Object -Skip 1
+  $stocks = @{}
+  foreach ($r in $cap) {
+    $s = $r.sym.Trim(); $p = $px[$s]
+    # ETFs are in this file with units instead of shares; they have no P/E row and are left out
+    if ($r.series.Trim() -notin 'EQ', 'BE', 'BZ' -or -not $p -or $s -notmatch '^[A-Z0-9&\-_]{1,20}$' -or $r.name -match '(?i)\bETF\b') { continue }
+    $close = ConvertTo-Num $p.CLOSE_PRICE; $m = ConvertTo-Num $r.mcap
+    if (-not ($close -gt 0) -or -not ($m -gt 0)) { continue }
+    $dps = 0.0
+    foreach ($v in $divs[$s]) {
+      $k = 1.0; foreach ($f in $factors[$s]) { if ($f.ex -gt $v.ex) { $k *= $f.v } }
+      $dps += $v.v / $k
+    }
+    $cr = $m / 1e7
+    $stocks[$s] = @($close, (ConvertTo-Num $p.PREV_CL_PR), [math]::Round($cr, $(if ($cr -lt 100) { 2 } else { 0 })), $(if ($pe[$s] -gt 0) { $pe[$s] } else { $null }),
+      $(if ($unread.ContainsKey($s)) { $null } else { [math]::Round($dps / $close * 100, 2) }))
+  }
+  if ($stocks.Count -lt 1500) { throw "Only $($stocks.Count) companies read." }
+
+  # ---------- NIFTY 50 and index figures ----------
+  $n50 = @(foreach ($r in ((Get-Nse "$arch/content/indices/ind_nifty50list.csv") | ConvertFrom-Csv)) {
+    if ($r.Symbol) { , @($r.Symbol.Trim(), ($r.'Company Name' -replace '(?i)\s+(Limited|Ltd\.?)$', '').Trim(), $r.Industry.Trim()) }
+  })
+  $missing = @($n50 | Where-Object { -not $stocks[$_[0]] } | ForEach-Object { $_[0] })
+  if ($n50.Count -lt 45 -or $missing.Count -gt 2) { throw "NIFTY 50: $($n50.Count) members, no figures for: $($missing -join ', ')" }
+  $idx = @{}; $want = @{ 'Nifty 50' = '^NSEI'; 'Nifty Bank' = '^NSEBANK'; 'Nifty IT' = '^CNXIT' }
+  foreach ($r in (Import-Csv "$tmp\idx.csv")) { $y = $want[$r.'Index Name'.Trim()]; if ($y) {
+    $c = ConvertTo-Num $r.'Closing Index Value'
+    $idx[$y] = @((ConvertTo-Num $r.'P/E'), (ConvertTo-Num $r.'Div Yield'), $c, [math]::Round($c - (ConvertTo-Num $r.'Points Change'), 2))
+  } }
+  if ($idx.Count -ne 3 -or @($idx.Values | Where-Object { -not ($_[0] -gt 0 -and $_[2] -gt 0) }).Count) { throw 'Index closes or P/E figures are missing.' }
+
+  # ---------- write (one company per line, so changes are easy to read in git) ----------
+  $json = "{`n" + (@(
+    ('"updated":"' + (Get-Date).ToString('yyyy-MM-dd') + '"')
+    ('"date":"' + $date + '"')
+    '"source":"NSE daily reports, index list and corporate actions (nseindia.com)"'
+    '"note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %]; null = NSE gives none. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close]."'
+    ('"index":{' + (($idx.Keys | Sort-Object | ForEach-Object { (ConvertTo-JsonValue $_) + ':' + (ConvertTo-JsonRow $idx[$_]) }) -join ',') + '}')
+    ('"nifty50":[' + "`n" + (($n50 | ForEach-Object { ConvertTo-JsonRow $_ }) -join ",`n") + "`n]")
+    ('"stocks":{' + "`n" + (($stocks.Keys | Sort-Object | ForEach-Object { (ConvertTo-JsonValue $_) + ':' + (ConvertTo-JsonRow $stocks[$_]) }) -join ",`n") + "`n}")
+  ) -join ",`n") + "`n}`n"
+  [IO.File]::WriteAllText($out, $json, (New-Object Text.UTF8Encoding $false))
+  Write-Host ("Wrote {0}: {1} companies at the {2} close, {3} NIFTY 50 members, {4} with an unreadable dividend notice" -f $out, $stocks.Count, $date, $n50.Count, $unread.Count)
+  foreach ($k in $unread.Keys) { Write-Host "  no yield for ${k}: $($unread[$k])" }
+} finally { Remove-Item -LiteralPath $tmp -Recurse -Force }
