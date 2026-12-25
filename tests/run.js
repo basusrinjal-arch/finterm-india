@@ -946,6 +946,17 @@
     [70.53, 66.32, 66.55, 69.41, 66.36, 57.97].forEach(function (v, i) { near(r[14 + i], v, 0.12); }); // the example's own prices have two more decimals
   });
 
+  test('the heatmap shows the largest NIFTY 50 companies, never the index', function () {
+    var st = { date: '2026-12-24', stocks: { BIG: [110, 100, 900, 20, 1, 'Big'], MID: [95, 100, 500, 20, 1, 'Mid'], SMALL: [50, 50, 100, 20, 1, 'Small'], OUT: [10, 10, 2000, 20, 1, 'Not a member'] },
+      nifty50: [['SMALL', 'Small', 'IT'], ['BIG', 'Big', 'IT'], ['MID', 'Mid', 'IT']], index: { '^NSEI': [20, 1, 100, 99] } };
+    var r = L.largestNifty50(st, 2);
+    eq(r.map(function (d) { return d.s + ' ' + Math.round(d.chg); }).join(), 'BIG 10,MID -5'); eq(L.largestNifty50(null, 25).length, 0);
+    if (isNode) {
+      var real = require('../data/stocks.json'), top = L.largestNifty50(real, 25), members = real.nifty50.map(function (n) { return n[0]; });
+      eq(top.length, 25); ok(top.every(function (d) { return members.indexOf(d.s) >= 0; }));
+    }
+  });
+
   // ---------- search and links ----------
   test('searchStocks finds companies by symbol, name, initials and near misses', function () {
     var dir = [{ sym: '^NSEI', name: 'NIFTY 50' }, { sym: 'SBIN.NS', name: 'State Bank of India' }, { sym: 'NIFTYBEES.NS', name: 'Nippon Nifty 50 ETF' }];

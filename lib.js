@@ -1094,6 +1094,13 @@ function closeQuote(st, sym) {
   return { sym: sym, price: r[0], chg: chg, chgPct: chg == null ? null : chg / r[1] * 100, src: 'close', asOf: st.date };
 }
 
+// The n largest NIFTY 50 companies by market cap, for the heatmap, each with its day change at
+// NSE's last close. Members and sizes come from NSE's files, so the list keeps itself right.
+function largestNifty50(st, n) {
+  return screenStocks(st, { sort: 'mcap' }).filter(function (r) { return r.chgPct != null; }).slice(0, n)
+    .map(function (r) { return { s: r.sym.replace(/\.NS$/, ''), chg: r.chgPct }; });
+}
+
 // NIFTY 50 rows for the Screener. f: { sector, maxPE, minYield, sort: 'mcap'|'pe'|'yield'|'chg' }.
 // A stock without a P/E or yield can't pass a filter on it, and sorts last.
 function screenStocks(st, f) {
@@ -1798,7 +1805,7 @@ if (typeof module !== 'undefined' && module.exports) {
     projectCappedSimplex: projectCappedSimplex, equalWeights: equalWeights,
     minVarianceWeights: minVarianceWeights, minVolCap: minVolCap, riskParityWeights: riskParityWeights, csvCell: csvCell, toCSV: toCSV,
     quoteDayChange: quoteDayChange, heatmapYahooSymbol: heatmapYahooSymbol, sparkDayChange: sparkDayChange, sparkBatches: sparkBatches,
-    prepareStocks: prepareStocks, searchStocks: searchStocks, linkFor: linkFor, readLink: readLink,
+    largestNifty50: largestNifty50, prepareStocks: prepareStocks, searchStocks: searchStocks, linkFor: linkFor, readLink: readLink,
     aiErrorMessage: aiErrorMessage, installWay: installWay,
     STRATEGY_DEFAULTS: STRATEGY_DEFAULTS, STRATEGY_GRID: STRATEGY_GRID, strategyParamLabel: strategyParamLabel, walkForward: walkForward,
     isISODate: isISODate, isMfCode: isMfCode, sanitizeTxns: sanitizeTxns, legacyToTxns: legacyToTxns, buildHoldings: buildHoldings,
