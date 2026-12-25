@@ -71,7 +71,8 @@
       <input id="mw-q" list="stock-list" placeholder="Find a stock or index" aria-label="Find a stock or index" autocomplete="off"/>
       <button type="button" class="icon-btn" id="mw-add" title="Add it to your watchlist" aria-label="Add to watchlist"><i class="ti ti-plus" aria-hidden="true"></i></button>
     </form>
-    <div class="mw-head"><span>Watchlist <span id="mw-n"></span></span><span>1-year low to high</span></div>
+    <div class="wl-tabs" id="mw-lists" role="group" aria-label="Watchlists"></div>
+    <div class="mw-head"><span title="The line shows today's price between the 1-year low and high">1-year range <span id="mw-n"></span></span><select id="mw-sort" aria-label="Sort the watchlist"><option value="own">My order</option><option value="name">Name</option><option value="up">Top gainers</option><option value="down">Top losers</option><option value="low">Nearest 1-year low</option></select></div>
     <div id="mw-list"></div>
     <div class="mw-foot" id="mw-foot"></div>
   </aside>
@@ -97,7 +98,7 @@
         <button class="tab" data-tab="al">Alerts</button>
       </div>
       <div class="tabset" data-set="port" hidden><button class="tab" data-tab="port">Portfolio</button></div>
-      <div class="tabset" data-set="plan" hidden><button class="tab" data-tab="plan">Planner</button></div>
+      <div class="tabset" data-set="plan" hidden><button class="tab" data-tab="plan">Planner</button><button class="tab" data-tab="size">Position size</button></div>
     </div>
 
     <div class="body">
@@ -118,6 +119,7 @@
           <div class="q-act">
             <button class="btn p" id="q-trade" title="Adds a trade to your portfolio here. No order is sent to any broker."><i class="ti ti-pencil-plus" aria-hidden="true"></i> Record a trade</button>
             <button class="btn" id="q-alert"><i class="ti ti-bell" aria-hidden="true"></i> Set alert</button>
+            <button class="btn" id="q-size" title="How many shares fit your risk limit"><i class="ti ti-calculator" aria-hidden="true"></i> Position size</button>
             <button class="btn" id="q-watch"><i class="ti ti-eye-plus" aria-hidden="true"></i> <span>Watch</span></button>
             <button class="btn" id="a-ai-btn">Ask AI</button>
           </div>
@@ -129,9 +131,9 @@
         </section>
         <div class="ai-box" id="a-ai" style="display:none"></div>
         <div class="split">
-          <div>
+          <div id="a-box">
             <div class="ranges" id="a-ranges" role="group" aria-label="Chart period">
-              <button data-r="1mo">1M</button><button data-r="3mo">3M</button><button data-r="6mo" class="on">6M</button><button data-r="1y">1Y</button><button data-r="5y">5Y</button>
+              <button data-r="1d" class="on">1D</button><button data-r="1mo">1M</button><button data-r="3mo">3M</button><button data-r="6mo">6M</button><button data-r="1y">1Y</button><button data-r="5y">5Y</button>
               <span class="hm-src" id="a-rng-note"></span>
             </div>
             <div class="cw"><canvas id="a-c" role="img" aria-label="Price history chart">Price chart</canvas></div>
@@ -169,9 +171,11 @@
       <div class="load" id="t-load" style="display:none">Loading indicator data...</div>
       <div class="err" id="t-err" style="display:none"></div>
       <div id="t-main" style="display:none">
+        <div id="t-box" class="cbox">
         <div class="cw" style="height:clamp(290px,46vh,440px);margin-bottom:4px"><canvas id="t-c" role="img" aria-label="Price chart with overlays">Price chart</canvas></div>
         <div class="ks" id="t-note" style="color:var(--mut);margin-bottom:8px"></div>
         <div class="cw" id="t-sw" style="height:120px;display:none"><canvas id="t-sub" role="img" aria-label="Sub indicator">Sub indicator</canvas></div>
+        </div>
         <div class="ig">
           <div class="ic"><div class="ict">Indicator values</div><div id="t-iv"></div></div>
           <div class="ic"><div class="ict">Signal summary</div><div id="t-sig"></div></div>
@@ -216,11 +220,27 @@
     <!-- OPTIONS -->
     <div class="scr" id="scr-opt">
       <div class="r">
-        <select id="opt-idx"><option value="NIFTY">NIFTY 50</option><option value="BANKNIFTY">BANK NIFTY</option></select>
-        <input id="opt-price" placeholder="Spot" type="number" value="23500" style="width:90px"/>
-        <select id="opt-exp" style="width:95px"><option value="0.019">This week</option><option value="0.083" selected>1 month</option><option value="0.25">3 months</option></select>
-        <input id="opt-vol" placeholder="IV %" type="number" value="13.5" style="width:70px"/>
-        <button class="btn p" id="opt-build-btn"><i class="ti ti-table" aria-hidden="true"></i> Build chain</button>
+        <label class="fl">Index<select id="opt-idx"><option value="NIFTY">NIFTY 50</option><option value="BANKNIFTY">BANK NIFTY</option></select></label>
+        <label class="fl">Index level<input id="opt-price" type="number"/></label>
+        <label class="fl">Expiry<select id="opt-exp"></select></label>
+        <label class="fl">Volatility, % a year<input id="opt-vol" type="number" step="0.1"/></label>
+        <button class="btn p" id="opt-build-btn"><i class="ti ti-refresh" aria-hidden="true"></i> Update</button>
+      </div>
+      <div class="ic" style="margin-bottom:14px"><div class="ict" id="opt-pay-t">Payoff at expiry</div>
+        <div class="r" style="margin-bottom:8px"><select id="opt-preset" aria-label="Strategy">
+          <option value="long-call">Buy a call</option><option value="long-put">Buy a put</option><option value="bull-call">Bull call spread</option><option value="bear-put">Bear put spread</option><option value="straddle">Buy a straddle</option><option value="strangle">Buy a strangle</option><option value="condor">Iron condor</option><option value="empty">Clear all</option><option value="own">Your own mix</option></select></div>
+        <div id="opt-legs"></div>
+        <div id="opt-pay">
+          <div class="kg pay-k">
+            <div class="kc"><div class="kl">Most you can make</div><div class="kv" id="op-max">--</div></div>
+            <div class="kc"><div class="kl">Most you can lose</div><div class="kv" id="op-loss">--</div></div>
+            <div class="kc"><div class="kl">Breakeven</div><div class="kv" id="op-be">--</div></div>
+            <div class="kc"><div class="kl" id="op-net-l">You pay</div><div class="kv" id="op-net">--</div></div>
+            <div class="kc"><div class="kl">Chance of profit (model)</div><div class="kv" id="op-odds">--</div></div>
+          </div>
+          <div class="cw" style="height:clamp(240px,38vh,340px);margin-bottom:4px"><canvas id="opt-pay-c" role="img" aria-label="Profit or loss at expiry for each index level">Payoff chart</canvas></div>
+          <div class="note" id="op-note"></div>
+        </div>
       </div>
       <div class="kg3">
         <div class="kc"><div class="kl">ATM call price</div><div class="kv" id="og-call">--</div></div>
@@ -229,11 +249,11 @@
       </div>
       <div class="tbl-wrap">
         <table class="opt-tbl">
-          <thead><tr><th>Strike</th><th>C bid</th><th>C ask</th><th>Delta</th><th>Gamma</th><th>Theta</th><th>Vega</th><th>P bid</th><th>P ask</th><th>Delta</th></tr></thead>
+          <thead><tr><th>Strike</th><th>Call, NSE close</th><th>Call, model</th><th>Delta</th><th>Gamma</th><th>Theta</th><th>Vega</th><th>Put, NSE close</th><th>Put, model</th><th>Delta</th></tr></thead>
           <tbody id="opt-body"></tbody>
         </table>
       </div>
-      <div class="note">Strikes spaced at NSE convention: NIFTY 50pt, BANKNIFTY 100pt. Computed with Black-Scholes (no dividend yield), not a live NSE options feed. Bid/ask is an illustrative 3% spread. <span id="opt-src"></span></div>
+      <div class="note">Model prices use Black-Scholes with one volatility for every strike and no dividends, so they differ from real prices, more so far from the index level. Not a live options feed. B and S add an option to the payoff chart; nothing is sent to a broker. <span id="opt-src"></span></div>
       <button class="xbtn" style="margin-top:8px" id="opt-ai-btn">Ask AI: explain Greeks and strategy ideas</button>
       <div class="ai-box" id="opt-ai" style="display:none"></div>
     </div>
@@ -425,6 +445,11 @@
         </div>
         <div class="ks" style="color:var(--mut)">First pick the fund, ETF or stock in the box above. Each instalment becomes one purchase at that day's NAV or closing price; if the market was shut, the next open day is used.</div>
       </details>
+      <div class="ic" id="p-ev" style="display:none;margin-top:9px"><div class="ict">Coming up for your holdings</div>
+        <div id="p-ev-list"></div>
+        <button class="xbtn" id="p-ev-more" style="display:none"></button>
+        <div class="note" id="p-ev-note"></div>
+      </div>
       <div class="ic" id="p-ac" style="display:none;margin-top:9px"><div class="ict">By asset class</div>
         <div class="ac-bar" id="p-ac-bar" role="img" aria-label="Portfolio split by asset class"></div>
         <div id="p-ac-rows"></div>
@@ -547,10 +572,22 @@
 
     <!-- WATCHLIST -->
     <div class="scr" id="scr-wl">
+      <div class="wl-tabs" id="wl-lists" role="group" aria-label="Watchlists"></div>
+      <form class="wl-form" id="wl-form" style="display:none">
+        <label class="fl">List name<input id="wl-name" maxlength="24" autocomplete="off" placeholder="e.g. Banks"/></label>
+        <label class="fl" id="wl-start-l">Start with<select id="wl-start"><option value="">An empty list</option></select></label>
+        <button class="btn p" id="wl-save">Create list</button>
+        <button class="btn" type="button" id="wl-cancel">Cancel</button>
+      </form>
       <div class="r">
         <input id="wl-sym" placeholder="Add a symbol, e.g. INFY.NS" list="stock-list" aria-label="Symbol to watch"/>
         <button class="btn p" id="wl-add-btn"><i class="ti ti-plus" aria-hidden="true"></i> Add</button>
         <button class="btn" id="wl-refresh-btn"><i class="ti ti-refresh" aria-hidden="true"></i> Refresh</button>
+      </div>
+      <div class="wl-bar">
+        <select id="wl-sort" aria-label="Sort the watchlist"><option value="own">My order</option><option value="name">Name</option><option value="up">Top gainers</option><option value="down">Top losers</option><option value="low">Nearest 1-year low</option></select>
+        <button class="btn" id="wl-ren"><i class="ti ti-pencil" aria-hidden="true"></i> Rename list</button>
+        <button class="btn" id="wl-del"><i class="ti ti-trash" aria-hidden="true"></i> Delete list</button>
       </div>
       <div class="tbl-wrap">
         <table class="tbl">
@@ -626,6 +663,33 @@
           <div class="tbl-wrap" style="margin-top:6px"><table class="tbl"><thead><tr><th>To reach the goal in</th><th>Monthly SIP</th></tr></thead><tbody id="pl-odds"></tbody></table></div>
         </div>
         <div class="note" id="pl-note"></div>
+      </div>
+    </div>
+
+    <!-- POSITION SIZE -->
+    <div class="scr" id="scr-size">
+      <div class="ict" style="margin-bottom:8px">How many shares to buy</div>
+      <div class="pg">
+        <label>Your capital, ₹<input id="sz-cap" type="number" min="0" step="any" value="100000"/></label>
+        <label>Risk per trade, % of capital<input id="sz-risk" type="number" min="0" max="100" step="any" value="1"/></label>
+        <label>Stock<span class="sz-sym"><input id="sz-sym" list="stock-list" placeholder="e.g. TCS.NS" autocomplete="off"/><button class="btn" type="button" id="sz-price">Get price</button></span></label>
+        <label>Buy at, ₹<input id="sz-entry" type="number" min="0" step="any"/></label>
+        <label>Stop-loss, ₹<input id="sz-stop" type="number" min="0" step="any" placeholder="where you would sell"/></label>
+        <label>Target, ₹ (optional)<input id="sz-target" type="number" min="0" step="any"/></label>
+        <label>Taxes and brokerage, buy and sell, %<input id="sz-cost" type="number" min="0" step="any" value="0.25"/></label>
+      </div>
+      <div class="note" id="sz-src" style="margin:8px 0 0"></div>
+      <div class="err" id="sz-err" style="display:none"></div>
+      <div id="sz-main" style="display:none;margin-top:14px">
+        <div class="kg">
+          <div class="kc"><div class="kl">Buy up to</div><div class="kv" id="sz-qty">--</div></div>
+          <div class="kc"><div class="kl">Money needed</div><div class="kv" id="sz-amt">--</div><div class="ks" id="sz-amt-s"></div></div>
+          <div class="kc"><div class="kl">Loss at the stop</div><div class="kv" id="sz-loss">--</div><div class="ks" id="sz-loss-s"></div></div>
+          <div class="kc"><div class="kl">Gain at the target</div><div class="kv" id="sz-gain">--</div><div class="ks" id="sz-gain-s"></div></div>
+        </div>
+        <div class="ic"><div class="sz-bar" id="sz-bar"></div><div class="sz-bar-l" id="sz-bar-l"></div></div>
+        <div class="note" id="sz-note" style="margin:10px 0"></div>
+        <button class="btn p" id="sz-rec" title="Fills in the trade form in your portfolio here. No order is sent to any broker."><i class="ti ti-pencil-plus" aria-hidden="true"></i> Record this trade</button>
       </div>
     </div>
 

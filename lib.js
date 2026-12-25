@@ -798,18 +798,22 @@ function betaAgainst(asset, bench, days) {
 
 var BACKUP_APP = 'finterm-india';
 function makeBackup(data, nowIso) {
-  return { app: BACKUP_APP, version: 1, exportedAt: nowIso, transactions: data.txns || [], alerts: data.alerts || [], watchlist: data.watch || [], targets: data.targets || {} };
+  var lists = sanitizeLists(data.lists), active = lists.lists[lists.active]; // watchlist: for older versions of the site
+  return { app: BACKUP_APP, version: 1, exportedAt: nowIso, transactions: data.txns || [], alerts: data.alerts || [], watchlist: active.syms, watchlists: lists, targets: data.targets || {} };
 }
 // Validates a parsed backup file. Throws an Error with a readable message if it can't be used.
 function readBackup(obj) {
   if (!obj || typeof obj !== 'object' || obj.app !== BACKUP_APP) throw new Error('This file is not a FINTERM INDIA backup.');
   if (obj.version !== 1) throw new Error('This backup was made by a different version of FINTERM INDIA (version ' + obj.version + ').');
-  var txns = sanitizeTxns(obj.transactions), alerts = sanitizeAlerts(obj.alerts), watch = sanitizeWatch(obj.watchlist);
+  var txns = sanitizeTxns(obj.transactions), alerts = sanitizeAlerts(obj.alerts), many = obj.watchlists && Array.isArray(obj.watchlists.lists);
+  // a backup from before there were several lists has just the one
+  var lists = sanitizeLists(many ? obj.watchlists : { lists: [{ name: 'My picks', syms: obj.watchlist }] });
   function len(a) { return Array.isArray(a) ? a.length : 0; }
+  function total(ls) { return ls.reduce(function (n, l) { return n + len(l && l.syms); }, 0); }
   var bad = buildHoldings(txns).errors;
   if (bad.length) throw new Error('The backup can\'t be used: for ' + bad[0].sym + ', ' + bad[0].msg + '.');
-  return { txns: txns, alerts: alerts, watch: watch, targets: sanitizeTargets(obj.targets),
-    dropped: len(obj.transactions) - txns.length + len(obj.alerts) - alerts.length + len(obj.watchlist) - watch.length };
+  return { txns: txns, alerts: alerts, lists: lists, targets: sanitizeTargets(obj.targets),
+    dropped: len(obj.transactions) - txns.length + len(obj.alerts) - alerts.length + (many ? total(obj.watchlists.lists) : len(obj.watchlist)) - total(lists.lists) };
 }
 
 // ---------- PORTFOLIO RISK ----------
@@ -1042,6 +1046,193 @@ function screenStocks(st, f) {
     return num(b.mcapCr, -1) - num(a.mcapCr, -1);
   });
 }
+
+// ---------- TODAY'S CHART ----------
+// Yahoo's 5-minute bars for one session, in India time. The labels run to the close at 15:30
+// even while the market is open, so the line grows across the page during the day.
+function parseIntraday(d) {
+  var res = d && d.chart && d.chart.result && d.chart.result[0], ts = res && res.timestamp;
+  if (!ts || !ts.length) throw new Error('no prices for the day');
+  var closes = ((res.indicators.quote || [])[0] || {}).close || [], meta = res.meta || {}, at = {}, day = null, last = null;
+  function key(p) { return pad2(p.h) + ':' + pad2(p.mi); }
+  for (var i = 0; i < ts.length; i++) {
+    if (closes[i] == null) continue;
+    var p = istParts(new Date(ts[i] * 1000)), iso = p.y + '-' + pad2(p.mo) + '-' + pad2(p.d);
+    if (iso !== day) { day = iso; at = {}; } // keep the latest session only
+    p.mi -= p.mi % 5; last = key(p); at[last] = Math.round(closes[i] * 100) / 100;
+  }
+  if (!day) throw new Error('no prices for the day');
+  var labels = [], prices = [];
+  for (var m = 9 * 60 + 15; m <= 15 * 60 + 30; m += 5) { var k = pad2(Math.floor(m / 60)) + ':' + pad2(m % 60); labels.push(k); prices.push(at[k] == null ? null : at[k]); }
+  if (!prices.some(function (x) { return x != null; })) throw new Error('no prices in NSE hours');
+  var prev = meta.previousClose > 0 ? meta.previousClose : meta.chartPreviousClose > 0 ? meta.chartPreviousClose : null;
+  return { date: day, labels: labels, prices: prices, prev: prev, price: meta.regularMarketPrice > 0 ? meta.regularMarketPrice : at[last], meta: meta };
+}
+
+// ---------- CHART ZOOM ----------
+// New [first, last] positions after zooming by `by` (below 1 is closer) around `at`, or sliding
+// by `by` bars, on a chart of n points. Never fewer than `least` bars.
+function zoomRange(r, n, by, at, least) {
+  var span = r[1] - r[0], want = Math.max(Math.min(least || 8, n - 1), Math.min(n - 1, Math.round(span * by)));
+  if (by < 1 && want === span && span > (least || 8)) want = span - 1;
+  if (by > 1 && want === span && span < n - 1) want = span + 1;
+  var f = span > 0 ? (at - r[0]) / span : 0.5;
+  var lo = Math.round(at - want * f);
+  return slideRange([lo, lo + want], n, 0);
+}
+function slideRange(r, n, by) {
+  var span = Math.min(r[1] - r[0], n - 1), lo = Math.max(0, Math.min(n - 1 - span, Math.round(r[0] + by)));
+  return [lo, lo + span];
+}
+
+// ---------- WATCHLISTS ----------
+var MAX_LISTS = 10;
+function cleanListName(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, 24); }
+// { active: 0, lists: [{ name, syms }] } from anything. Always at least one list; names are unique.
+function sanitizeLists(o) {
+  var lists = [], names = {};
+  ((o && Array.isArray(o.lists) && o.lists) || []).forEach(function (l) {
+    if (!l || typeof l !== 'object' || lists.length >= MAX_LISTS) return;
+    lists.push({ name: uniqueName(cleanListName(l.name) || 'Watchlist', names), syms: sanitizeWatch(l.syms) });
+  });
+  if (!lists.length) lists.push({ name: 'My picks', syms: [] });
+  var a = o && o.active;
+  return { active: a >= 0 && a < lists.length && a % 1 === 0 ? a : 0, lists: lists };
+}
+function uniqueName(name, taken) {
+  var n = name, i = 2;
+  while (Object.prototype.hasOwnProperty.call(taken, n.toLowerCase())) n = name.slice(0, 20) + ' ' + i++;
+  taken[n.toLowerCase()] = true;
+  return n;
+}
+function moveItem(arr, from, to) {
+  var a = arr.slice();
+  if (from < 0 || from >= a.length || to < 0 || to >= a.length) return a;
+  a.splice(to, 0, a.splice(from, 1)[0]);
+  return a;
+}
+// Order to show symbols in: 'own' (the saved order), 'name', 'up', 'down' (day change),
+// 'low' (closest to the 1-year low). Symbols with no price yet go last.
+function sortWatch(syms, data, by) {
+  function val(s) {
+    var d = data[s] || {}, st = d.stats;
+    if (by === 'low') return st ? (st.hi > st.lo ? (st.price - st.lo) / (st.hi - st.lo) : 0.5) : null;
+    return d.day == null || !st ? null : by === 'up' ? -d.day : d.day;
+  }
+  var out = syms.slice();
+  if (by === 'name') return out.sort(function (a, b) { return a < b ? -1 : a > b ? 1 : 0; });
+  if (by !== 'up' && by !== 'down' && by !== 'low') return out;
+  return out.map(function (s, i) { return { s: s, i: i, v: val(s) }; }).sort(function (a, b) {
+    if (a.v == null || b.v == null) return a.v == null && b.v == null ? a.i - b.i : a.v == null ? 1 : -1;
+    return a.v - b.v || a.i - b.i;
+  }).map(function (x) { return x.s; });
+}
+
+// ---------- OPTIONS: REAL EXPIRIES AND PAYOFF ----------
+// Years from now to 15:30 IST on the expiry date.
+function yearsToExpiry(expiry, now) { return (Date.parse(expiry + 'T10:00:00Z') - now.getTime()) / (365 * 86400000); }
+// The volatility at which Black-Scholes gives this price, or null if none does.
+function impliedVol(price, S, K, T, r, type) {
+  if (!(price > 0 && S > 0 && K > 0 && T > 0)) return null;
+  var lo = 0.01, hi = 3;
+  if (price <= bsm(S, K, T, r, lo, type).price || price >= bsm(S, K, T, r, hi, type).price) return null;
+  for (var i = 0; i < 60; i++) { var mid = (lo + hi) / 2; if (bsm(S, K, T, r, mid, type).price < price) lo = mid; else hi = mid; }
+  return (lo + hi) / 2;
+}
+// Volatility implied by the closing prices nearest the index level: the average of the call and
+// the put, which cancels most of the error from leaving dividends out. rows: [strike, call, put].
+function atmVol(rows, S, T, r) {
+  var near = (rows || []).filter(function (x) { return x[1] > 0 && x[2] > 0; }).sort(function (a, b) { return Math.abs(a[0] - S) - Math.abs(b[0] - S); })[0];
+  if (!near || Math.abs(near[0] / S - 1) > 0.03) return null;
+  var c = impliedVol(near[1], S, near[0], T, r, 'call'), p = impliedVol(near[2], S, near[0], T, r, 'put');
+  return c && p ? (c + p) / 2 : null;
+}
+// Profit or loss at expiry if the index ends at S. legs: { type: 'call'|'put', side: 1 buy | -1 sell,
+// k: strike, prem: price paid or received, lots }.
+function payoffAt(legs, S, lot) {
+  return legs.reduce(function (sum, l) {
+    var worth = l.type === 'call' ? Math.max(S - l.k, 0) : Math.max(l.k - S, 0);
+    return sum + l.side * l.lots * lot * (worth - l.prem);
+  }, 0);
+}
+// The payoff is a set of straight lines that bend only at the strikes, so its highest, lowest and
+// zero points can be found exactly. maxProfit / maxLoss are Infinity / -Infinity when unlimited.
+function payoffStats(legs, lot) {
+  if (!legs.length) return null;
+  var ks = legs.map(function (l) { return l.k; }).sort(function (a, b) { return a - b; }).filter(function (k, i, a) { return !i || k !== a[i - 1]; });
+  var pts = [0].concat(ks), vals = pts.map(function (s) { return payoffAt(legs, s, lot); });
+  var slope = legs.reduce(function (s, l) { return s + (l.type === 'call' ? l.side * l.lots * lot : 0); }, 0); // above the last strike
+  var be = [], eps = 1e-9;
+  function add(x) { if (!be.length || Math.abs(be[be.length - 1] - x) > 1e-6) be.push(x); }
+  for (var i = 1; i < pts.length; i++) {
+    var a = vals[i - 1], b = vals[i];
+    if (Math.abs(a) < eps && Math.abs(b) < eps) continue; // flat at zero: no single breakeven
+    if (Math.abs(b) < eps) add(pts[i]);
+    else if (a * b < 0) add(pts[i - 1] + (pts[i] - pts[i - 1]) * a / (a - b));
+  }
+  var last = vals[vals.length - 1];
+  if (slope && Math.abs(last) > eps && last * slope < 0) add(pts[pts.length - 1] - last / slope);
+  return { maxProfit: slope > 0 ? Infinity : Math.max.apply(null, vals), maxLoss: slope < 0 ? -Infinity : Math.min.apply(null, vals),
+    breakevens: be, net: legs.reduce(function (s, l) { return s - l.side * l.lots * lot * l.prem; }, 0) };
+}
+// Chance the index ends between lo and hi, on the same assumptions as the prices (a flat
+// volatility and the risk-free rate as drift). A model figure, not a forecast.
+function chanceBetween(S, T, r, sigma, lo, hi) {
+  function below(x) { return x <= 0 ? 0 : x === Infinity ? 1 : normCDF((Math.log(x / S) - (r - sigma * sigma / 2) * T) / (sigma * Math.sqrt(T))); }
+  return below(hi) - below(lo);
+}
+
+// ---------- POSITION SIZE ----------
+// How many shares to buy so that hitting the stop loses no more than riskPct of capital, limited
+// to what the capital can pay for. costPct: brokerage, taxes and slippage for the round trip,
+// as a % of the entry price. Throws with a message if the inputs don't make sense.
+function positionSize(o) {
+  if (!(o.capital > 0)) throw new Error('Enter your capital.');
+  if (!(o.riskPct > 0 && o.riskPct <= 100)) throw new Error('Risk per trade must be between 0 and 100%.');
+  if (!(o.entry > 0)) throw new Error('Enter the price you plan to buy at.');
+  if (!(o.stop > 0)) throw new Error('Enter a stop-loss price.');
+  if (o.stop >= o.entry) throw new Error('For a buy, the stop-loss must be below the entry price.');
+  if (o.target != null && !(o.target > o.entry)) throw new Error('For a buy, the target must be above the entry price.');
+  var cost = o.entry * (o.costPct || 0) / 100, per = o.entry - o.stop + cost, budget = o.capital * o.riskPct / 100;
+  var byRisk = Math.floor(budget / per + 1e-9), byMoney = Math.floor(o.capital / o.entry + 1e-9), qty = Math.min(byRisk, byMoney);
+  var gain = o.target != null ? o.target - o.entry - cost : null;
+  return { qty: qty, byRisk: byRisk, capped: byMoney < byRisk, perShare: per, budget: budget, risk: qty * per, amount: qty * o.entry,
+    share: qty * o.entry / o.capital, gain: gain == null ? null : gain * qty, ratio: gain == null ? null : gain / per,
+    winRate: gain == null || gain <= 0 ? null : per / (per + gain) };
+}
+
+// ---------- COMING UP FOR YOUR HOLDINGS ----------
+// Results, dividends, splits and bonus issues (data/market.json), and interest and maturity of
+// government bonds, for what is held today. holdings: { sym, typ, qty, name, maturity, coupon,
+// buys } ; `buys` is not needed. An amount is worked out only when the notice gives one clear figure.
+function holdingEvents(holdings, market, today, until) {
+  var out = [], results = (market && market.results) || [], actions = (market && market.actions) || [];
+  function push(h, date, kind, text, amount) { if (date >= today && date <= until) out.push({ date: date, sym: h.sym, name: h.name, kind: kind, text: text, amount: amount == null ? null : amount, days: daysBetween(today, date) }); }
+  holdings.forEach(function (h) {
+    if (h.typ === 'mf' || !(h.qty > 0)) return;
+    var s = String(h.sym).replace(/\.(NS|BO)$/, '');
+    results.forEach(function (r) { if (r[1] === s && isISODate(r[0])) push(h, r[0], 'Results', isISODate(r[3]) ? 'Results for the quarter ended ' + fmtDay(r[3]) : 'Quarterly results'); });
+    if (h.typ !== 'bond') actions.forEach(function (a) {
+      if (a[1] !== s || !isISODate(a[0])) return;
+      var t = String(a[2]), kind = /split/i.test(t) ? 'Split' : /bonus/i.test(t) ? 'Bonus' : /dividend/i.test(t) ? 'Dividend' : /distribution/i.test(t) ? 'Payout' : 'Notice';
+      var per = kind === 'Dividend' ? dividendPerShare(t) : null;
+      push(h, a[0], kind, t, per == null ? null : per * h.qty);
+    });
+    if (h.typ === 'bond' && isISODate(h.maturity)) {
+      if (h.coupon > 0) couponDates(h.maturity, addDays(today, -1), until).forEach(function (d) { push(h, d, 'Interest', 'Half-yearly interest at ' + h.coupon + '%', h.coupon / 2 * h.qty); });
+      push(h, h.maturity, 'Maturity', 'Matures and pays back ₹100 a unit', 100 * h.qty);
+    }
+  });
+  return out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.sym < b.sym ? -1 : a.sym > b.sym ? 1 : 0; });
+}
+// "Dividend - Rs 5 Per Share/Special Dividend - Rs 2 Per Share" -> 7. Null if the wording is unclear.
+function dividendPerShare(text) {
+  if (/%|split|bonus/i.test(text)) return null;
+  var m = String(text).match(/R[se]\.?\s*\d+(?:\.\d+)?(?:\s+\d+)?/gi);
+  if (!m || m.some(function (x) { return /\d\s+\d/.test(x); })) return null;
+  return Math.round(m.reduce(function (s, x) { return s + parseFloat(x.replace(/^R[se]\.?\s*/i, '')); }, 0) * 1e6) / 1e6;
+}
+function addDays(iso, n) { return new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); }
 
 // ---------- AI errors ----------
 
@@ -1512,7 +1703,7 @@ function stockNewsLinks(sym, name) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    escapeHTML: escapeHTML, normSymbol: normSymbol, istParts: istParts, fmtISTTime: fmtISTTime, nseSession: nseSession, nseFigures: nseFigures, closeQuote: closeQuote, screenStocks: screenStocks,
+    escapeHTML: escapeHTML, normSymbol: normSymbol, istParts: istParts, fmtISTTime: fmtISTTime, nseSession: nseSession, parseIntraday: parseIntraday, zoomRange: zoomRange, slideRange: slideRange, cleanListName: cleanListName, sanitizeLists: sanitizeLists, uniqueName: uniqueName, moveItem: moveItem, sortWatch: sortWatch, yearsToExpiry: yearsToExpiry, impliedVol: impliedVol, atmVol: atmVol, payoffAt: payoffAt, payoffStats: payoffStats, chanceBetween: chanceBetween, positionSize: positionSize, holdingEvents: holdingEvents, dividendPerShare: dividendPerShare, addDays: addDays, nseFigures: nseFigures, closeQuote: closeQuote, screenStocks: screenStocks,
     createCache: createCache, createBreaker: createBreaker,
     sma: sma, ema: ema, boll: boll, rsiCalc: rsiCalc, macdCalc: macdCalc, atrCalc: atrCalc, lastVal: lastVal,
     normCDF: normCDF, bsm: bsm, strategySignals: strategySignals, runBacktest: runBacktest, adjustOpens: adjustOpens,

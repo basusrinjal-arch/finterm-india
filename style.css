@@ -204,6 +204,8 @@ input[type=file] { height: auto; padding: 6px 8px; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-bottom: 14px; }
 .split > div:first-child { background: var(--sur); border: 1px solid var(--line); padding: 10px 12px 6px; min-width: 0; display: flex; flex-direction: column; }
 .split .cw { flex: 1; min-height: 330px; margin: 0; }
+/* out of the flow, so a chart that grew in full screen can shrink back */
+.split .cw canvas { position: absolute; inset: 0; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-content: start; }
 @container main (min-width: 860px) { .split { grid-template-columns: minmax(0, 1fr) 272px; } .facts { grid-template-columns: 1fr; } }
 
@@ -309,6 +311,61 @@ a { color: var(--saf2); }
 #p-tax, #p-inc, #p-fvi { margin-top: 12px; }
 
 /* ---------- smaller screens ---------- */
+/* chart tools and full screen */
+.ztools { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-height: 32px; }
+.zhint { margin-right: auto; font-size: 12px; color: var(--mut); }
+.ztools button { width: 32px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 4px; background: none; color: var(--mut); font-size: 17px; cursor: pointer; }
+.ztools button:hover:not(:disabled) { background: var(--sur2); color: var(--ink); }
+.ztools button:disabled { opacity: .35; cursor: default; }
+.cbox { background: var(--sur); border: 1px solid var(--line); padding: 10px 12px 6px; margin-bottom: 14px; }
+.cbox .cw { border: 0; }
+.full { position: fixed; inset: 0; z-index: 60; width: 100%; height: 100%; margin: 0; border: 0; padding: 14px 18px !important; background: var(--sur) !important; display: flex !important; flex-direction: column; box-sizing: border-box; }
+.full > .cw:not(#t-sw) { flex: 1; height: auto !important; min-height: 0; }
+.full-t { font-size: 18px; font-weight: 650; margin-bottom: 8px; }
+
+/* option payoff */
+#scr-opt > .r .fl { flex: 1 1 130px; }
+.r .fl input { flex: none; }
+.leg { display: grid; grid-template-columns: 74px 74px minmax(90px, 1fr) minmax(90px, .8fr) minmax(110px, 1fr) 82px 38px; gap: 8px; align-items: center; margin-bottom: 8px; }
+.leg select, .leg input { width: 100%; min-width: 0; }
+.leg label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mut); }
+.leg small { font-size: 12px; color: var(--mut); }
+.leg .btn { padding: 0; justify-content: center; }
+.pay-k { grid-template-columns: repeat(5, 1fr); }
+.pay-k .kv { font-size: 17px; }
+.bs { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: middle; }
+.bs button { width: 22px; height: 22px; font-size: 11px; font-weight: 700; border: 1px solid var(--line2); border-radius: 3px; background: var(--sur); color: var(--mut); cursor: pointer; }
+.bs button:hover { background: var(--ink); color: var(--sur); }
+/* position size */
+.sz-sym { display: flex; gap: 6px; } .sz-sym input { flex: 1; min-width: 0; } .sz-sym .btn { flex: none; }
+.sz-bar { display: flex; gap: 2px; height: 12px; margin-bottom: 8px; }
+.sz-l { background: var(--dn); border-radius: 3px 0 0 3px; } .sz-g { background: var(--up); border-radius: 0 3px 3px 0; }
+.sz-bar-l { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+/* coming up */
+.ev-k { display: inline-block; font-size: 11px; font-weight: 650; padding: 1px 6px; border-radius: 3px; background: var(--sur2); color: var(--mut); margin-right: 4px; }
+.ev-dividend, .ev-interest, .ev-payout, .ev-maturity { background: var(--up-bg); color: var(--up); }
+.ev-results { background: var(--saf-bg); color: var(--saf2); }
+
+/* several watchlists */
+.wl-tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
+.mw .wl-tabs { padding: 8px 12px; border-bottom: 1px solid var(--line); flex: none; }
+.scr .wl-tabs { margin-bottom: 12px; }
+.wl-tabs button { flex: none; font-size: 13px; font-weight: 550; height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--mut); cursor: pointer; white-space: nowrap; }
+.wl-tabs button:hover { color: var(--ink); background: var(--sur2); }
+.wl-tabs button.on { color: var(--ink); background: var(--saf-bg); border-color: var(--saf); }
+.wl-tabs .wl-new { color: var(--ink); }
+.mw-head { align-items: center; }
+.mw-head select, .wl-bar select { height: 28px; font-size: 12px; padding: 0 22px 0 8px; width: auto; max-width: 150px; }
+.wl-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.wl-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; padding: 12px 14px; margin-bottom: 12px; background: var(--sur); border: 1px solid var(--line); }
+.wl-form .fl { flex: 1 1 170px; }
+.grip { vertical-align: middle; flex: none; border: 0; background: none; color: var(--mut); cursor: grab; font-size: 16px; width: 28px; height: 30px; display: inline-grid; place-items: center; touch-action: none; border-radius: 4px; }
+.grip:hover, .grip:focus-visible { color: var(--ink); background: var(--sur2); }
+.mw-act .grip { width: 32px; height: 32px; border-radius: 0; }
+.moving { opacity: .55; }
+.moving .grip { cursor: grabbing; }
+.drop-a { box-shadow: inset 0 2px 0 var(--saf); }
+.drop-b { box-shadow: inset 0 -2px 0 var(--saf); }
 @media (max-width: 1080px) {
   .ft { grid-template-columns: 76px minmax(0, 1fr); grid-template-areas: "rail top" "rail main" "rail foot"; }
   .mw { display: none; }
@@ -344,6 +401,11 @@ a { color: var(--saf2); }
   .kv, .macro-v { font-size: 18px; }
   .sc-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sc-one .btn { grid-column: 1 / -1; }
+  .leg { grid-template-columns: 1fr 1fr 1.3fr 38px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  .leg .btn { grid-column: 4; grid-row: 1; } .leg label:nth-of-type(1) { grid-column: 1; } .leg label:nth-of-type(2) { grid-column: 2 / 4; } .leg small { grid-column: 1 / -1; }
+  .leg label { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .pay-k { grid-template-columns: repeat(2, 1fr); } .pay-k > :last-child { grid-column: 1 / -1; }
+  .zhint { font-size: 11px; }
   .hm-grid { grid-template-columns: repeat(3, 1fr) !important; }
   .fs-l { width: 122px; }
   /* Holdings as cards: name, type and delete on top, then value and P&L, then the trade details.

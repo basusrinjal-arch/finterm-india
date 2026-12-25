@@ -1,7 +1,7 @@
 {
 "updated":"2026-12-25",
 "source":"NSE event calendar, trading holidays and FII/DII trading activity (nseindia.com)",
-"note":"results: [board meeting date, symbol, company, quarter end, in NIFTY 50]. flows: [buy, sell, net] in Rs crore, cash market.",
+"note":"results: [board meeting date, symbol, company, quarter end, in NIFTY 50]. flows: [buy, sell, net] in Rs crore, cash market. actions: [ex-date, symbol, notice].",
 "flows":{"date":"2026-12-24","fii":[7177.25,9032.4,-1855.15],"dii":[14492.91,12281.71,2211.2]},
 "holidays":{
 "2026-01-15":"Municipal Corporation Election - Maharashtra",
@@ -25,6 +25,11 @@
 "2026-11-24":"Prakash Gurpurb Sri Guru Nanak Dev",
 "2026-12-25":"Christmas"
 },
+"actions":[
+["2026-12-29","CANFINHOME","Interim Dividend - Rs 8.50 Per Share"],
+["2026-12-30","IOC","Interim Dividend - Rs 3 Per Share"],
+["2027-01-08","STYLAMIND","Face Value Split (Sub-Division) - From Rs 5/- Per Share To Re 1/- Per Share"]
+],
 "results":[
 ["2026-12-28","VIVIMEDLAB","Vivimed Labs","2026-06-30",0],
 ["2026-12-30","MILEGEARS","Milestone Gears","2026-09-30",0],
