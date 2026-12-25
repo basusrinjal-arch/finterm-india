@@ -30,11 +30,14 @@ function istParts(date) {
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 function fmtISTTime(date) { var p = istParts(date); return pad2(p.h) + ':' + pad2(p.mi) + ':' + pad2(p.s) + ' IST'; }
 
-// NSE normal session: Monday-Friday, 09:15-15:30 IST. Exchange holidays are NOT
-// checked (no free, reliable holiday feed), so a holiday shows as "open".
-function nseSession(date) {
+// NSE normal session: Monday-Friday, 09:15-15:30 IST, except the days in `holidays`
+// ({ '2026-12-25': 'Christmas' }, from data/market.json). Without that list, only weekends
+// count as closed. The one-hour Diwali session is not covered.
+function nseSession(date, holidays) {
   var p = istParts(date), mins = p.h * 60 + p.mi;
   if (p.dow === 0 || p.dow === 6) return { open: false, label: 'NSE closed (weekend)' };
+  var hol = holidays && holidays[p.y + '-' + pad2(p.mo) + '-' + pad2(p.d)];
+  if (hol) return { open: false, label: 'NSE closed (' + (hol.length <= 20 ? hol : 'holiday') + ')', holiday: hol };
   if (mins < 9 * 60) return { open: false, label: 'NSE closed (opens 09:15 IST)' };
   if (mins < 9 * 60 + 15) return { open: false, label: 'NSE pre-open' };
   if (mins < 15 * 60 + 30) return { open: true, label: 'NSE open' };
@@ -995,6 +998,51 @@ function sparkBatches(syms, size) {
   return { batches: batches, single: single };
 }
 
+// ---------- NSE figures (data/stocks.json) ----------
+// P/E, market cap and dividend yield as NSE published them, for a Yahoo-style symbol, or null
+// if NSE has no row for it (ETFs, BSE-only shares, foreign symbols). They are as of st.date,
+// so they are shown with that date, never as live. EPS is worked back from the close and P/E.
+function nseFigures(st, sym) {
+  if (!st) return null;
+  function own(o, k) { return o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null; }
+  var ix = own(st.index, sym);
+  if (ix) return { pe: ix[0], eps: null, divYield: ix[1], mcapCr: null, date: st.date };
+  var r = /\.NS$/.test(sym) ? own(st.stocks, sym.slice(0, -3)) : null;
+  if (!r) return null;
+  return { pe: r[3], eps: r[3] > 0 ? Math.round(r[0] / r[3] * 100) / 100 : null, divYield: r[4], mcapCr: r[2], date: st.date };
+}
+
+// The last NSE close as a quote, for when no live price can be loaded. Null if NSE has no row.
+function closeQuote(st, sym) {
+  if (!nseFigures(st, sym)) return null;
+  var r = sym.charAt(0) === '^' ? st.index[sym].slice(2) : st.stocks[sym.slice(0, -3)];
+  if (!(r[0] > 0)) return null;
+  var chg = r[1] > 0 ? r[0] - r[1] : null;
+  return { sym: sym, price: r[0], chg: chg, chgPct: chg == null ? null : chg / r[1] * 100, src: 'close', asOf: st.date };
+}
+
+// NIFTY 50 rows for the Screener. f: { sector, maxPE, minYield, sort: 'mcap'|'pe'|'yield'|'chg' }.
+// A stock without a P/E or yield can't pass a filter on it, and sorts last.
+function screenStocks(st, f) {
+  f = f || {};
+  var rows = ((st && st.nifty50) || []).filter(function (n) { return st.stocks[n[0]]; }).map(function (n) {
+    var r = st.stocks[n[0]];
+    return { sym: n[0] + '.NS', name: n[1], sector: n[2], price: r[0], chgPct: r[1] > 0 ? (r[0] / r[1] - 1) * 100 : null, mcapCr: r[2], pe: r[3], divYield: r[4] };
+  }).filter(function (a) {
+    if (f.sector && a.sector !== f.sector) return false;
+    if (f.maxPE > 0 && !(a.pe != null && a.pe <= f.maxPE)) return false;
+    if (f.minYield > 0 && !(a.divYield != null && a.divYield >= f.minYield)) return false;
+    return true;
+  });
+  function num(x, none) { return x == null ? none : x; }
+  return rows.sort(function (a, b) {
+    if (f.sort === 'pe') return num(a.pe, Infinity) === num(b.pe, Infinity) ? 0 : num(a.pe, Infinity) - num(b.pe, Infinity);
+    if (f.sort === 'yield') return num(b.divYield, -1) - num(a.divYield, -1);
+    if (f.sort === 'chg') return num(b.chgPct, -1e9) - num(a.chgPct, -1e9);
+    return num(b.mcapCr, -1) - num(a.mcapCr, -1);
+  });
+}
+
 // ---------- AI errors ----------
 
 // What a visitor sees when an AI request fails. status is the proxy's HTTP status
@@ -1464,7 +1512,7 @@ function stockNewsLinks(sym, name) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    escapeHTML: escapeHTML, normSymbol: normSymbol, istParts: istParts, fmtISTTime: fmtISTTime, nseSession: nseSession,
+    escapeHTML: escapeHTML, normSymbol: normSymbol, istParts: istParts, fmtISTTime: fmtISTTime, nseSession: nseSession, nseFigures: nseFigures, closeQuote: closeQuote, screenStocks: screenStocks,
     createCache: createCache, createBreaker: createBreaker,
     sma: sma, ema: ema, boll: boll, rsiCalc: rsiCalc, macdCalc: macdCalc, atrCalc: atrCalc, lastVal: lastVal,
     normCDF: normCDF, bsm: bsm, strategySignals: strategySignals, runBacktest: runBacktest, adjustOpens: adjustOpens,

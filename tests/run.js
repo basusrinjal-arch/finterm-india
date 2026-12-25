@@ -47,6 +47,46 @@
     eq(L.nseSession(new Date('2026-12-12T05:00:00Z')).label, 'NSE closed (weekend)'); // Saturday
     eq(L.nseSession(new Date('2026-12-10T20:00:00Z')).label, 'NSE closed (opens 09:15 IST)'); // Fri 01:30 IST
   });
+  test('NSE session: trading holidays', function () {
+    var hol = { '2026-12-25': 'Christmas', '2026-01-15': 'Municipal Corporation Election - Maharashtra', '2026-08-15': 'Independence Day' };
+    var xmas = L.nseSession(new Date('2026-12-25T06:00:00Z'), hol);                    // Fri 11:30 IST
+    eq(xmas.open, false); eq(xmas.label, 'NSE closed (Christmas)'); eq(xmas.holiday, 'Christmas');
+    eq(L.nseSession(new Date('2026-12-24T19:00:00Z'), hol).label, 'NSE closed (Christmas)'); // already the 25th in India
+    eq(L.nseSession(new Date('2026-12-24T06:00:00Z'), hol).open, true);
+    eq(L.nseSession(new Date('2026-01-15T06:00:00Z'), hol).label, 'NSE closed (holiday)');   // long names are shortened
+    eq(L.nseSession(new Date('2026-08-15T06:00:00Z'), hol).label, 'NSE closed (weekend)');
+    eq(L.nseSession(new Date('2026-12-25T06:00:00Z'), null).open, true);                // no list loaded: weekends only
+  });
+
+  // ---------- NSE figures and the screener ----------
+  var ST = {
+    date: '2026-12-24', index: { '^NSEI': [20.59, 1.35, 200, 160] },
+    nifty50: [['AAA', 'Alpha', 'Banks'], ['BBB', 'Beta', 'IT'], ['CCC', 'Gamma', 'IT'], ['GONE', 'No figures', 'IT']],
+    stocks: { AAA: [100, 80, 500, 20, 1], BBB: [50, 100, 900, null, 4], CCC: [30, 30, 700, 10, null], 'M&M': [3442, 3442, 428023, 20.32, 0.96] }
+  };
+  test('NSE figures by symbol', function () {
+    var a = L.nseFigures(ST, 'AAA.NS');
+    eq(a.pe, 20); eq(a.eps, 5); eq(a.mcapCr, 500); eq(a.divYield, 1); eq(a.date, '2026-12-24');
+    eq(L.nseFigures(ST, 'BBB.NS').pe, null); eq(L.nseFigures(ST, 'BBB.NS').eps, null); // loss-making: no P/E, not zero
+    eq(L.nseFigures(ST, 'M&M.NS').pe, 20.32);
+    eq(L.nseFigures(ST, '^NSEI').pe, 20.59);
+    eq(L.nseFigures(ST, 'AAA.BO'), null); eq(L.nseFigures(ST, 'AAA'), null); eq(L.nseFigures(ST, 'constructor.NS'), null); eq(L.nseFigures(null, 'AAA.NS'), null);
+    var q = L.closeQuote(ST, 'AAA.NS');
+    eq(q.price, 100); eq(q.chg, 20); eq(q.chgPct, 25); eq(q.src, 'close'); eq(q.asOf, '2026-12-24');
+    eq(L.closeQuote(ST, '^NSEI').price, 200); eq(L.closeQuote(ST, '^NSEI').chgPct, 25); eq(L.closeQuote(ST, '^BSESN'), null); eq(L.closeQuote(ST, 'ZZZ.NS'), null); eq(L.closeQuote(null, 'AAA.NS'), null);
+  });
+  test('screener filters and sorting', function () {
+    function syms(f) { return L.screenStocks(ST, f).map(function (r) { return r.sym; }).join(' '); }
+    eq(syms(), 'BBB.NS CCC.NS AAA.NS');                    // by market cap; a member without figures is left out
+    eq(syms({ sort: 'pe' }), 'CCC.NS AAA.NS BBB.NS');      // no P/E sorts last
+    eq(syms({ sort: 'yield' }), 'BBB.NS AAA.NS CCC.NS');
+    eq(syms({ sort: 'chg' }), 'AAA.NS CCC.NS BBB.NS');
+    eq(syms({ maxPE: 15 }), 'CCC.NS');                     // no P/E can't pass a P/E filter
+    eq(syms({ minYield: 1 }), 'BBB.NS AAA.NS');
+    eq(syms({ sector: 'IT', maxPE: NaN }), 'BBB.NS CCC.NS');
+    eq(L.screenStocks(ST, {})[2].chgPct, 25);
+    eq(L.screenStocks(null, {}).length, 0);
+  });
 
   // ---------- cache / breaker ----------
   test('cache shares in-flight requests and respects TTL', async function () {

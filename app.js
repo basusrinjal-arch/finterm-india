@@ -101,7 +101,39 @@ function f1(n) { return n == null || isNaN(n) ? 'N/A' : Number(n).toFixed(1); }
 function ir(k, v) { return '<div class="ir"><span>' + k + '</span><span>' + v + '</span></div>'; }
 function dC(id) { if (CH[id]) { try { CH[id].destroy(); } catch (e) {} delete CH[id]; } }
 
-// ---------- DATA LAYER (live fetch with seeded fallback) ----------
+// ---------- DATA LAYER (live fetch; else the last NSE close; else seeded) ----------
+
+function addFigures(quote, st) {
+  // NSE's own P/E, yield and market cap, with their date. Whatever is still
+  // missing (beta, ROE, margin, debt) is a stored sample, and is marked as one.
+  quote.sampled = quote.fundSrc !== 'live';
+  var nse = quote.sampled ? nseFigures(st, quote.sym) : null, seededF = getSeededQuote(quote.sym);
+  if (nse) { quote.fundSrc = 'nse'; quote.figDate = nse.date; quote.pe = nse.pe; quote.eps = nse.eps; quote.divYield = nse.divYield; quote.mcapCr = nse.mcapCr; }
+  if (seededF && !nse) {
+    quote.pe = quote.pe != null ? quote.pe : seededF.pe;
+    quote.eps = quote.eps != null ? quote.eps : seededF.eps;
+    quote.divYield = quote.divYield != null ? quote.divYield : seededF.divYield;
+    quote.mcapCr = seededF.mcapCr;
+  }
+  if (seededF) {
+    quote.beta = quote.beta != null ? quote.beta : seededF.beta;
+    quote.roe = quote.roe != null ? quote.roe : seededF.roe;
+    quote.grossMargin = quote.grossMargin != null ? quote.grossMargin : seededF.grossMargin;
+    quote.totalDebtCr = quote.totalDebtCr != null ? quote.totalDebtCr : seededF.totalDebtCr;
+  }
+  return quote;
+}
+// What to show when a live price can't be loaded: NSE's last close if there is one (src
+// 'close', with its date), otherwise the simulated quote, otherwise null.
+function fallbackQuote(symbol) {
+  return loadStocks().then(function (st) {
+    var q = closeQuote(st, symbol);
+    if (q) { q.name = directoryName(symbol) || shortSym(symbol); return addFigures(q, st); }
+    q = getSeededQuote(symbol);
+    if (q) q.src = 'seeded';
+    return q;
+  });
+}
 
 function fetchQuote(symbol, callback) {
   if (!LIVE_MODE) {
@@ -125,9 +157,7 @@ function fetchQuote(symbol, callback) {
       // Fundamentals are a best-effort enrichment on top of the live price. Yahoo's
       // quoteSummary endpoint now demands an auth "crumb" it won't issue cross-origin
       // (it returns HTTP 200 with an Unauthorized/Invalid-Crumb body, not a fetch
-      // error) — so it's attempted, but any gap it leaves is always patched from the
-      // seeded fundamentals profile afterward. Ratios like P/E and ROE don't move
-      // intraday, so this stays honest while the live price above does not.
+      // error), so it's attempted, and any gap is filled below.
       return fetchJSON(YF2 + encodeURIComponent(symbol) + '?modules=summaryDetail,defaultKeyStatistics,financialData', TTL.history, true)
         .then(function (qd) {
           if (qd && qd.quoteSummary && qd.quoteSummary.result && qd.quoteSummary.result[0]) {
@@ -143,28 +173,13 @@ function fetchQuote(symbol, callback) {
             quote.expenseRatio = (ks.annualReportExpenseRatio && ks.annualReportExpenseRatio.raw) ? ks.annualReportExpenseRatio.raw * 100 : null;
           }
         })
-        .catch(function () { /* fundamentals unavailable live — patched from seeded data below */ })
-        .then(function () {
-          var seededF = getSeededQuote(symbol);
-          if (seededF) {
-            quote.pe = quote.pe != null ? quote.pe : seededF.pe;
-            quote.eps = quote.eps != null ? quote.eps : seededF.eps;
-            quote.divYield = quote.divYield != null ? quote.divYield : seededF.divYield;
-            quote.beta = quote.beta != null ? quote.beta : seededF.beta;
-            quote.roe = quote.roe != null ? quote.roe : seededF.roe;
-            quote.grossMargin = quote.grossMargin != null ? quote.grossMargin : seededF.grossMargin;
-            quote.totalDebtCr = quote.totalDebtCr != null ? quote.totalDebtCr : seededF.totalDebtCr;
-            quote.mcapCr = seededF.mcapCr;
-          }
-          return quote;
-        });
+        .catch(function () { /* fundamentals unavailable live: filled in below */ })
+        .then(loadStocks).then(function (st) { return addFigures(quote, st); });
     })
     .then(function (quote) { callback(quote, null); })
     .catch(function (e) {
-      console.warn('Live fetch failed for ' + symbol + ', falling back to seeded data:', e.message);
-      var seeded = getSeededQuote(symbol);
-      if (seeded) seeded.src = 'seeded';
-      callback(seeded, seeded ? null : e);
+      console.warn('Live fetch failed for ' + symbol + ', using the last close or simulated data:', e.message);
+      fallbackQuote(symbol).then(function (q) { callback(q, q ? null : e); });
     });
 }
 
@@ -227,11 +242,7 @@ function fetchPriceOnly(symbol, callback) {
       var dc = quoteDayChange(price, meta, res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close);
       callback({ sym: symbol, price: price, chg: dc.chg, chgPct: dc.chgPct, src: 'live' }, null);
     })
-    .catch(function (e) {
-      var seeded = getSeededQuote(symbol);
-      if (seeded) seeded.src = 'seeded';
-      callback(seeded || null, seeded ? null : e);
-    });
+    .catch(function (e) { fallbackQuote(symbol).then(function (q) { callback(q, q ? null : e); }); });
 }
 
 function srcBadge(src) {
@@ -239,11 +250,14 @@ function srcBadge(src) {
   return '<span class="src-badge src-sim">SIMULATED</span>';
 }
 
+function sampleBadge() { return ' <span class="src-badge src-sim">SAMPLE</span>'; }
+function nseBadge(iso) { return ' <span class="src-badge src-nse" title="As published by NSE for the close on ' + fmtDay(iso) + '">NSE ' + fmtDay(iso).replace(/ \d{4}$/, '') + '</span>'; }
+
 function updateStatusBar() {
   var dot = $('status-dot'), text = $('status-text');
   if (!dot || !text) return;
-  if (LIVE_MODE && netBreaker.state() === 'open') { dot.classList.remove('live'); text.textContent = 'Live data paused - the data source failed several times in a row; showing simulated data and retrying within a minute'; }
-  else if (LIVE_MODE) { dot.classList.add('live'); text.textContent = 'Live mode - Yahoo Finance (direct + CORS-proxy fallback), auto-falls back to realistic simulated data per symbol if blocked'; }
+  if (LIVE_MODE && netBreaker.state() === 'open') { dot.classList.remove('live'); text.textContent = 'Live data paused - the data source failed several times in a row; showing the last NSE close or simulated data, and retrying within a minute'; }
+  else if (LIVE_MODE) { dot.classList.add('live'); text.textContent = 'Live mode - Yahoo Finance (direct + CORS-proxy fallback), if blocked, the last NSE close, or simulated data where there is none'; }
   else { dot.classList.remove('live'); text.textContent = 'Simulated data mode (deterministic, offline-safe)'; }
 }
 
@@ -477,33 +491,35 @@ function doA() {
       $('a-name').textContent = INDEX_NAMES[sym] || directoryName(sym) || shortSym(sym);
       var up = q.chg >= 0;
       $('a-price').textContent = plainPrice(sym, q.price);
-      var ce = $('a-chg'); ce.innerHTML = (up ? '+' : '') + f2(q.chg) + ' (' + (up ? '+' : '') + f2(q.chgPct) + '%) ' + srcBadge(q.src); ce.className = 'ks ' + (up ? 'up' : 'dn');
-      // a live price can sit beside stored fundamentals, so those are badged
-      var sample = ' <span class="src-badge src-sim">SAMPLE</span>', stored = q.fundSrc !== 'live' && (q.pe != null || q.eps != null || q.roe != null) ? sample : '';
-      $('a-mc').innerHTML = q.mcap ? fIN(q.mcap) : (q.mcapCr ? fMCr(q.mcapCr) + sample : '--');
+      var ce = $('a-chg'); ce.innerHTML = (up ? '+' : '') + f2(q.chg) + ' (' + (up ? '+' : '') + f2(q.chgPct) + '%) ' + (q.src === 'close' ? nseBadge(q.asOf) : srcBadge(q.src)); ce.className = 'ks ' + (up ? 'up' : 'dn');
+      // a live price can sit beside figures that aren't, so those carry their source
+      var nse = q.fundSrc === 'nse', stored = q.sampled !== false && (q.eps != null || q.roe != null || q.pe != null) ? sampleBadge() : '';
+      var valSrc = nse ? nseBadge(q.figDate) : stored, rest = nse && q.beta != null ? sampleBadge() : '';
+      $('a-mc').innerHTML = q.mcapCr ? fMCr(q.mcapCr) + (nse ? nseBadge(q.figDate) : sampleBadge()) : q.mcap ? fIN(q.mcap) : '--';
       $('a-mc').parentNode.style.display = typ === 'index' ? 'none' : '';
-      $('a-val').previousElementSibling.innerHTML = 'Valuation' + stored;
-      $('a-fund').previousElementSibling.innerHTML = (typ === 'index' ? 'Details' : 'Fundamentals') + (typ === 'stock' ? stored : '');
+      $('a-val').previousElementSibling.innerHTML = 'Valuation' + valSrc;
+      $('a-fund').previousElementSibling.innerHTML = (typ === 'index' ? 'Details' : 'Fundamentals') + (typ === 'stock' && (!nse || q.roe != null || q.totalDebtCr != null || q.grossMargin != null) ? stored : '');
       $('a-mc2').textContent = shortSym(sym) + ' \u00b7 ' + (/\.BO$|BSE/.test(sym) ? 'BSE' : /\.NS$|^\^(NSE|CNX)/.test(sym) ? 'NSE' : 'Global') + ' \u00b7 ' + { stock: 'Share', etf: 'ETF', index: 'Index', bond: 'Bond' }[typ];
       $('a-vol').textContent = q.volume ? fV(q.volume) : '--';
+      $('a-rf').style.display = q.lo52 && q.hi52 ? '' : 'none';
       if (q.lo52 && q.hi52) {
         $('a-lo').textContent = plainPrice(sym, q.lo52); $('a-hi').textContent = plainPrice(sym, q.hi52);
         $('a-rf').style.left = Math.max(0, Math.min(100, (q.price - q.lo52) / (q.hi52 - q.lo52) * 100)).toFixed(1) + '%';
       }
-      else { $('a-lo').textContent = $('a-hi').textContent = '--'; $('a-rf').style.left = '50%'; }
+      else { $('a-lo').textContent = $('a-hi').textContent = '--'; }
       if (want === aRange) drawPrice(hist); else loadPriceChart(sym);
       var vEl = $('a-val'), fEl = $('a-fund');
       if (typ === 'bond') {
         vEl.innerHTML = ir('Yield', q.divYield ? f2(q.divYield) + '%' : '--') + ir('Type', 'G-Sec / Bond ETF') + ir('Expense', q.expenseRatio ? f2(q.expenseRatio) + '%' : '--') + ir('Beta', q.beta ? f2(q.beta) : '--');
-        fEl.innerHTML = ir('AUM', q.mcap ? fIN(q.mcap) : (q.mcapCr ? fMCr(q.mcapCr) : '--')) + ir('Volume', q.volume ? fV(q.volume) : '--') + ir('52w low', q.lo52 ? fINp(q.lo52) : '--') + ir('52w high', q.hi52 ? fINp(q.hi52) : '--');
+        fEl.innerHTML = ir('AUM' + (!q.mcap && q.mcapCr ? sampleBadge() : ''), q.mcap ? fIN(q.mcap) : (q.mcapCr ? fMCr(q.mcapCr) : '--')) + ir('Volume', q.volume ? fV(q.volume) : '--') + ir('52w low', q.lo52 ? fINp(q.lo52) : '--') + ir('52w high', q.hi52 ? fINp(q.hi52) : '--');
       } else if (typ === 'etf') {
         vEl.innerHTML = ir('P/E', q.pe ? f2(q.pe) : '--') + ir('Div yield', q.divYield ? f2(q.divYield) + '%' : '--') + ir('Expense', q.expenseRatio ? f2(q.expenseRatio) + '%' : '--') + ir('Beta', q.beta ? f2(q.beta) : '--');
-        fEl.innerHTML = ir('AUM', q.mcap ? fIN(q.mcap) : (q.mcapCr ? fMCr(q.mcapCr) : '--')) + ir('Volume', q.volume ? fV(q.volume) : '--') + ir('52w low', q.lo52 ? fINp(q.lo52) : '--') + ir('52w high', q.hi52 ? fINp(q.hi52) : '--');
+        fEl.innerHTML = ir('AUM' + (!q.mcap && q.mcapCr ? sampleBadge() : ''), q.mcap ? fIN(q.mcap) : (q.mcapCr ? fMCr(q.mcapCr) : '--')) + ir('Volume', q.volume ? fV(q.volume) : '--') + ir('52w low', q.lo52 ? fINp(q.lo52) : '--') + ir('52w high', q.hi52 ? fINp(q.hi52) : '--');
       } else if (typ === 'index') {
         vEl.innerHTML = ir('P/E', q.pe ? f2(q.pe) : '--') + ir('Day chg', (up ? '+' : '') + f2(q.chgPct) + '%') + ir('52w low', q.lo52 ? plainPrice(sym, q.lo52) : '--') + ir('52w high', q.hi52 ? plainPrice(sym, q.hi52) : '--');
         fEl.innerHTML = ir('Volume', q.volume ? fV(q.volume) : '--') + ir('Type', 'Broad market index') + ir('Exchange', sym.indexOf('BSE') > -1 ? 'BSE' : 'NSE') + ir('Symbol', escapeHTML(sym));
       } else {
-        vEl.innerHTML = ir('P/E (TTM)', q.pe ? f2(q.pe) : '--') + ir('EPS', q.eps ? fINp(q.eps) : '--') + ir('Div yield', q.divYield ? f2(q.divYield) + '%' : '--') + ir('Beta', q.beta ? f2(q.beta) : '--');
+        vEl.innerHTML = ir('P/E (TTM)', q.pe ? f2(q.pe) : '--') + ir('EPS', q.eps ? fINp(q.eps) : '--') + ir('Div yield', q.divYield != null ? f2(q.divYield) + '%' : '--') + ir('Beta' + rest, q.beta ? f2(q.beta) : '--');
         fEl.innerHTML = ir('ROE', q.roe ? f1(q.roe * 100) + '%' : '--') + ir('Gross margin', q.grossMargin ? f1(q.grossMargin * 100) + '%' : '--') + ir('Total debt', q.totalDebtCr ? fMCr(q.totalDebtCr) : '--');
       }
       renderFundScore(q, typ);
@@ -517,7 +533,8 @@ function drawPrice(hist) {
   var bs = $('a-ranges').querySelectorAll('button'), note = $('a-rng-note');
   for (var i = 0; i < bs.length; i++) bs[i].classList.toggle('on', bs[i].getAttribute('data-r') === aRange);
   note.textContent = '';
-  if (!hist || !hist.prices || !hist.prices.length) { note.innerHTML = 'The price history did not load. <button data-r="' + aRange + '">Try again</button>'; return; }
+  // with live data on, no chart is better than an invented one under a real price
+  if (!hist || !hist.prices || !hist.prices.length || (LIVE_MODE && hist.src !== 'live')) { note.innerHTML = 'The price history did not load. <button data-r="' + aRange + '">Try again</button>'; return; }
   var p = hist.prices.filter(function (x) { return x != null; }), ret = (p[p.length - 1] / p[0] - 1) * 100, col = ret >= 0 ? C.up : C.dn;
   note.innerHTML = '<b class="' + (ret >= 0 ? 'up' : 'dn') + '">' + (ret >= 0 ? '+' : '') + f2(ret) + '%</b> over this period' + (hist.src === 'live' ? '' : ' ' + srcBadge(hist.src));
   CH['a-c'] = new Chart($('a-c').getContext('2d'), {
@@ -568,9 +585,9 @@ function renderFundScore(q, typ) {
   var composite = Math.round(valS * 0.3 + profS * 0.3 + levS * 0.2 + incS * 0.2);
   var band = scoreBand(composite);
   wrap.style.display = 'block';
-  wrap.innerHTML = '<div class="ict">Fundamental score <span class="' + band.cls + '" style="font-weight:700;text-transform:none;letter-spacing:0">' + composite + '/100 - ' + band.label + '</span></div>' +
+  wrap.innerHTML = '<div class="ict">Fundamental score <span class="' + band.cls + '" style="font-weight:700;text-transform:none;letter-spacing:0">' + composite + '/100 - ' + band.label + '</span>' + (q.sampled === false ? '' : sampleBadge()) + '</div>' +
     fundScoreBar('Valuation (P/E)', valS) + fundScoreBar('Profitability (ROE)', profS) + fundScoreBar('Leverage', levS) + fundScoreBar('Income (yield)', incS) +
-    '<div class="note" style="margin-top:7px">Heuristic composite from absolute P/E, ROE, debt/mkt-cap and yield bands - not sector-relative, not investment advice.' + (q.fundSrc === 'live' ? '' : ' It uses stored sample figures, not current ones.') + '</div>';
+    '<div class="note" style="margin-top:7px">Heuristic composite from absolute P/E, ROE, debt/mkt-cap and yield bands - not sector-relative, not investment advice.' + (q.fundSrc === 'live' ? '' : q.fundSrc === 'nse' ? ' P/E, yield and market cap are NSE figures; ROE and debt are stored samples, not current ones.' : ' It uses stored sample figures, not current ones.') + '</div>';
 }
 
 // ---------- TECHNICAL INDICATORS ----------
@@ -835,13 +852,24 @@ function doForecast() {
 
 // data/market.json: results dates and FII/DII flows from NSE, rebuilt every Saturday by
 // tools/update-market-data.ps1. Resolves to null if it can't be loaded.
-var marketLoad = null;
+var marketLoad = null, nseHol = null;
 function loadMarket() {
   if (!marketLoad) {
     marketLoad = fetch('data/market.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .catch(function (e) { console.warn('Results and flows file failed to load:', e.message); marketLoad = null; return null; });
   }
   return marketLoad;
+}
+
+// data/stocks.json: P/E, market cap and dividend yield from NSE's daily reports, rebuilt every
+// Saturday by tools/update-stock-data.ps1. Resolves to null if it can't be loaded.
+var stocksLoad = null;
+function loadStocks() {
+  if (!stocksLoad) {
+    stocksLoad = fetch('data/stocks.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .catch(function (e) { console.warn('NSE figures failed to load:', e.message); stocksLoad = null; return null; });
+  }
+  return stocksLoad;
 }
 
 function initMacro() {
@@ -1128,7 +1156,7 @@ var lastAlertCheck = 0, alertCheckBusy = false;
 function checkAlerts() {
   var pending = alerts.filter(function (a) { return !a.triggered; });
   if (!pending.length || alertCheckBusy) return;
-  var open = nseSession(new Date()).open;
+  var open = nseSession(new Date(), nseHol).open;
   if (!open && Date.now() - lastAlertCheck < 10 * 60000) return;
   lastAlertCheck = Date.now(); alertCheckBusy = true;
   var i = 0, changed = false;
@@ -1371,13 +1399,10 @@ function doCompare() {
     got.ha = ha;
     fetchHistory(b, per, function (hb) {
       got.hb = hb;
-      fetchQuote(a, function (qa) {
-        got.qa = qa;
-        fetchQuote(b, function (qb) {
-          if (seq !== cmpSeq) return;
-          got.qb = qb;
-          try { finishCompare(a, b, got, fail); } catch (e) { console.error(e); fail('Comparison failed: ' + e.message); }
-        });
+      loadStocks().then(function (st) {
+        if (seq !== cmpSeq) return;
+        got.qa = nseFigures(st, a); got.qb = nseFigures(st, b);
+        try { finishCompare(a, b, got, fail); } catch (e) { console.error(e); fail('Comparison failed: ' + e.message); }
       });
     });
   });
@@ -1390,15 +1415,6 @@ function finishCompare(a, b, g, fail) {
   var pa = al.prices[0], pb = al.prices[1], st = compareStats(pa, pb), na = shortSym(a), nb = shortSym(b);
   $('cmp-ha').textContent = na; $('cmp-hb').textContent = nb;
   function pcs(x) { return pctCell(x * 100, 1); }
-  // The built-in figures were taken at a reference price. Earnings per share, dividend per
-  // share and share count don't move with the price, so they are re-applied at today's.
-  function atToday(q, sym) {
-    var ref = INSTRUMENTS[sym];
-    if (!q || q.fundSrc === 'live' || !ref || !(ref.price > 0) || !(q.price > 0)) return q;
-    var k = q.price / ref.price;
-    return { pe: ref.eps > 0 ? q.price / ref.eps : null, divYield: ref.divYield != null ? ref.divYield / k : null, mcapCr: ref.mcapCr ? ref.mcapCr * k : null };
-  }
-  g.qa = atToday(g.qa, a); g.qb = atToday(g.qb, b);
   function val(q, f, fmt) { return '<td>' + (q && q[f] != null && isFinite(q[f]) ? fmt(q[f]) : '--') + '</td>'; }
   var rows = '<tr><td>Total return</td>' + pcs(st.a.ret) + pcs(st.b.ret) + '</tr>'
     + '<tr><td>Annual volatility</td><td>' + pct(st.a.vol) + '</td><td>' + pct(st.b.vol) + '</td></tr>'
@@ -1414,11 +1430,11 @@ function finishCompare(a, b, g, fail) {
     { label: nb, data: pb.map(function (p) { return Math.round(p / pb[0] * 10000) / 100; }), borderColor: C.blue, borderWidth: 1.5, pointRadius: 0, fill: false }
   ] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: C.mut, font: { size: 11 }, boxWidth: 10, padding: 6 } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7, maxRotation: 0, color: C.mut, font: { size: 11 }, callback: dayTick } }, y: { grid: { color: fade(C.mut, 0.1) }, ticks: { color: C.mut, font: { size: 11 } } } } } });
   var sim = [g.ha.src !== 'live' ? na : null, g.hb.src !== 'live' ? nb : null].filter(Boolean);
-  var refFund = [g.qa, g.qb].some(function (q) { return q && q.fundSrc !== 'live'; }); // atToday results carry no fundSrc
+  var figs = g.qa || g.qb;
   $('cmp-note').textContent = (sim.length ? 'SIMULATED DATA for ' + sim.join(' and ') + ': live prices were unavailable. ' : '')
     + 'Both start at 100 on ' + al.dates[0] + ' and run to ' + al.dates[al.dates.length - 1] + ' (' + st.days + ' daily returns on the days both traded), using dividend-adjusted closes where Yahoo provides them. '
     + 'A correlation near 1 means they mostly move together, so holding both adds little diversification. '
-    + (refFund ? 'P/E, dividend yield and market cap apply the terminal\'s built-in earnings, dividend and share-count figures to today\'s price. Those figures are not live and may be out of date; "--" means none is available. ' : '')
+    + (figs ? 'P/E, dividend yield and market cap are NSE figures for the close on ' + fmtDay(figs.date) + '; ' : 'For P/E, dividend yield and market cap, ') + '"--" means no current figure is available. '
     + 'Past performance says little about the future.';
   $('cmp-main').style.display = 'block';
 }
@@ -2713,37 +2729,28 @@ function exportBtCSV() {
 // ---------- SCREENER ----------
 
 function doSc() {
-  var typ = $('sc-type').value, sec = $('sc-sec').value, sort = $('sc-sort').value;
-  var maxPE = parseFloat($('sc-pe').value) || 9999, minY = parseFloat($('sc-y').value) || 0;
-  var symbols = Object.keys(INSTRUMENTS);
-  var res = symbols.map(function (s) { var inst = INSTRUMENTS[s]; return { sym: s, name: inst.name, type: inst.type, sector: inst.sector, price: inst.price, mcapCr: inst.mcapCr, pe: inst.pe, yield: inst.divYield }; });
-  res = res.filter(function (a) {
-    if (typ && a.type !== typ) return false;
-    if (sec && a.sector !== sec) return false;
-    if (a.pe && a.pe > maxPE) return false;
-    if (minY > 0 && (a.yield || 0) < minY) return false;
-    return true;
+  var tbody = $('sc-body'), note = $('sc-note');
+  loadStocks().then(function (st) {
+    if (!st) {
+      tbody.innerHTML = '';
+      note.innerHTML = 'The NSE figures did not load. <button class="xbtn" id="sc-retry">Try again</button>';
+      $('sc-retry').addEventListener('click', doSc);
+      return;
+    }
+    var sec = $('sc-sec');
+    if (sec.options.length === 1) {
+      var seen = {};
+      st.nifty50.forEach(function (n) { seen[n[2]] = true; });
+      Object.keys(seen).sort().forEach(function (s) { sec.add(new Option(s, s)); });
+    }
+    var res = screenStocks(st, { sector: sec.value, maxPE: parseFloat($('sc-pe').value), minYield: parseFloat($('sc-y').value), sort: $('sc-sort').value });
+    note.innerHTML = '<strong>' + res.length + ' of ' + st.nifty50.length + '</strong> NIFTY 50 companies.' + nseBadge(st.date) + ' Prices and figures are NSE\'s for that day\'s close, updated every Saturday. Yield counts the last 12 months of dividends. "--" means NSE gives no P/E. Click a row for the live quote.';
+    tbody.innerHTML = res.map(function (a) {
+      var up = a.chgPct >= 0;
+      return '<tr class="ck" data-sym="' + escapeHTML(a.sym) + '"><td style="font-weight:700">' + escapeHTML(shortSym(a.sym)) + '</td><td style="color:var(--mut)">' + escapeHTML(a.name) + '</td><td>' + fINp(a.price) + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (a.chgPct == null ? '--' : (up ? '+' : '') + f2(a.chgPct) + '%') + '</td><td>' + fMCr(a.mcapCr) + '</td><td>' + (a.pe == null ? '--' : f1(a.pe)) + '</td><td>' + (a.divYield == null ? '--' : f2(a.divYield) + '%') + '</td><td style="color:var(--mut);font-size:12px">' + escapeHTML(a.sector) + '</td></tr>';
+    }).join('') || '<tr><td colspan="8" style="color:var(--mut)">No company matches these filters.</td></tr>';
+    tbody.querySelectorAll('.ck').forEach(function (r) { r.addEventListener('click', function () { openSymbol(this.getAttribute('data-sym'), 'a'); }); });
   });
-  res.sort(function (a, b) {
-    if (sort === 'pe') return (a.pe || 9999) - (b.pe || 9999);
-    if (sort === 'yield') return (b.yield || 0) - (a.yield || 0);
-    return (b.mcapCr || 0) - (a.mcapCr || 0);
-  });
-  var tbody = $('sc-body'); var html = '';
-  for (var i = 0; i < res.length; i++) {
-    var a = res[i];
-    var q = getSeededQuote(a.sym);
-    var chg = q ? q.chgPct : 0;
-    var up = chg >= 0, bk = 'b' + a.type.charAt(0);
-    html += '<tr class="ck" data-sym="' + a.sym + '" data-type="' + a.type + '"><td style="font-weight:700">' + a.sym.replace('.NS', '') + '</td><td><span class="bdg ' + bk + '">' + a.type + '</span></td><td style="color:var(--mut)">' + a.name + '</td><td>₹' + a.price.toLocaleString('en-IN') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (up ? '+' : '') + f2(chg) + '%</td><td>' + (a.mcapCr ? fMCr(a.mcapCr) : '--') + '</td><td>' + (a.pe || '--') + '</td><td>' + (a.yield ? a.yield + '%' : '--') + '</td><td style="color:var(--mut);font-size:12px">' + a.sector + '</td></tr>';
-  }
-  tbody.innerHTML = html;
-  var rows = document.querySelectorAll('.ck');
-  for (var j = 0; j < rows.length; j++) {
-    rows[j].addEventListener('click', function () {
-      openSymbol(this.getAttribute('data-sym'), 'a');
-    });
-  }
 }
 
 // ---------- AI INTEGRATION ----------
@@ -2798,7 +2805,7 @@ function doAI_A() {
   if (!curA) { doA(); return; }
   askAI('a-ai', function () {
     var a = curA;
-    return 'You are a concise Indian equity analyst. Analyze ' + a.sym + ' (' + a.typ + ') listed on NSE/BSE. Data: price Rs ' + (a.price ? a.price.toFixed(2) : 'NA') + ', day ' + (a.chg >= 0 ? '+' : '') + (a.chg ? a.chg.toFixed(2) : 'NA') + ' (' + (a.chgPct ? a.chgPct.toFixed(2) : 'NA') + '%), P/E ' + (a.pe ? a.pe.toFixed(1) : 'N/A') + ', beta ' + (a.beta ? a.beta.toFixed(2) : 'N/A') + '. Provide: 1-sentence summary, bull case, bear case, verdict BUY/HOLD/WATCH/AVOID. Max 100 words.';
+    return 'You are a concise Indian equity analyst. Analyze ' + a.sym + ' (' + a.typ + ') listed on NSE/BSE. Data: price Rs ' + (a.price ? a.price.toFixed(2) : 'NA') + ', day ' + (a.chg >= 0 ? '+' : '') + (a.chg ? a.chg.toFixed(2) : 'NA') + ' (' + (a.chgPct ? a.chgPct.toFixed(2) : 'NA') + '%), P/E ' + (a.pe ? a.pe.toFixed(1) : 'N/A') + ', beta ' + (a.beta && a.sampled === false ? a.beta.toFixed(2) : 'N/A') + '. Provide: 1-sentence summary, bull case, bear case, verdict BUY/HOLD/WATCH/AVOID. Max 100 words.';
   });
 }
 function doAI_T() {
@@ -2872,7 +2879,7 @@ function doAI_Sc() {
 var tickerBusy = false, lastTicker = 0;
 function buildTicker() {
   if (tickerBusy) return;
-  if (lastTicker && !nseSession(new Date()).open && Date.now() - lastTicker < 10 * 60000) return;
+  if (lastTicker && !nseSession(new Date(), nseHol).open && Date.now() - lastTicker < 10 * 60000) return;
   tickerBusy = true; lastTicker = Date.now();
   // Fetched sequentially, not in parallel: hammering the CORS-proxy fallback with many
   // simultaneous requests on page load tends to trigger its own rate limiting.
@@ -2889,9 +2896,9 @@ function renderTicker(results) {
   var html = '';
   for (var i = 0; i < TICKER_SEED.length; i++) {
     var t = TICKER_SEED[i], q = results[i];
-    if (!q) continue;
+    if (!q || (LIVE_MODE && q.src === 'seeded')) continue; // no real price: leave it out
     var up = q.chgPct >= 0;
-    html += '<button class="ti-i" data-sym="' + t.sym + '"><span class="ts">' + t.s + '</span><span>' + q.price.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</span><span class="' + (up ? 'up' : 'dn') + '">' + (up ? '+' : '') + f2(q.chgPct) + '%</span>' + (q.src === 'live' ? '' : '<span class="src-badge src-sim">SIM</span>') + '</button>';
+    html += '<button class="ti-i" data-sym="' + t.sym + '"><span class="ts">' + t.s + '</span><span>' + q.price.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</span><span class="' + (up ? 'up' : 'dn') + '">' + (up ? '+' : '') + f2(q.chgPct) + '%</span>' + (q.src === 'live' ? '' : q.src === 'close' ? nseBadge(q.asOf) : '<span class="src-badge src-sim">SIM</span>') + '</button>';
   }
   $('strip').innerHTML = html;
 }
@@ -2908,10 +2915,16 @@ function populateSymbolList() {
   }
   dl.innerHTML = html;
 }
+var holReady = false;
+function loadHolidays() {
+  loadMarket().then(function (d) { nseHol = d && d.holidays || null; holReady = true; clock(); });
+}
 // Always India time, whatever the visitor's own time zone, plus NSE session status.
 function clock() {
-  var now = new Date(), s = nseSession(now);
-  $('sclock').textContent = fmtISTTime(now) + ' · ' + s.label;
+  // until the holiday list has loaded (or failed to), only the time is shown
+  var now = new Date(), s = nseSession(now, nseHol), el = $('sclock');
+  el.textContent = fmtISTTime(now) + (holReady ? ' · ' + s.label : '');
+  el.title = s.holiday ? 'NSE trading holiday: ' + s.holiday : '';
 }
 
 // ---------- INIT ----------
@@ -3013,6 +3026,7 @@ document.addEventListener('DOMContentLoaded', function () {
   updOptDefaults();
   doA();
   clock();
+  loadHolidays();
   setInterval(clock, 1000);
   setTimeout(checkAlerts, 5000);
   setInterval(checkAlerts, 30000);
@@ -3021,5 +3035,5 @@ document.addEventListener('DOMContentLoaded', function () {
   if (panelShown()) loadWatchData();
   // the panel is hidden on narrow windows, so fetch its prices when a wider window brings it back
   window.matchMedia('(min-width: 1081px)').addEventListener('change', function () { if (panelShown()) openWatch(); });
-  setInterval(function () { if (panelShown() && !wlLoading && LIVE_MODE && nseSession(new Date()).open) loadWatchData(); }, WL_FRESH_MS);
+  setInterval(function () { if (panelShown() && !wlLoading && LIVE_MODE && nseSession(new Date(), nseHol).open) loadWatchData(); }, WL_FRESH_MS);
 });

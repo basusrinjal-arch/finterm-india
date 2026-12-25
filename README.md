@@ -29,7 +29,7 @@ A live financial terminal for Indian equity markets, built from scratch with van
 - **Growth vs Nifty 50** — replays every dated trade over daily closing prices and NAVs to chart the portfolio's value since the first purchase, next to the same money put into the Nifty 50 on the same days (each sale takes out the same share of the Nifty account) and the money put in. Prices only on both sides; holdings with no price history, such as bonds valued at an NSE close, are left out with their trades and named.
 - **Portfolio risk & allocation** — from one year of dividend-adjusted daily prices for each holding and the Nifty 50: annual volatility, beta, historical 1-day 95% VaR, worst fall, each holding's share of the risk, and a correlation heatmap. It also compares your current weights with equal weight, minimum volatility (capped at 40% a holding from three holdings up) and risk parity. Those mixes are fitted and measured on the same year, so the page says plainly that this flatters them; it is an educational comparison, not a recommendation.
 - **Watchlist** — saved symbols with price, day change, a one-year sparkline and distance from the one-year high and low, loaded in batches of 20. Compare two puts a pair on one chart from 100 with return, volatility, worst fall, correlation and valuation side by side.
-- **Screener** — filter by type, sector, P/E, and yield
+- **Screener** — the NIFTY 50 with NSE's own closes, market cap, P/E and dividend yield; filter by industry, P/E and yield, and sort
 - **Planner** — the monthly SIP needed to reach a goal after inflation at three return assumptions you set, with an optional yearly step-up, and 2,000 simulated markets for the chance of getting there: a chart of the range of outcomes by year, and the SIP that reaches the goal in 5, 7, 8 or 9 markets out of 10. Before tax and fees; an educational calculator, not advice.
 - **Search** — type-ahead over 40+ NSE symbols, or type any symbol directly (e.g. `TATAPOWER.NS`) — if Yahoo Finance has it, the terminal will fetch it live
 
@@ -39,14 +39,17 @@ The terminal fetches real quotes and price history from Yahoo Finance's public (
 
 1. **Direct fetch** from the browser to `query1.finance.yahoo.com`. This is blocked by CORS on most hosts (including GitHub Pages), since Yahoo doesn't send `Access-Control-Allow-Origin` for arbitrary origins.
 2. **Proxy fallback** through [`r.jina.ai`](https://r.jina.ai), a public read-only fetch proxy, when the direct call is blocked.
-3. **Seeded fallback** — deterministic, realistic synthetic data — only if both of the above fail (e.g. you're offline, or the proxy is rate-limited).
+3. **Last NSE close**, from `data/stocks.json`, if both of the above fail (e.g. the proxy is rate-limited). It is shown with its date. Price history has no such fallback, so in live mode Analyse says the chart didn't load instead of drawing an invented one.
+4. **Seeded fallback**: deterministic synthetic data, only for symbols that file doesn't cover, or with Live mode off.
 
 Every quote is stamped with its actual source and shown honestly in the UI:
 
 - 🟢 **LIVE** — this number came from Yahoo Finance just now
+- **NSE 24 Dec**: this number was published by NSE for that day's close
 - **SIMULATED** — this number is seeded/synthetic, shown because live data wasn't reachable
+- **SAMPLE**: a stored figure that is not current (beta, ROE, gross margin, debt)
 
-Fundamentals (P/E, ROE, etc.) are the one exception: Yahoo's `quoteSummary` endpoint now requires an auth token it won't issue cross-origin, so those fields are patched in from a static seeded profile when a symbol has one. Ratios like P/E and ROE don't move intraday, so this stays honest while the live price and chart above it do not.
+Yahoo's `quoteSummary` endpoint now requires an auth token it won't issue cross-origin, so P/E, market cap and dividend yield come from NSE's daily reports instead (`data/stocks.json`, about 2,600 companies, rebuilt every Saturday). EPS is worked back from the close and P/E. Yield is the dividends that went ex in the last 12 months over the close, restated for splits and bonus issues. NSE doesn't publish beta, ROE, margins or debt in those files, so where a symbol has a stored figure it is marked SAMPLE.
 
 Robustness built into the data layer (`app.js`, top of file):
 
@@ -57,7 +60,9 @@ Robustness built into the data layer (`app.js`, top of file):
 
 RBI policy rates live in one place, `RBI_POLICY` in `data.js`. Update it after each MPC meeting: options pricing, backtest Sharpe ratios and the Macro tab all read from it. The other official figures are next to it in `MACRO_DATA` and `MACRO_HISTORY`; update them and `MACRO_CHECKED` after each monthly CPI release. The Macro tab warns visitors once `MACRO_CHECKED` is 45 days old.
 
-Results dates and FII/DII flows are in `data/market.json`, rebuilt by the same Saturday workflow as the fund, ETF and G-Sec lists. To refresh it by hand: `powershell -ExecutionPolicy Bypass -File tools\update-market-data.ps1`.
+Results dates, FII/DII flows and NSE trading holidays are in `data/market.json`, rebuilt by the same Saturday workflow as the fund, ETF and G-Sec lists. To refresh by hand: `powershell -ExecutionPolicy Bypass -File tools\update-market-data.ps1`, and `tools\update-stock-data.ps1` for `data/stocks.json`. The one-hour Diwali session is not covered.
+
+Each deploy stamps `style.css`, `lib.js`, `data.js` and `app.js` with the commit (`app.js?v=...`) and writes `version.txt`, so a visitor with an older saved page is moved to the new version when they open it.
 
 There's still a **Live mode** toggle in the top right (on by default) if you want to force pure simulated mode for demos or offline use.
 

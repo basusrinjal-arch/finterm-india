@@ -251,6 +251,7 @@ details[open] > summary.ict { margin-bottom: 6px; }
 .bdg { font-size: 12px; padding: 1px 7px; border-radius: 3px; font-weight: 550; background: var(--sur2); color: var(--mut); border: 1px solid var(--line); }
 .src-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 650; padding: 1px 6px; border-radius: 3px; vertical-align: middle; }
 .src-live { background: var(--up-bg); color: var(--up); }
+.src-nse { background: var(--sur2); color: var(--mut); }
 .src-sim { background: var(--saf-bg); color: var(--saf2); }
 .src-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--up); display: inline-block; }
 
@@ -288,6 +289,7 @@ a { color: var(--saf2); }
 .earn-item > div:first-child { min-width: 0; padding-right: 10px; }
 .sc-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
 .sc-filters + .tbl-wrap { margin-top: 14px; }
+.sc-one { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; }
 
 /* ---------- watch and portfolio ---------- */
 .alert-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 14px; background: var(--sur); border: 1px solid var(--line); border-bottom-width: 0; font-size: 14px; }
@@ -341,6 +343,7 @@ a { color: var(--saf2); }
   .kg3 > .kc:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .kv, .macro-v { font-size: 18px; }
   .sc-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sc-one .btn { grid-column: 1 / -1; }
   .hm-grid { grid-template-columns: repeat(3, 1fr) !important; }
   .fs-l { width: 122px; }
   /* Holdings as cards: name, type and delete on top, then value and P&L, then the trade details.
