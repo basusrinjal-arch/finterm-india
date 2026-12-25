@@ -946,6 +946,38 @@
     [70.53, 66.32, 66.55, 69.41, 66.36, 57.97].forEach(function (v, i) { near(r[14 + i], v, 0.12); }); // the example's own prices have two more decimals
   });
 
+  // ---------- phone app ----------
+  test('installWay picks the right steps for each browser', function () {
+    var ios = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ', droid = 'Mozilla/5.0 (Linux; Android 15; Pixel 8', mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15';
+    eq(L.installWay(ios + 'Version/18.6 Mobile/15E148 Safari/604.1', 5), 'ios');
+    eq(L.installWay(ios + 'CriOS/143.0 Mobile/15E148 Safari/604.1', 5), 'ios');
+    eq(L.installWay(ios + 'Mobile/15E148 [LinkedInApp]/9.31', 5), 'app-ios');
+    eq(L.installWay(ios + 'Mobile/15E148', 5), 'app-ios', 'any app without Safari in its name');
+    eq(L.installWay(mac, 5), 'ios', 'iPad'); eq(L.installWay(mac, 0), '', 'Mac');
+    eq(L.installWay(droid + ') AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36', 5), 'android');
+    eq(L.installWay(droid + '; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.0.0 Mobile Safari/537.36', 5), 'app-android');
+    eq(L.installWay('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36', 10), '');
+    eq(L.installWay(undefined, 0), '');
+  });
+  if (isNode) test('the app files that manifest.json and sw.js name are all there', function () {
+    var fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..');
+    function read(f) { return fs.readFileSync(path.join(dir, f), 'utf8'); }
+    var m = JSON.parse(read('manifest.json')), html = read('index.html'), sw = read('sw.js');
+    m.icons.forEach(function (i) {
+      var b = fs.readFileSync(path.join(dir, i.src)); // a PNG keeps its width and height at bytes 16 and 20
+      eq(b.readUInt32BE(16) + 'x' + b.readUInt32BE(20), i.sizes, i.src);
+    });
+    ok(m.icons.some(function (i) { return i.purpose === 'maskable'; }));
+    ok(html.indexOf('<link rel="manifest" href="manifest.json">') > 0);
+    // sw.js finds the page's own files with this pattern, so it must see all of them
+    var re = new RegExp(/var re = \/(<script.*?)\/g,/.exec(sw)[1], 'g'), x, own = [];
+    while ((x = re.exec(html))) if (!/^https:/.test(x[1] || x[2])) own.push(x[1] || x[2]);
+    eq(own.sort().join(), 'app.js,data.js,icon.svg,lib.js,style.css');
+    own.forEach(function (f) { ok(fs.existsSync(path.join(dir, f)), f); });
+    JSON.parse(/FIRST_DATA = (\[.*?\])/.exec(sw)[1].replace(/'/g, '"')).forEach(function (f) { ok(fs.existsSync(path.join(dir, f)), f); });
+    ok(/^var VERSION = 'dev';/m.test(sw), 'the deploy replaces this line'); ok(html.indexOf('name="version" content="dev"') > 0);
+  });
+
   // ---------- runner ----------
   async function run() {
     var passed = 0, failed = [], lines = [];

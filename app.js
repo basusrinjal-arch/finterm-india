@@ -270,7 +270,8 @@ function nseBadge(iso) { return ' <span class="src-badge src-nse" title="As publ
 function updateStatusBar() {
   var dot = $('status-dot'), text = $('status-text');
   if (!dot || !text) return;
-  if (LIVE_MODE && netBreaker.state() === 'open') { dot.classList.remove('live'); text.textContent = 'Live data paused - the data source failed several times in a row; showing the last NSE close or simulated data, and retrying within a minute'; }
+  if (LIVE_MODE && !navigator.onLine) { dot.classList.remove('live'); text.textContent = 'Offline - showing the last NSE close saved on this device, or simulated data where there is none'; }
+  else if (LIVE_MODE && netBreaker.state() === 'open') { dot.classList.remove('live'); text.textContent = 'Live data paused - the data source failed several times in a row; showing the last NSE close or simulated data, and retrying within a minute'; }
   else if (LIVE_MODE) { dot.classList.add('live'); text.textContent = 'Live mode - Yahoo Finance (direct + CORS-proxy fallback), if blocked, the last NSE close, or simulated data where there is none'; }
   else { dot.classList.remove('live'); text.textContent = 'Simulated data mode (deterministic, offline-safe)'; }
 }
@@ -315,6 +316,7 @@ function applyTheme(name) {
   });
 }
 function themeButton() {
+  document.querySelector('meta[name="theme-color"]').content = C.sur; // the phone's status bar matches the header
   document.querySelector('#theme-btn i').className = 'ti ti-' + (document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon');
 }
 function chartDefaults() {
@@ -1557,9 +1559,15 @@ function renderAlerts() {
 function notifyAlert(a) {
   var msg = a.sym + ': ' + alertCondText(a) + ' (' + (ALERT_CONDS[a.cond] === 'price' ? 'now ₹' + a.hitPrice.toLocaleString('en-IN') : alertReadingText(a, a.hitValue) + ', price ₹' + (a.hitPrice || 0).toLocaleString('en-IN')) + ')';
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-    try { new Notification('FINTERM alert', { body: msg, tag: 'finterm-' + a.id }); } catch (e) {}
+    showNotice('FINTERM alert', { body: msg, tag: 'finterm-' + a.id, icon: 'icons/icon-192.png' });
   }
   flashTitle(msg);
+}
+// Android and iPhones only show a notification sent through the service worker.
+function showNotice(title, opt) {
+  function plain() { try { new Notification(title, opt); } catch (e) {} }
+  if (!navigator.serviceWorker || !navigator.serviceWorker.controller) { plain(); return; }
+  navigator.serviceWorker.ready.then(function (reg) { return reg.showNotification(title, opt); }).catch(plain);
 }
 var titleBase = document.title, titleTimer = null;
 function flashTitle(msg) {
@@ -3442,10 +3450,90 @@ function clock() {
   el.title = s.holiday ? 'NSE trading holiday: ' + s.holiday : '';
 }
 
+// ---------- PHONE APP ----------
+// sw.js saves the site for opening offline, and manifest.json makes it installable. Chrome, Edge and
+// Samsung Internet hand over an install window (beforeinstallprompt); elsewhere the steps are shown.
+
+var installPrompt = null, hiddenAt = 0, STALE_MS = 10 * 60000;
+var INSTALL_STEPS = {
+  ios: ['Tap <b>Share</b>, the square with an arrow pointing up. If you don\'t see it, tap <b>•••</b> first.', 'Scroll down and tap <b>Add to Home Screen</b>.', 'If there is an <b>Open as Web App</b> switch, leave it on. Tap <b>Add</b>.'],
+  android: ['Open your browser\'s menu, usually <b>⋮</b> at the top right.', 'Tap <b>Install app</b> or <b>Add to Home screen</b>.', 'Confirm with <b>Install</b> or <b>Add</b>.'],
+  'app-ios': ['This page is open inside another app, which can\'t install it. Copy the link below.', 'Paste it into <b>Safari</b> and open it.', 'Tap <b>Install</b> there.'],
+  'app-android': ['This page is open inside another app, which can\'t install it. Copy the link below.', 'Paste it into <b>Chrome</b> and open it.', 'Tap <b>Install</b> there.']
+};
+function isInstalled() { return navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches; }
+function markInstalled(yes) { try { if (yes) localStorage.setItem('finterm.installed', '1'); else localStorage.removeItem('finterm.installed'); } catch (e) {} }
+function showInstallButton() {
+  var done = false;
+  try { done = localStorage.getItem('finterm.installed') === '1'; } catch (e) {}
+  $('inst-btn').hidden = isInstalled() || !(installPrompt || (!done && installWay(navigator.userAgent, navigator.maxTouchPoints)));
+}
+function installClick() {
+  if (installPrompt) {
+    var p = installPrompt;
+    installPrompt = null; // the browser allows each one to be used once
+    p.prompt();
+    p.userChoice.then(showInstallButton);
+    return;
+  }
+  var way = installWay(navigator.userAgent, navigator.maxTouchPoints), inApp = way.indexOf('app-') === 0;
+  if (!way) return;
+  $('inst-steps').innerHTML = INSTALL_STEPS[way].map(function (s) { return '<li>' + s + '</li>'; }).join('');
+  // iPhones give a home screen app its own storage, so it doesn't see what Safari saved
+  var own = txns.length || alerts.length;
+  $('inst-note').textContent = (way === 'ios' || inApp) && own
+    ? 'The new app starts empty. To bring your portfolio, watchlists and alerts, tap Back up in Portfolio here first, then Restore in the app.'
+    : way === 'ios' ? 'The app keeps its own portfolio, watchlists and alerts, separate from this browser.' : '';
+  $('inst-copy').hidden = !inApp; $('inst-copy').textContent = 'Copy link';
+  $('inst-dlg').showModal();
+}
+function copyLink() {
+  var link = location.origin + location.pathname;
+  function byHand() { window.prompt('Copy this link:', link); }
+  if (!navigator.clipboard) { byHand(); return; }
+  navigator.clipboard.writeText(link).then(function () { $('inst-copy').textContent = 'Copied'; }, byHand);
+}
+// An app stays in memory for days, so prices are fetched again when it comes back after a while,
+// or when the connection does.
+function refreshShown() {
+  if (!LIVE_MODE || !navigator.onLine) return;
+  netBreaker.success(); updateStatusBar();
+  lastTicker = 0; buildTicker();
+  lastAlertCheck = 0; checkAlerts();
+  loadHolidays();
+  $('a-sym').value = curSym; doA();
+  if (port.length) refreshP();
+  if (panelShown() || $('scr-wl').classList.contains('on')) loadWatchData();
+  if ($('scr-hm').classList.contains('on')) buildHeatmap();
+}
+function onConnection() { $('off').hidden = navigator.onLine; updateStatusBar(); }
+function initPhoneApp() {
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installPrompt = e; markInstalled(false); showInstallButton(); });
+  window.addEventListener('appinstalled', function () { installPrompt = null; markInstalled(true); showInstallButton(); });
+  $('inst-btn').addEventListener('click', installClick);
+  $('inst-copy').addEventListener('click', copyLink);
+  showInstallButton();
+  onConnection();
+  window.addEventListener('offline', onConnection);
+  window.addEventListener('online', function () { onConnection(); refreshShown(); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > STALE_MS) refreshShown();
+    hiddenAt = 0;
+  });
+  // in an installed app, ask the browser not to clear the saved portfolio when storage runs low
+  if (isInstalled() && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+  // only a deployed page has a version (see sw.js)
+  if ('serviceWorker' in navigator && document.querySelector('meta[name="version"]').content !== 'dev') {
+    window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('Offline use is off:', e.message); }); });
+  }
+}
+
 // ---------- INIT ----------
 
 document.addEventListener('DOMContentLoaded', function () {
   initShell();
+  initPhoneApp();
   initChartTools();
   var tabs = document.querySelectorAll('.tab');
   for (var ti = 0; ti < tabs.length; ti++) { tabs[ti].addEventListener('click', function () { var t = this.getAttribute('data-tab'); if (t === 'news') loadNews(); sw(t); }); }

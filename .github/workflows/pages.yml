@@ -57,6 +57,8 @@ jobs:
           v=$(git rev-parse --short=12 HEAD)
           sed -i -E "s/(src|href)=\"(style\.css|lib\.js|data\.js|app\.js)\"/\1=\"\2?v=$v\"/; s/(name=\"version\" content=\")dev\"/\1$v\"/" index.html
           test "$(grep -c "$v" index.html)" = 5
+          sed -i -E "s/^var VERSION = 'dev';/var VERSION = '$v';/" sw.js
+          grep -q "^var VERSION = '$v';" sw.js
           echo "$v" > version.txt
       - name: Setup Pages
         uses: actions/configure-pages@v6

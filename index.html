@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>FINTERM INDIA — NSE/BSE Financial Terminal</title>
 <meta name="description" content="Research terminal for Indian markets: live NSE and BSE prices, charts, backtests, a NIFTY 50 screener, portfolio risk and a SIP planner. It never places orders.">
 <meta property="og:type" content="website">
@@ -15,6 +15,10 @@
 <meta property="og:image:alt" content="Finterm India showing the Reliance price chart beside a watchlist">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Finterm">
+<meta name="theme-color" content="#FFFFFF">
 <!-- "dev" is replaced by the commit when the site is deployed (.github/workflows/pages.yml) -->
 <meta name="version" content="dev">
 <script>
@@ -62,6 +66,7 @@
       <input type="checkbox" id="live-mode-toggle" checked>
       <span>Live</span>
     </label>
+    <button class="btn inst" id="inst-btn" hidden><i class="ti ti-download" aria-hidden="true"></i> Install</button>
     <button class="icon-btn" id="theme-btn" aria-label="Switch between light and dark"><i class="ti ti-moon" aria-hidden="true"></i></button>
   </header>
 
@@ -78,6 +83,7 @@
   </aside>
 
   <main class="main">
+    <div class="off" id="off" role="status" hidden><i class="ti ti-wifi-off" aria-hidden="true"></i> <span>You're offline, so prices aren't updating. Stocks you open now show the last NSE close, with its date.</span></div>
     <div class="tabs" id="tabs">
       <div class="tabset" data-set="stock">
         <button class="tab on" data-tab="a">Analyse</button>
@@ -701,6 +707,13 @@
     <span>Research tool. It never places orders.</span>
   </footer>
 </div>
+
+<dialog class="dlg" id="inst-dlg" aria-labelledby="inst-t">
+  <h2 id="inst-t">Put Finterm on your home screen</h2>
+  <ol id="inst-steps"></ol>
+  <p class="note" id="inst-note"></p>
+  <form method="dialog"><button class="btn" type="button" id="inst-copy" hidden>Copy link</button><button class="btn p">Close</button></form>
+</dialog>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 <script src="lib.js"></script>
