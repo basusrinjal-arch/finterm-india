@@ -64,6 +64,8 @@ Robustness built into the data layer (`app.js`, top of file):
 
 RBI policy rates live in one place, `RBI_POLICY` in `data.js`. Update it after each MPC meeting: options pricing, backtest Sharpe ratios and the Macro tab all read from it. The other official figures are next to it in `MACRO_DATA` and `MACRO_HISTORY`; update them and `MACRO_CHECKED` after each monthly CPI release. The Macro tab warns visitors once `MACRO_CHECKED` is 45 days old.
 
+Yahoo sometimes leaves prices from before a split or bonus issue on the old scale, in blocks, which shows a fall that never happened (Trent on 1 January 2026, for one). `data/stocks.json` lists NSE's splits and bonus issues of the last five years, and `repairSplits`, `dayChange` and `trueRange` in `lib.js` use it to correct histories, the change on the day, and the 52-week range.
+
 Results dates, FII/DII flows, NSE trading holidays and coming dividends are in `data/market.json`, rebuilt by the same workflow after each trading day. To refresh by hand: `powershell -ExecutionPolicy Bypass -File tools\update-market-data.ps1`, `tools\update-stock-data.ps1` for `data/stocks.json`, and `tools\update-options-data.ps1` for `data/options.json` (expiry dates, lot sizes and closing prices of index options). The one-hour Diwali session is not covered.
 
 Each deploy stamps `style.css`, `lib.js`, `data.js` and `app.js` with the commit (`app.js?v=...`) and writes `version.txt`, so a visitor with an older saved page is moved to the new version when they open it.
