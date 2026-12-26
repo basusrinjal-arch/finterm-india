@@ -3390,11 +3390,31 @@ function exportBtCSV() {
 
 // ---------- SCREENER ----------
 
+var SC_STEP = 50, scShown = SC_STEP, mvMore = false;
+function chgCell(p) { return p == null ? '--' : (p >= 0 ? '+' : '') + f2(p) + '%'; }
+
+// Top gainers and losers at NSE's last close, above the screener
+function showMovers(st) {
+  var pick = $('mv-in').value, m = dayMovers(st, pick === 'n50' ? {} : { all: true, minCap: +pick }, mvMore ? 20 : 5);
+  function list(title, rows, cls) {
+    return '<div class="mv-c"><h3>' + title + '</h3>' + (rows.map(function (a) {
+      return '<button class="mv-r" data-sym="' + escapeHTML(a.sym) + '"><span><b>' + escapeHTML(a.name) + '</b><small>' + escapeHTML(shortSym(a.sym)) + '</small></span><span>' + fINp(a.price) + '<small class="' + cls + '">' + chgCell(a.chgPct) + '</small></span></button>';
+    }).join('') || '<p class="note">None today.</p>') + '</div>';
+  }
+  $('mv-date').innerHTML = nseBadge(st.date);
+  $('mv-lists').innerHTML = list('Gainers', m.up, 'up') + list('Losers', m.down, 'dn');
+  $('mv-note').textContent = m.rose.toLocaleString('en-IN') + ' rose, ' + m.fell.toLocaleString('en-IN') + ' fell' + (m.same ? ', ' + m.same.toLocaleString('en-IN') + ' unchanged' : '') + '. Changes allow for splits and bonus issues. First days of trading, demergers and rights issues are left out.';
+  $('mv-more').hidden = Math.max(m.rose, m.fell) <= 5;
+  $('mv-more').textContent = mvMore ? 'Show 5 each' : 'Show 20 each';
+  $('mv-lists').querySelectorAll('.mv-r').forEach(function (b) { b.addEventListener('click', function () { openSymbol(this.getAttribute('data-sym'), 'a'); }); });
+}
+
+function runSc() { scShown = SC_STEP; doSc(); }
 function doSc() {
-  var tbody = $('sc-body'), note = $('sc-note');
+  var tbody = $('sc-body'), note = $('sc-note'), more = $('sc-more');
   loadStocks().then(function (st) {
     if (!st) {
-      tbody.innerHTML = '';
+      tbody.innerHTML = ''; more.hidden = true;
       note.innerHTML = 'The NSE figures did not load. <button class="xbtn" id="sc-retry">Try again</button>';
       $('sc-retry').addEventListener('click', doSc);
       return;
@@ -3402,14 +3422,19 @@ function doSc() {
     var sec = $('sc-sec');
     if (sec.options.length === 1) {
       var seen = {};
-      st.nifty50.forEach(function (n) { seen[n[2]] = true; });
+      screenStocks(st, { all: true }).forEach(function (a) { if (a.sector) seen[a.sector] = true; });
       Object.keys(seen).sort().forEach(function (s) { sec.add(new Option(s, s)); });
     }
-    var res = screenStocks(st, { sector: sec.value, maxPE: parseFloat($('sc-pe').value), minYield: parseFloat($('sc-y').value), sort: $('sc-sort').value });
-    note.innerHTML = '<strong>' + res.length + ' of ' + st.nifty50.length + '</strong> NIFTY 50 companies.' + nseBadge(st.date) + ' Prices and figures are NSE\'s for that day\'s close, updated the night after each trading day. Yield counts the last 12 months of dividends. "--" means NSE gives no P/E. Click a row for the live quote.';
-    tbody.innerHTML = res.map(function (a) {
+    showMovers(st);
+    var all = $('sc-in').value === 'all', cap = $('sc-cap').value.split('-');
+    var total = all ? Object.keys(st.stocks).length : st.nifty50.length;
+    var res = screenStocks(st, { all: all, minCap: +cap[0], maxCap: +cap[1], sector: sec.value, maxPE: parseFloat($('sc-pe').value), minYield: parseFloat($('sc-y').value), sort: $('sc-sort').value });
+    note.innerHTML = '<strong>' + res.length.toLocaleString('en-IN') + ' of ' + total.toLocaleString('en-IN') + '</strong> ' + (all ? 'NSE' : 'NIFTY 50') + ' companies.' + nseBadge(st.date) + ' Prices and figures are NSE\'s for that day\'s close, updated the night after each trading day. Yield counts the last 12 months of dividends. "--" means NSE gives no figure' + (all ? ', and it gives an industry only for about 750 larger companies' : '') + '. Click a row for the live quote.';
+    more.hidden = res.length <= scShown;
+    more.textContent = 'Show ' + Math.min(SC_STEP, res.length - scShown) + ' more';
+    tbody.innerHTML = res.slice(0, scShown).map(function (a) {
       var up = a.chgPct >= 0;
-      return '<tr class="ck" data-sym="' + escapeHTML(a.sym) + '"><td style="font-weight:700">' + escapeHTML(shortSym(a.sym)) + '</td><td style="color:var(--mut)">' + escapeHTML(a.name) + '</td><td>' + fINp(a.price) + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (a.chgPct == null ? '--' : (up ? '+' : '') + f2(a.chgPct) + '%') + '</td><td>' + fMCr(a.mcapCr) + '</td><td>' + (a.pe == null ? '--' : f1(a.pe)) + '</td><td>' + (a.divYield == null ? '--' : f2(a.divYield) + '%') + '</td><td style="color:var(--mut);font-size:12px">' + escapeHTML(a.sector) + '</td></tr>';
+      return '<tr class="ck" data-sym="' + escapeHTML(a.sym) + '"><td style="font-weight:700">' + escapeHTML(shortSym(a.sym)) + '</td><td style="color:var(--mut)">' + escapeHTML(a.name) + '</td><td>' + fINp(a.price) + '</td><td class="' + (a.chgPct == null ? '' : up ? 'up' : 'dn') + '">' + chgCell(a.chgPct) + '</td><td>' + fMCr(a.mcapCr) + '</td><td>' + (a.pe == null ? '--' : f1(a.pe)) + '</td><td>' + (a.divYield == null ? '--' : f2(a.divYield) + '%') + '</td><td' + (a.sector ? '' : ' class="none"') + ' style="color:var(--mut);font-size:12px">' + escapeHTML(a.sector || '--') + '</td></tr>';
     }).join('') || '<tr><td colspan="8" style="color:var(--mut)">No company matches these filters.</td></tr>';
     tbody.querySelectorAll('.ck').forEach(function (r) { r.addEventListener('click', function () { openSymbol(this.getAttribute('data-sym'), 'a'); }); });
   });
@@ -3527,9 +3552,9 @@ function doAI_P() {
 }
 function doAI_Sc() {
   askAI('sc-ai', function () {
-    var rows = $('sc-body').innerText;
+    var rows = [].slice.call($('sc-body').rows, 0, SC_STEP).map(function (r) { return r.innerText; }).join('\n');
     if (!rows) return null;
-    return 'Screener results:\n' + rows + '\n\nIn under 100 words, rank the 3 most interesting names here and explain why briefly.';
+    return 'Screener results (symbol, company, close, day change, market cap, P/E, dividend yield, industry):\n' + rows + '\n\nIn under 100 words, rank the 3 most interesting names here and explain why briefly.';
   });
 }
 
@@ -3745,7 +3770,11 @@ document.addEventListener('DOMContentLoaded', function () {
   $('p-restore-file').addEventListener('change', function () { restoreBackup(this.files && this.files[0]); });
   $('p-csv-btn').addEventListener('click', exportPortCSV);
   $('bt-csv-btn').addEventListener('click', exportBtCSV);
-  $('sc-run-btn').addEventListener('click', doSc);
+  $('sc-run-btn').addEventListener('click', runSc);
+  ['sc-in', 'sc-cap', 'sc-sec', 'sc-sort', 'sc-pe', 'sc-y'].forEach(function (id) { $(id).addEventListener('change', runSc); });
+  $('sc-more').addEventListener('click', function () { scShown += SC_STEP; doSc(); });
+  $('mv-in').addEventListener('change', function () { if (nseStocks) showMovers(nseStocks); });
+  $('mv-more').addEventListener('click', function () { mvMore = !mvMore; if (nseStocks) showMovers(nseStocks); });
   $('sc-ai-btn').addEventListener('click', doAI_Sc);
 
   initFind();
