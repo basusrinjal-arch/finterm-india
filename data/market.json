@@ -1,5 +1,5 @@
 {
-"updated":"2026-12-25",
+"updated":"2026-12-26",
 "source":"NSE event calendar, trading holidays and FII/DII trading activity (nseindia.com)",
 "note":"results: [board meeting date, symbol, company, quarter end, in NIFTY 50]. flows: [buy, sell, net] in Rs crore, cash market. actions: [ex-date, symbol, notice].",
 "flows":{"date":"2026-12-24","fii":[7177.25,9032.4,-1855.15],"dii":[14492.91,12281.71,2211.2]},
@@ -33,6 +33,7 @@
 "results":[
 ["2026-12-28","VIVIMEDLAB","Vivimed Labs","2026-06-30",0],
 ["2026-12-30","MILEGEARS","Milestone Gears","2026-09-30",0],
+["2026-12-30","MONOMARK","Monomark Engineering (India)","2026-09-30",0],
 ["2026-12-30","UJINPHARMA","Ujin Pharma","2026-09-30",0],
 ["2026-12-31","SRGHFL","SRG Housing Finance","2026-09-30",0],
 ["2027-01-07","PRISMOYO","Oravel Stays","2026-09-30",0],
@@ -65,6 +66,7 @@
 ["2027-01-27","SHREDIGCEM","Shree Digvijay Cement Co.Ltd","2026-12-31",0],
 ["2027-01-28","BIKAJI","Bikaji Foods International","2026-12-31",0],
 ["2027-01-28","MAHLIFE","Mahindra Lifespace Developers","2026-12-31",0],
+["2027-01-28","MEDPLUS","Medplus Health Services","",0],
 ["2027-01-28","NAVINFLUOR","Navin Fluorine International","2026-12-31",0],
 ["2027-01-28","TTKPRESTIG","TTK Prestige","2026-12-31",0],
 ["2027-01-29","BBL","Bharat Bijlee","2026-12-31",0],
@@ -74,7 +76,10 @@
 ["2027-02-02","M\u0026M","Mahindra \u0026 Mahindra","2026-12-31",1],
 ["2027-02-03","BOSCHLTD","Bosch","2026-12-31",0],
 ["2027-02-03","FRACTAL","Fractal Analytics","2026-12-31",0],
+["2027-02-05","ARE\u0026M","Amara Raja Energy \u0026 Mobility","2026-12-31",0],
 ["2027-02-05","TVTODAY","TV Today Network","2026-12-31",0],
+["2027-02-10","BASF","BASF India","2026-12-31",0],
+["2027-02-10","ENDURANCE","Endurance Technologies","2026-12-31",0],
 ["2027-02-10","MINDTECK","Mindteck (India)","2026-12-31",0],
 ["2027-02-12","HINDALCO","Hindalco Industries","2026-12-31",1]
 ]

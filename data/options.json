@@ -1,5 +1,5 @@
 {
-"updated":"2026-12-25",
+"updated":"2026-12-26",
 "date":"2026-12-24",
 "source":"NSE F&O bhavcopy (nsearchives.nseindia.com)",
 "note":"expiries: date -> [strike, call close, put close]; null = did not trade that day.",

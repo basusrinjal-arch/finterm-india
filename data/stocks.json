@@ -1,5 +1,5 @@
 {
-"updated":"2026-12-25",
+"updated":"2026-12-26",
 "date":"2026-12-24",
 "source":"NSE daily reports, index list and corporate actions (nseindia.com)",
 "note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %, company]; null = NSE gives none. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close].",
