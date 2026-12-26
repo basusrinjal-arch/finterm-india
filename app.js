@@ -144,7 +144,9 @@ function fetchQuote(symbol, callback) {
     setTimeout(function () { callback(seeded, null); }, 150);
     return;
   }
-  fetchJSON(YF1 + encodeURIComponent(symbol) + '?interval=1d&range=3mo&includePrePost=false')
+  // a year, so the same answer can be kept for the charts without internet. range comes first to
+  // keep this apart from fetchHistory's request, whose answer is reused for 10 minutes.
+  fetchJSON(YF1 + encodeURIComponent(symbol) + '?range=1y&interval=1d&includePrePost=false')
     .then(function (cd) {
       if (!cd || !cd.chart || !cd.chart.result || !cd.chart.result.length) throw new Error('no data for ' + symbol);
       var res = cd.chart.result[0], meta = res.meta;
@@ -155,6 +157,7 @@ function fetchQuote(symbol, callback) {
         mcap: meta.marketCap, volume: meta.regularMarketVolume,
         lo52: meta.fiftyTwoWeekLow, hi52: meta.fiftyTwoWeekHigh, src: 'live'
       };
+      try { keepChart(symbol, '1y', parseChartHistory(cd)); } catch (e) { /* a price without a history */ }
       // Fundamentals are a best-effort enrichment on top of the live price. Yahoo's
       // quoteSummary endpoint now demands an auth "crumb" it won't issue cross-origin
       // (it returns HTTP 200 with an Unauthorized/Invalid-Crumb body, not a fetch
@@ -233,11 +236,53 @@ function fetchIntraday(symbol, cb) {
     .then(function (d) { return parseIntraday(d); })
     .then(function (day) { cb(day, null); }, function (e) { console.warn('One-day prices failed for ' + symbol + ':', e.message); cb(null, e); });
 }
-// The Analyse chart's data for a period: { day } for 1D, otherwise a daily history.
+// The chart for a period on Analyse and Technical: { day } for 1D, otherwise a daily history. If
+// the live one doesn't load, the copy kept on this device (src 'saved', with savedAt).
 function fetchRange(symbol, range, cb) {
-  if (range === '1d') fetchIntraday(symbol, function (day, e) { cb(day ? { day: day } : null, e); });
-  else fetchHistory(symbol, range, cb);
+  function got(d, e) {
+    var live = d && (range === '1d' || d.src === 'live');
+    if (live) keepChart(symbol, range, range === '1d' ? d.day : d);
+    if (live || !LIVE_MODE) { cb(d, e); return; }
+    chartQueue.then(function () { return readChart(symbol); }).then(function (rec) { var s = pickSaved(rec, range); cb(s || d, s ? null : e); });
+  }
+  if (range === '1d') fetchIntraday(symbol, function (day, e) { got(day ? { day: day } : null, e); });
+  else fetchHistory(symbol, range, got);
 }
+
+// ---------- CHARTS KEPT ON THIS DEVICE ----------
+// The charts of the last stocks opened, in the browser's cache storage: too big for localStorage,
+// which holds the portfolio. They are used only when live prices don't load, and always shown with
+// the time they were saved. sw.js knows the name too, so that an update doesn't delete them.
+var CHART_CACHE = 'finterm-charts-1', MAX_CHARTS = 60, chartQueue = Promise.resolve();
+function chartKey(sym) { return new URL('saved-charts/' + encodeURIComponent(sym), location.href.split(/[?#]/)[0]).href; }
+function readChart(sym) {
+  if (!window.caches) return Promise.resolve(null);
+  return caches.open(CHART_CACHE).then(function (c) { return c.match(chartKey(sym)); }).then(function (r) { return r ? r.json() : null; }).catch(function () { return null; });
+}
+// Shorter histories aren't kept, as they are cut from the year that comes with every price.
+function keepChart(sym, range, d) {
+  if (!window.caches || (range !== '1d' && CHART_MONTHS[range] < 12)) return;
+  var t = Date.now();
+  chartQueue = chartQueue.then(function () { return readChart(sym); }).then(function (rec) {
+    rec = rec || { daily: {} }; rec.t = t;
+    if (range === '1d') rec.day = { t: t, d: { date: d.date, labels: d.labels, prices: d.prices, prev: d.prev, price: d.price } };
+    else rec.daily[range] = { t: t, h: d };
+    return caches.open(CHART_CACHE).then(function (c) {
+      return c.put(chartKey(sym), new Response(JSON.stringify(rec), { headers: { 'Content-Type': 'application/json', 'X-Saved': String(t) } })).then(function () { return dropOldCharts(c); });
+    });
+  }).catch(function (e) { console.warn('Chart not kept for offline use:', e.message); });
+}
+function dropOldCharts(c) {
+  return c.keys().then(function (keys) {
+    if (keys.length <= MAX_CHARTS) return;
+    return Promise.all(keys.map(function (k) { return c.match(k).then(function (r) { return { k: k, t: +(r && r.headers.get('X-Saved')) || 0 }; }); })).then(function (all) {
+      all.sort(function (a, b) { return a.t - b.t; });
+      return Promise.all(all.slice(0, all.length - MAX_CHARTS).map(function (x) { return c.delete(x.k); }));
+    });
+  });
+}
+function savedTime(t) { return new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }); }
+function savedBadge(t) { return ' <span class="src-badge src-nse" title="Kept on this device the last time this chart loaded">SAVED ' + savedTime(t) + '</span>'; }
 
 // Lighter-weight than fetchQuote: price/change only, no fundamentals call. Used by the
 // ticker strip and alert checks, which never display P/E, ROE, etc.
@@ -265,6 +310,9 @@ function srcBadge(src) {
 }
 
 function sampleBadge() { return ' <span class="src-badge src-sim">SAMPLE</span>'; }
+function noChart(range, what) {
+  return navigator.onLine ? what + ' did not load. <button data-r="' + range + '">Try again</button>' : 'No chart saved for this period. Charts are kept when you open a stock with internet.';
+}
 function nseBadge(iso) { return ' <span class="src-badge src-nse" title="As published by NSE for the close on ' + fmtDay(iso) + '">NSE ' + fmtDay(iso).replace(/ \d{4}$/, '') + '</span>'; }
 
 function updateStatusBar() {
@@ -660,13 +708,15 @@ function symLabel(s) { return INDEX_NAMES[s] || (s.charAt(0) === '^' && director
 function plainPrice(sym, x) { return sym.charAt(0) === '^' ? Number(x).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : fINp(x); }
 // The last NSE close, for a watched symbol whose live price didn't load. Null in simulated mode.
 function wlClose(s, d) { return LIVE_MODE && d.failed ? closeQuote(nseStocks, s) : null; }
+// Its place in NSE's 52-week range, in the form watchStats gives.
+function closeStats(nc) { return nc && nc.hi52 ? { price: nc.price, hi: nc.hi52, lo: nc.lo52, fromHi: nc.price / nc.hi52 - 1, fromLo: nc.price / nc.lo52 - 1 } : null; }
 function renderPanel() {
   $('mw-n').textContent = watch.length ? watch.length + '/50' : '';
   renderListTabs();
   $('mw-list').innerHTML = sortWatch(watch, wlData, wlSort).map(function (s) {
-    var d = wlData[s] || { pending: true }, st = d.stats, e = escapeHTML(s), up = d.day >= 0, nc = wlClose(s, d);
+    var d = wlData[s] || { pending: true }, st = d.stats, e = escapeHTML(s), up = d.day >= 0, nc = wlClose(s, d), rs = st || closeStats(nc);
     var right = st ? '<b>' + plainPrice(s, st.price) + '</b><span class="' + (up ? 'up' : 'dn') + '">' + (d.day == null ? '' : (up ? '+' : '') + f2(d.day) + '%') + '</span>' : nc ? '<b>' + plainPrice(s, nc.price) + '</b><span class="' + (nc.chgPct >= 0 ? 'up' : 'dn') + '">' + (nc.chgPct >= 0 ? '+' : '') + f2(nc.chgPct) + '%</span>' : '<span class="neu">' + (d.failed ? 'no data' : '...') + '</span>';
-    return '<div class="mw-row" data-sym="' + e + '"><button class="mw-open"><span class="mw-l"><b>' + escapeHTML(symLabel(s)) + '</b>' + (d.src && d.src !== 'live' ? '<span class="src-badge src-sim">SIM</span>' : nc ? nseBadge(nc.asOf) : '') + (st ? rangeLine(st) : '<span class="rl"></span>') + '</span><span class="mw-r">' + right + '</span></button>'
+    return '<div class="mw-row" data-sym="' + e + '"><button class="mw-open"><span class="mw-l"><b>' + escapeHTML(symLabel(s)) + '</b>' + (d.src && d.src !== 'live' ? '<span class="src-badge src-sim">SIM</span>' : nc ? nseBadge(nc.asOf) : '') + (rs ? rangeLine(rs) : '<span class="rl"></span>') + '</span><span class="mw-r">' + right + '</span></button>'
       + '<span class="mw-act">' + (wlSort === 'own' ? gripHTML(s) : '') + '<button data-act="t" title="Chart" aria-label="Chart ' + e + '"><i class="ti ti-chart-candle" aria-hidden="true"></i></button><button data-act="al" title="Set alert" aria-label="Set an alert on ' + e + '"><i class="ti ti-bell" aria-hidden="true"></i></button>'
       + (symbolType(s) === 'index' ? '' : '<button data-act="port" title="Record a trade" aria-label="Record a trade in ' + e + '"><i class="ti ti-pencil-plus" aria-hidden="true"></i></button>')
       + '<button data-act="x" title="Remove" aria-label="Remove ' + e + '"><i class="ti ti-trash" aria-hidden="true"></i></button></span></div>';
@@ -828,11 +878,11 @@ function drawPrice(hist, keep) {
   var bs = $('a-ranges').querySelectorAll('button'), note = $('a-rng-note');
   for (var i = 0; i < bs.length; i++) bs[i].classList.toggle('on', bs[i].getAttribute('data-r') === aRange);
   note.textContent = '';
-  if (aRange === '1d') { drawDay(hist && hist.day, note, keep); return; }
+  if (aRange === '1d') { drawDay(hist && hist.day, note, keep, hist && hist.savedAt); return; }
   // with live data on, no chart is better than an invented one under a real price
-  if (!hist || !hist.prices || !hist.prices.length || (LIVE_MODE && hist.src !== 'live')) { note.innerHTML = 'The price history did not load. <button data-r="' + aRange + '">Try again</button>'; return; }
+  if (!hist || !hist.prices || !hist.prices.length || (LIVE_MODE && hist.src !== 'live' && hist.src !== 'saved')) { note.innerHTML = noChart(aRange, 'The price history'); return; }
   var p = hist.prices.filter(function (x) { return x != null; }), ret = (p[p.length - 1] / p[0] - 1) * 100, col = ret >= 0 ? C.up : C.dn;
-  note.innerHTML = '<b class="' + (ret >= 0 ? 'up' : 'dn') + '">' + (ret >= 0 ? '+' : '') + f2(ret) + '%</b> over this period' + (hist.src === 'live' ? '' : ' ' + srcBadge(hist.src));
+  note.innerHTML = '<b class="' + (ret >= 0 ? 'up' : 'dn') + '">' + (ret >= 0 ? '+' : '') + f2(ret) + '%</b> over this period' + (hist.src === 'live' ? '' : hist.src === 'saved' ? savedBadge(hist.savedAt) : ' ' + srcBadge(hist.src));
   CH['a-c'] = new Chart($('a-c').getContext('2d'), {
     type: 'line',
     data: { labels: hist.dates, datasets: [{ label: 'Close', data: hist.prices, borderColor: col, borderWidth: 2, pointRadius: 0, fill: true, backgroundColor: fade(col, 0.07), spanGaps: true }] },
@@ -844,13 +894,13 @@ function drawPrice(hist, keep) {
 }
 function axisPrice(v) { return Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 // One session against the previous close (the dashed line), coloured by which side it is on.
-function drawDay(day, note, keep) {
+function drawDay(day, note, keep, savedAt) {
   if (!day) {
-    note.innerHTML = LIVE_MODE ? 'The one-day prices did not load. <button data-r="1d">Try again</button>' : 'The one-day chart needs live prices. <button data-r="6mo">Show 6 months</button>';
+    note.innerHTML = LIVE_MODE ? noChart('1d', 'The one-day prices') : 'The one-day chart needs live prices. <button data-r="6mo">Show 6 months</button>';
     return;
   }
   var chg = day.prev ? (day.price / day.prev - 1) * 100 : null, col = chg == null || chg >= 0 ? C.up : C.dn, today = day.date === istDateStamp();
-  note.innerHTML = (chg == null ? '' : '<b class="' + (chg >= 0 ? 'up' : 'dn') + '">' + (chg >= 0 ? '+' : '') + f2(chg) + '%</b> ') + (today ? 'today' + (nseSession(new Date(), nseHol).open ? ', updates every minute' : '') : 'on ' + fmtDay(day.date, true));
+  note.innerHTML = (chg == null ? '' : '<b class="' + (chg >= 0 ? 'up' : 'dn') + '">' + (chg >= 0 ? '+' : '') + f2(chg) + '%</b> ') + (today ? 'today' + (!savedAt && nseSession(new Date(), nseHol).open ? ', updates every minute' : '') : 'on ' + fmtDay(day.date, true)) + (savedAt ? savedBadge(savedAt) : '');
   var ds = [{ label: 'Price', data: day.prices, borderColor: col, borderWidth: 2, pointRadius: 0, fill: day.prev ? { value: day.prev } : true, backgroundColor: fade(col, 0.07), spanGaps: true }];
   if (day.prev) ds.push({ label: 'Previous close', data: day.labels.map(function () { return day.prev; }), borderColor: C.mut, borderWidth: 1, borderDash: [3, 4], pointRadius: 0, pointHoverRadius: 0, fill: false });
   CH['a-c'] = new Chart($('a-c').getContext('2d'), {
@@ -873,7 +923,7 @@ function refreshDay() {
     if (!day || sym !== curSym || aRange !== '1d' || !curA || curA.sym !== sym) return;
     var dc = quoteDayChange(day.price, day.meta, day.prev ? [day.prev, day.price] : []);
     curA.price = day.price; curA.chg = dc.chg; curA.chgPct = dc.chgPct; curA.src = 'live';
-    showPrice(curA); drawPrice({ day: day }, true);
+    showPrice(curA); drawPrice({ day: day }, true); keepChart(sym, '1d', day);
   });
 }
 function loadPriceChart(sym) {
@@ -934,7 +984,7 @@ function doT() {
   $('t-load').style.display = 'block';
   $('t-main').style.display = 'none';
   $('t-err').style.display = 'none';
-  fetchHistory(sym, per, function (hist, err) {
+  fetchRange(sym, per, function (hist, err) {
     $('t-load').style.display = 'none';
     if (err || !hist) { $('t-err').style.display = 'block'; $('t-err').textContent = 'Could not load data for ' + sym + '.'; return; }
     $('t-main').style.display = 'block';
@@ -958,7 +1008,7 @@ function renderT() {
   if (inds.ema) { ds.push({ label: 'EMA 12', data: e12, borderColor: C.blue, borderWidth: 1, pointRadius: 0, fill: false, order: 3, borderDash: [3, 1] }); ds.push({ label: 'EMA 26', data: e26, borderColor: C.violet, borderWidth: 1, pointRadius: 0, fill: false, order: 2, borderDash: [5, 2] }); }
   if (inds.bb) { var bbU = [], bbL = []; for (var i = 0; i < bb.length; i++) { bbU.push(bb[i].u); bbL.push(bb[i].l); } ds.push({ label: 'BB upper', data: bbU, borderColor: fade(C.violet, 0.5), borderWidth: 1, pointRadius: 0, fill: false, order: 1, borderDash: [2, 2] }); ds.push({ label: 'BB lower', data: bbL, borderColor: fade(C.violet, 0.5), borderWidth: 1, pointRadius: 0, fill: '-1', backgroundColor: fade(C.violet, 0.05), order: 0, borderDash: [2, 2] }); }
   dC('t-c');
-  var sim = tdata.hist.src !== 'live' ? ' SIMULATED prices: live data could not be loaded.' : '';
+  var sim = tdata.hist.src === 'saved' ? ' Live prices did not load, so this is the chart saved on this device on ' + savedTime(tdata.hist.savedAt) + '.' : tdata.hist.src !== 'live' ? ' SIMULATED prices: live data could not be loaded.' : '';
   $('t-note').textContent = (cd ? 'Each candle is one ' + cd.unit + ': green closed above its open, red below. Bars at the bottom are volume.' + (cd.unit === 'day' ? '' : ' Indicators are still worked out on daily closes.')
     : wantCandles ? 'Candles need live prices with opens, highs and lows, so this is a line of closes.' : 'Daily closes.') + (lastVal(at) == null && closes.length >= 14 ? ' ATR needs highs and lows, so it is not shown.' : '') + sim;
   if (cd) drawCandles(cd, ds);
@@ -2014,10 +2064,11 @@ function pctCell(x, digits) {
 }
 function renderWatch() {
   renderPanel();
-  var html = '', failed = 0, sim = false;
+  var html = '', failed = 0, sim = false, nseRange = false;
   sortWatch(watch, wlData, wlSort).forEach(function (s) {
-    var d = wlData[s] || { pending: true }, st = d.stats, nc = wlClose(s, d);
+    var d = wlData[s] || { pending: true }, st = d.stats, nc = wlClose(s, d), rs = st || closeStats(nc);
     if (d.failed && !nc) failed++;
+    if (!st && rs) nseRange = true;
     if (d.src && d.src !== 'live') sim = true;
     var spark = '';
     if (st) {
@@ -2027,14 +2078,14 @@ function renderWatch() {
     html += '<tr><td style="font-weight:700;white-space:nowrap">' + (wlSort === 'own' ? gripHTML(s) + ' ' : '') + '<a href="#" class="wl-open" data-sym="' + escapeHTML(s) + '" style="color:inherit">' + escapeHTML(symLabel(s)) + '</a>' + (d.src && d.src !== 'live' ? ' <span class="src-badge src-sim">SIM</span>' : nc ? nseBadge(nc.asOf) : '') + '</td>'
       + '<td>' + (st ? plainPrice(s, st.price) : nc ? plainPrice(s, nc.price) : d.failed ? '<span style="color:var(--mut)" title="No price came back for this symbol">no data</span>' : '...') + '</td>'
       + (st ? pctCell(d.day) : nc ? pctCell(nc.chgPct) : '<td></td>') + '<td>' + spark + '</td>'
-      + (st ? pctCell(st.fromHi * 100, 1) + pctCell(st.fromLo * 100, 1) : '<td></td><td></td>')
+      + (rs ? pctCell(rs.fromHi * 100, 1) + pctCell(rs.fromLo * 100, 1) : '<td></td><td></td>')
       + '<td><button class="btn wl-remove" style="padding:2px 5px;font-size:13px" data-sym="' + escapeHTML(s) + '" aria-label="Remove from watchlist"><i class="ti ti-trash" aria-hidden="true"></i></button></td></tr>';
   });
   $('wl-body').innerHTML = html || '<tr><td colspan="7" style="color:var(--mut)">This list is empty. Add a symbol above.</td></tr>';
   $('wl-src').textContent = !watch.length ? ''
     : wlLoading ? 'Loading prices...'
     : (sim ? 'SIMULATED data: live mode is off. ' : wlAllFailed() ? 'Live prices did not load. ' : 'Live prices from Yahoo Finance' + (wlUpdated ? ', updated ' + fmtISTTime(new Date(wlUpdated)) : '') + '. ')
-      + 'High and low are of daily closing prices over the past year. Click a symbol to analyse it.'
+      + (wlAllFailed() ? 'High and low are NSE\'s for the past 52 weeks.' : 'High and low are of daily closing prices over the past year' + (nseRange ? ', or NSE\'s 52-week figures beside an NSE date.' : '.')) + ' Click a symbol to analyse it.'
       + (failed ? ' ' + failed + ' symbol' + (failed > 1 ? 's' : '') + ' returned no data: check the symbol, or press Refresh.' : '');
   var rm = document.querySelectorAll('.wl-remove');
   for (var i = 0; i < rm.length; i++) rm[i].addEventListener('click', function () { removeWatch(this.getAttribute('data-sym')); });
@@ -3340,7 +3391,7 @@ function exportPortCSV() {
 }
 
 // ---------- BACKUP + RESTORE ----------
-// Everything this site saves lives in this browser's localStorage, so clearing site
+// Everything you enter here lives in this browser's localStorage, so clearing site
 // data loses it. A backup is one JSON file with the transactions, alerts and watchlist.
 
 function countOf(n, one, many) { return n + ' ' + (n === 1 ? one : many); }

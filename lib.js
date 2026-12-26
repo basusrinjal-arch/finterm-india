@@ -1090,8 +1090,37 @@ function closeQuote(st, sym) {
   if (!nseFigures(st, sym)) return null;
   var r = sym.charAt(0) === '^' ? st.index[sym].slice(2) : st.stocks[sym.slice(0, -3)];
   if (!(r[0] > 0)) return null;
-  var chg = r[1] > 0 ? r[0] - r[1] : null;
-  return { sym: sym, price: r[0], chg: chg, chgPct: chg == null ? null : chg / r[1] * 100, src: 'close', asOf: st.date };
+  var chg = r[1] > 0 ? r[0] - r[1] : null, y = sym.charAt(0) === '^' ? r.slice(2) : r.slice(7);
+  var q = { sym: sym, price: r[0], chg: chg, chgPct: chg == null ? null : chg / r[1] * 100, src: 'close', asOf: st.date };
+  if (y[1] > 0 && y[0] >= y[1]) { q.hi52 = y[0]; q.lo52 = y[1]; }
+  return q;
+}
+
+// ---------- CHARTS KEPT FOR USE WITHOUT INTERNET ----------
+// A saved record is { t, day: { t, d }, daily: { '1y': { t, h }, '5y': { t, h } } }: the last one-day
+// chart and daily histories of a stock, each with the time (ms) it was saved.
+var CHART_MONTHS = { '1mo': 1, '3mo': 3, '6mo': 6, '1y': 12, '2y': 24, '5y': 60 };
+// The last part of a daily history, with every list cut at the same row.
+function cutHistory(h, range) {
+  var n = CHART_MONTHS[range], from = n && h.dates.length ? addMonths(h.dates[h.dates.length - 1], -n) : '', i = 0, out = {};
+  while (i < h.dates.length && h.dates[i] < from) i++;
+  Object.keys(h).forEach(function (k) { out[k] = Array.isArray(h[k]) ? h[k].slice(i) : h[k]; });
+  return out;
+}
+// The saved chart for a period: { day } for '1d', a history for the rest, null if there is none.
+// A shorter period comes from whichever longer history was saved last.
+function pickSaved(rec, range) {
+  if (!rec) return null;
+  if (range === '1d') return rec.day ? { day: rec.day.d, src: 'saved', savedAt: rec.day.t } : null;
+  var best = null;
+  Object.keys(rec.daily || {}).forEach(function (k) {
+    var c = rec.daily[k];
+    if (CHART_MONTHS[k] >= CHART_MONTHS[range] && c.h.dates.length && (!best || c.t > rec.daily[best].t)) best = k;
+  });
+  if (!best) return null;
+  var h = best === range ? cutHistory(rec.daily[best].h) : cutHistory(rec.daily[best].h, range);
+  h.src = 'saved'; h.savedAt = rec.daily[best].t;
+  return h;
 }
 
 // The n largest NIFTY 50 companies by market cap, for the heatmap, each with its day change at
@@ -1839,6 +1868,7 @@ if (typeof module !== 'undefined' && module.exports) {
     resolveTrades: resolveTrades, adjustForSplits: adjustForSplits, newTrades: newTrades,
     sipEntries: sipEntries, toCandles: toCandles, drawdowns: drawdowns,
     ASSET_CLASSES: ASSET_CLASSES, classFromName: classFromName, assetClass: assetClass, assetAllocation: assetAllocation,
-    makeBackup: makeBackup, readBackup: readBackup
+    makeBackup: makeBackup, readBackup: readBackup,
+    cutHistory: cutHistory, pickSaved: pickSaved
   };
 }

@@ -11,6 +11,10 @@
 #   content/indices/ind_nifty50list.csv            NIFTY 50 members and their industries
 #   content/indices/ind_niftytotalmarket_list.csv  industries of about 750 larger companies
 #   nseindia.com/api/corporates-corporateActions   dividends, splits and bonus issues, 1 year
+#   content/CM_52_wk_High_low_ddmmyyyy.csv         52-week high and low, restated by NSE for splits,
+#                                                  bonuses and rights. It stops at the day before, so
+#                                                  the day's own high and low are added here
+#   nseindia.com/api/allIndices                    52-week high and low of the indices
 # Dividend yield = dividends that went ex in the last 12 months / the close. Dividends paid
 # before a split or bonus issue are restated per today's share. Blank for trusts (REITs and
 # InvITs), which pay interest and capital too.
@@ -18,6 +22,7 @@
 # a 67% fall. It is blank on days with nothing fair to compare with: a company's first day of
 # trading, and the ex-date of a demerger or rights issue.
 # Nothing is written unless everything loads and looks right, so a failed run keeps the old file.
+# The exception is the 52-week range: without it the rest is still written, and the range is blank.
 $out = Join-Path (Split-Path -Parent $PSScriptRoot) 'data\stocks.json'
 . (Join-Path $PSScriptRoot 'nse.ps1')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -103,6 +108,20 @@ try {
   foreach ($r in ((Get-Nse "$arch/content/indices/ind_niftytotalmarket_list.csv" -timeout 30) | ConvertFrom-Csv)) { if ($r.Symbol -and $r.Industry) { $ind[$r.Symbol.Trim()] = $r.Industry.Trim() } }
   if ($ind.Count -lt 600) { throw "NSE's industry list has only $($ind.Count) companies." }
 
+  # ---------- 52-week range ----------
+  $range = @{}
+  try {
+    # the file opens with two lines of text
+    $csv = (Get-Nse "$arch/content/CM_52_wk_High_low_$dmY4.csv" -timeout 30) -replace '(?s)^.*?(?="SYMBOL")', ''
+    foreach ($r in ($csv | ConvertFrom-Csv)) {
+      $hi = ConvertTo-Num $r.Adjusted_52_Week_High; $lo = ConvertTo-Num $r.Adjusted_52_Week_Low
+      if ($r.SERIES -in 'EQ', 'BE', 'BZ' -and $lo -gt 0 -and $hi -ge $lo) { $range[$r.SYMBOL.Trim()] = @($hi, $lo) }
+    }
+    if ($range.Count -lt 1500) { throw "NSE's 52-week file has only $($range.Count) companies." }
+  } catch { $range = @{}; Write-Host "No 52-week ranges this time: $_" }
+  $idxRange = @{}
+  try { foreach ($r in (Get-NseJson 'allIndices' 20).data) { $idxRange[$r.index] = $r } } catch { Write-Host "No 52-week ranges for the indices this time: $_" }
+
   # ---------- prices, market cap, P/E ----------
   $pe = @{}; foreach ($r in (Import-Csv "$tmp\pe.csv")) { $pe[$r.SYMBOL.Trim()] = ConvertTo-Num $r.'SYMBOL P/E' }
   $px = @{}; foreach ($r in (Import-Csv "$tmp\pd$dmY4.csv")) { if ($r.SERIES.Trim() -in 'EQ', 'BE', 'BZ') { $px[$r.SYMBOL.Trim()] = $r } }
@@ -123,7 +142,9 @@ try {
     foreach ($f in $factors[$s]) { if ($f.ex -eq $day) { $prev = [math]::Round($prev / $f.v, 2) } }
     $stocks[$s] = @($close, $(if ($noPrev.ContainsKey($s) -or -not ($prev -gt 0)) { $null } else { $prev }), [math]::Round($cr, $(if ($cr -lt 100) { 2 } else { 0 })), $(if ($pe[$s] -gt 0 -and $prev -gt 0) { [math]::Round($pe[$s] * $close / $prev, 2) } else { $null }),
       $(if ($unread.ContainsKey($s)) { $null } else { [math]::Round($dps / $close * 100, 2) }), $(if ($names[$s]) { $names[$s] } else { $r.name.Trim() }))
-    if ($ind[$s]) { $stocks[$s] += $ind[$s] }
+    $y = $range[$s]
+    if ($ind[$s] -or $y) { $stocks[$s] += $ind[$s] }
+    if ($y) { $stocks[$s] += [math]::Max($y[0], [math]::Max($close, (ConvertTo-Num $p.HIGH_PRICE))), [math]::Min($y[1], [math]::Min($close, $(if ((ConvertTo-Num $p.LOW_PRICE) -gt 0) { ConvertTo-Num $p.LOW_PRICE } else { $close }))) }
   }
   if ($stocks.Count -lt 1500) { throw "Only $($stocks.Count) companies read." }
 
@@ -134,9 +155,12 @@ try {
   $missing = @($n50 | Where-Object { -not $stocks[$_[0]] } | ForEach-Object { $_[0] })
   if ($n50.Count -lt 45 -or $missing.Count -gt 2) { throw "NIFTY 50: $($n50.Count) members, no figures for: $($missing -join ', ')" }
   $idx = @{}; $want = @{ 'Nifty 50' = '^NSEI'; 'Nifty Bank' = '^NSEBANK'; 'Nifty IT' = '^CNXIT' }
-  foreach ($r in (Import-Csv "$tmp\idx.csv")) { $y = $want[$r.'Index Name'.Trim()]; if ($y) {
+  foreach ($r in (Import-Csv "$tmp\idx.csv")) { $w = $want[$r.'Index Name'.Trim()]; if ($w) {
     $c = ConvertTo-Num $r.'Closing Index Value'
-    $idx[$y] = @((ConvertTo-Num $r.'P/E'), (ConvertTo-Num $r.'Div Yield'), $c, [math]::Round($c - (ConvertTo-Num $r.'Points Change'), 2))
+    $idx[$w] = @((ConvertTo-Num $r.'P/E'), (ConvertTo-Num $r.'Div Yield'), $c, [math]::Round($c - (ConvertTo-Num $r.'Points Change'), 2))
+    # this one is a live figure, so it is used only if it belongs to the same close
+    $y = $idxRange[$r.'Index Name'.Trim().ToUpper()]
+    if ($y -and [math]::Abs([double]$y.last - $c) -lt 0.01 -and $y.yearLow -gt 0) { $idx[$w] += [double]$y.yearHigh, [double]$y.yearLow }
   } }
   if ($idx.Count -ne 3 -or @($idx.Values | Where-Object { -not ($_[0] -gt 0 -and $_[2] -gt 0) }).Count) { throw 'Index closes or P/E figures are missing.' }
 
@@ -145,7 +169,7 @@ try {
     ('"updated":"' + (Get-Date).ToString('yyyy-MM-dd') + '"')
     ('"date":"' + $date + '"')
     '"source":"NSE daily reports, index list and corporate actions (nseindia.com)"'
-    '"note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %, company, industry if NSE gives one]; null = none. The previous close is restated for a split or bonus. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close]."'
+    '"note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %, company, industry if NSE gives one, 52-week high, 52-week low]; null = none. The previous close is restated for a split or bonus. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close, 52-week high, 52-week low]."'
     ('"index":{' + (($idx.Keys | Sort-Object | ForEach-Object { (ConvertTo-JsonValue $_) + ':' + (ConvertTo-JsonRow $idx[$_]) }) -join ',') + '}')
     ('"nifty50":[' + "`n" + (($n50 | ForEach-Object { ConvertTo-JsonRow $_ }) -join ",`n") + "`n]")
     ('"stocks":{' + "`n" + (($stocks.Keys | Sort-Object | ForEach-Object { (ConvertTo-JsonValue $_) + ':' + (ConvertTo-JsonRow $stocks[$_]) }) -join ",`n") + "`n}")

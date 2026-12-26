@@ -2,7 +2,8 @@
 //
 // Prices never come from here. Yahoo, the proxy, mfapi.in and the AI service are left alone, so a
 // quote is either fetched now or it fails and the page falls back to the last NSE close, which
-// carries its date. What is saved:
+// carries its date. The page itself keeps the charts of stocks you opened, and shows them with the
+// time they were saved. What is saved here:
 //   the page   index.html with its own style.css and scripts, saved together for one version, so an
 //              old page never runs with new scripts. Used only when the network doesn't answer.
 //   data/*     the NSE and AMFI lists: always asked for first, the saved copy only when offline.
@@ -11,6 +12,7 @@
 // deployed page registers this file, so nothing is saved while you work on the site.
 var VERSION = 'dev';
 var PAGE = 'finterm-page-' + VERSION, DATA = 'finterm-data', LIBS = 'finterm-libs-1'; // raise the 1 when a library is upgraded
+var CHARTS = 'finterm-charts-1'; // written and read by app.js: the charts of stocks you opened
 var ROOT = new URL('./', self.location).href;
 var LIB_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 var FIRST_DATA = ['data/stocks.json', 'data/market.json', 'data/options.json', 'data/exchange.json'];
@@ -70,7 +72,7 @@ self.addEventListener('install', function (e) { e.waitUntil(saveVersion().then(f
 self.addEventListener('activate', function (e) {
   // other sites on this address have their own caches, so only Finterm's old ones go
   e.waitUntil(caches.keys().then(function (names) {
-    return Promise.all(names.filter(function (n) { return n.indexOf('finterm-') === 0 && [PAGE, DATA, LIBS].indexOf(n) < 0; }).map(function (n) { return caches.delete(n); }));
+    return Promise.all(names.filter(function (n) { return n.indexOf('finterm-') === 0 && [PAGE, DATA, LIBS, CHARTS].indexOf(n) < 0; }).map(function (n) { return caches.delete(n); }));
   }).then(function () { return self.clients.claim(); }));
 });
 
