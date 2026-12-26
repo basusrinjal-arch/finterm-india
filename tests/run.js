@@ -1024,6 +1024,69 @@
     Object.keys(st.index).forEach(function (s) { var r = st.index[s]; if (r.length > 4) ok(r[4] >= r[2] && r[2] >= r[5] && r[5] > 0, s); });
   });
 
+  // ---------- splits and bonus issues ----------
+  // The Shivalik Bimetal case: a 2:1 bonus on 24 Dec 2026, with Yahoo's bars restated only from the 15th.
+  var SP = { date: '2026-12-24', index: {}, stocks: { SBCL: [385.4, 388.47, 6660, 172, 0.5, 'Shivalik', null, 428.13, 122.87], TCS: [100, 101, 1, 1, 1, 'TCS', 'IT', 120, 90] },
+    splits: { SBCL: [['2022-10-12', 1.5], ['2026-12-24', 3]] } };
+  function at(iso) { return Date.parse(iso + 'T10:00:00Z') / 1000; }
+  test('splitsOf finds NSE symbols only', function () {
+    eq(L.splitsOf(SP, 'SBCL.NS').length, 2); eq(L.splitsOf(SP, 'SBCL.NS')[1].ratio, 3);
+    ['TCS.NS', 'SBCL.BO', 'SBCL', '^NSEI', 'constructor.NS', undefined].forEach(function (s) { eq(L.splitsOf(SP, s).length, 0, String(s)); });
+    eq(L.splitsOf(null, 'SBCL.NS').length, 0); eq(L.splitsOf({ stocks: {} }, 'SBCL.NS').length, 0, 'a file from before splits were added');
+  });
+  test('repairSplits restates the bars before a false fall', function () {
+    var h = { dates: ['2026-12-11', '2026-12-14', '2026-12-15', '2026-12-23', '2026-12-24'], prices: [1263.2, 1219, 390.2, 388.47, 385.4], opens: [1260, null, 392, 389, 388], volumes: [100, 200, 700, 800, 900], adjPrices: [1263.2, 1219, 390.2, 388.47, 385.4], adjusted: true, src: 'live' };
+    var r = L.repairSplits(h, L.splitsOf(SP, 'SBCL.NS'));
+    eq(r.prices.join(), '421.07,406.33,390.2,388.47,385.4'); eq(r.opens[0], 420); eq(r.opens[1], null); eq(r.volumes.join(), '300,600,700,800,900'); near(r.adjPrices[1], 406.3333, 1e-3);
+    eq(r.dates, h.dates); eq(r.adjusted, true); eq(h.prices[0], 1263.2, 'the original is left alone');
+    eq(L.repairSplits(r, L.splitsOf(SP, 'SBCL.NS')), r, 'nothing left to repair'); eq(L.repairSplits(h, []), h);
+  });
+  test('repairSplits leaves real falls and correct prices alone', function () {
+    function run(prices, ratio, dates) { var h = { dates: dates || ['2026-06-01', '2026-06-02', '2026-06-03'], prices: prices }; return L.repairSplits(h, [{ date: '2026-06-03', ratio: ratio }]) === h; }
+    ok(run([100, 101, 99], 2), 'already restated'); ok(run([100, 80, 79], 1.25), 'a 20% fall can be real'); ok(run([100, 80, 64], 2), 'two falls of 20%');
+    ok(run([300, 299, 298, 100], 3, ['2026-06-01', '2026-06-02', '2026-06-03', '2026-06-04']), 'after the split');
+    ok(!run([300, 301, 100], 3), 'on the day itself');
+    ok(run([200, 100, 101], 2, ['2025-01-01', '2025-01-02', '2026-06-03']), 'a small split, more than a year before');
+  });
+  test('repairSplits follows blocks of old prices', function () {
+    var h = { dates: ['2022-12-30', '2023-01-02', '2023-12-29', '2024-01-01', '2025-12-31', '2026-01-01', '2026-03-06'], prices: [347, 35.4, 69.5, 701, 1096, 110.4, 120] };
+    eq(L.repairSplits(h, [{ date: '2026-03-06', ratio: 10 }]).prices.join(), '34.7,35.4,69.5,70.1,109.6,110.4,120');
+    eq(L.repairSplits({ dates: ['2025-01-31', '2025-02-01', '2025-02-03'], prices: [18.83, 97.8, 18.83] }, [{ date: '2025-10-03', ratio: 5 }]).prices.join(), '18.83,19.56,18.83', 'one day');
+  });
+  test('the change on the day of a bonus is measured from the restated close', function () {
+    var meta = { regularMarketTime: at('2026-12-24'), regularMarketChangePercent: -66.93, regularMarketChange: -780 };
+    var d = L.dayChange(SP, 'SBCL.NS', 385.4, meta); near(d.chgPct, -0.79, 0.02); near(d.chg, -3.07, 0.06);
+    near(L.dayChange(SP, 'SBCL.NS', 385.4, { regularMarketTime: at('2026-12-24'), regularMarketChangePercent: -0.79 }).chgPct, -0.79, 1e-9, 'Yahoo already right');
+    near(L.dayChange(SP, 'SBCL.NS', 350, { regularMarketTime: at('2026-12-28'), regularMarketChangePercent: -9.2 }).chgPct, -9.2, 1e-9, 'another day');
+    near(L.dayChange(SP, 'TCS.NS', 33, meta).chgPct, -66.93, 1e-9, 'no split, so it is what Yahoo says');
+    // during the day itself, NSE's file still has the close of the day before, on the old scale
+    var before = { date: '2026-12-23', stocks: { SBCL: [1165.4, 1129] }, splits: SP.splits };
+    near(L.truePrev(before, 'SBCL.NS', '2026-12-24', 1165.4), 388.467, 1e-3); eq(L.truePrev(before, 'SBCL.NS', '2026-12-24', 388.47), 388.47);
+    eq(L.truePrev({ date: '2026-12-23', stocks: {}, splits: SP.splits }, 'SBCL.NS', '2026-12-24', 1165.4), 1165.4, 'nothing to check it against');
+    eq(L.truePrev(null, 'SBCL.NS', '2026-12-24', 5), 5);
+  });
+  test('the 52-week range comes from NSE when there was a split in the year', function () {
+    var r = L.trueRange(SP, 'SBCL.NS', 385.4, '2026-12-24', 1284.4, 351.9); eq(r.hi, 428.13); eq(r.lo, 122.87);
+    eq(L.trueRange(SP, 'SBCL.NS', 440, '2026-12-28', 1284.4, 351.9).hi, 440, 'a new high today');
+    eq(L.trueRange(SP, 'TCS.NS', 100, '2026-12-24', 130, 80).hi, 130); eq(L.trueRange(null, 'SBCL.NS', 100, '2026-12-24', 130, 80).lo, 80);
+    var before = { date: '2026-12-23', stocks: { SBCL: [1165.4, 1129, 1, 1, 1, 'S', null, 1284.39, 368.61] }, splits: SP.splits };
+    near(L.trueRange(before, 'SBCL.NS', 385.4, '2026-12-24', 1284.4, 351.9).hi, 428.13, 0.01); near(L.trueRange(before, 'SBCL.NS', 1165.4, '2026-12-23', 1284.4, 360).hi, 1284.4, 0.02, 'the day before');
+  });
+  test('sparkEntry corrects the closes and the day of a batch answer', function () {
+    var e = { timestamp: ['2026-12-14', '2026-12-15', '2026-12-22', '2026-12-23', '2026-12-24'].map(at), close: [1219, 390.2, null, 388.467, 385.4], fulldayChangePercent: -66.93 };
+    var x = L.sparkEntry(SP, 'SBCL.NS', e); eq(x.closes.join(), '406.33,390.2,388.467,385.4'); near(x.day, -0.79, 0.02);
+    var t = L.sparkEntry(SP, 'TCS.NS', e); eq(t.closes[0], 1219); eq(t.day, -66.93);
+    eq(L.sparkEntry(SP, 'SBCL.NS', undefined).day, null); eq(L.sparkEntry(SP, 'SBCL.NS', { close: [1, 2] }).closes.join(), '1,2', 'no times');
+  });
+  test('mergeSplits puts NSE first and leaves out what has not happened yet', function () {
+    var m = L.mergeSplits([{ date: '2017-09-07', ratio: 2 }, { date: '2026-12-22', ratio: 5 }], [{ date: '2026-12-23', ratio: 20 }, { date: '2027-01-05', ratio: 2 }], '2026-12-26');
+    eq(m.map(function (s) { return s.date + 'x' + s.ratio; }).join(), '2017-09-07x2,2026-12-23x20');
+  });
+  if (isNode) test('data/stocks.json: splits are dated and are more than nothing', function () {
+    var st = require('../data/stocks.json'), k = Object.keys(st.splits); ok(k.length > 200, k.length + ' companies');
+    k.forEach(function (s) { ok(st.stocks[s], s); st.splits[s].forEach(function (r, i) { ok(L.isISODate(r[0]) && r[1] > 0 && r[1] !== 1, s); if (i) ok(r[0] > st.splits[s][i - 1][0], s + ' in order'); }); });
+  });
+
   // ---------- charts kept for use without internet ----------
   function dayRows(from, n) { // one row a day, prices 1, 2, 3...
     var h = { dates: [], prices: [], opens: [], adjPrices: [], adjusted: true, src: 'live' }, t = Date.parse(from + 'T00:00:00Z');

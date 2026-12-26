@@ -56,6 +56,10 @@ function fetchRaw(url) {
 function fetchJSON(url, ttlMs, bestEffort) {
   return netCache.get(url, ttlMs || TTL.quote, function () { return fetchJSONUncached(url, bestEffort); });
 }
+// Yahoo's stock prices, once nseStocks is there to correct them for splits (or has failed to load).
+function fetchPrices(url, ttlMs) {
+  return Promise.all([fetchJSON(url, ttlMs), loadStocks()]).then(function (a) { return a[0]; });
+}
 
 // ---------- LOCAL STORAGE (portfolio + alerts survive a reload) ----------
 // port (finterm.portfolio.v1) is the pre-transactions format: read once to migrate, never written.
@@ -146,18 +150,19 @@ function fetchQuote(symbol, callback) {
   }
   // a year, so the same answer can be kept for the charts without internet. range comes first to
   // keep this apart from fetchHistory's request, whose answer is reused for 10 minutes.
-  fetchJSON(YF1 + encodeURIComponent(symbol) + '?range=1y&interval=1d&includePrePost=false')
+  fetchPrices(YF1 + encodeURIComponent(symbol) + '?range=1y&interval=1d&includePrePost=false')
     .then(function (cd) {
       if (!cd || !cd.chart || !cd.chart.result || !cd.chart.result.length) throw new Error('no data for ' + symbol);
       var res = cd.chart.result[0], meta = res.meta;
       var price = meta.regularMarketPrice || meta.previousClose || meta.chartPreviousClose || 0;
-      var dc = quoteDayChange(price, meta, res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close);
+      var dc = dayChange(nseStocks, symbol, price, meta, res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close);
+      var yr = trueRange(nseStocks, symbol, price, isoIST(meta.regularMarketTime || Date.now() / 1000), meta.fiftyTwoWeekHigh, meta.fiftyTwoWeekLow);
       var quote = {
         sym: symbol, name: meta.longName || meta.shortName || symbol, price: price, chg: dc.chg, chgPct: dc.chgPct,
         mcap: meta.marketCap, volume: meta.regularMarketVolume,
-        lo52: meta.fiftyTwoWeekLow, hi52: meta.fiftyTwoWeekHigh, src: 'live'
+        lo52: yr.lo, hi52: yr.hi, src: 'live'
       };
-      try { keepChart(symbol, '1y', parseChartHistory(cd)); } catch (e) { /* a price without a history */ }
+      try { keepChart(symbol, '1y', parseChartHistory(cd, symbol)); } catch (e) { /* a price without a history */ }
       // Fundamentals are a best-effort enrichment on top of the live price. Yahoo's
       // quoteSummary endpoint now demands an auth "crumb" it won't issue cross-origin
       // (it returns HTTP 200 with an Unauthorized/Invalid-Crumb body, not a fetch
@@ -187,8 +192,8 @@ function fetchQuote(symbol, callback) {
     });
 }
 
-// Daily bars from Yahoo's chart endpoint. Throws if there are none.
-function parseChartHistory(d) {
+// Daily bars from Yahoo's chart endpoint, corrected for splits. Throws if there are none.
+function parseChartHistory(d, symbol) {
   if (!d || !d.chart || !d.chart.result || !d.chart.result.length) throw new Error('no data');
   var res = d.chart.result[0], ts = res.timestamp || [], qd = res.indicators.quote[0] || {};
   var rawCloses = qd.close || [], rawOpens = qd.open || [], rawVols = qd.volume || [], rawHighs = qd.high || [], rawLows = qd.low || [];
@@ -208,7 +213,7 @@ function parseChartHistory(d) {
     }
   }
   if (!prices.length) throw new Error('empty series');
-  return { prices: prices, dates: dates, volumes: volumes, opens: opens, highs: highs, lows: lows, adjPrices: adj, adjusted: !!rawAdj, src: 'live' };
+  return repairSplits({ prices: prices, dates: dates, volumes: volumes, opens: opens, highs: highs, lows: lows, adjPrices: adj, adjusted: !!rawAdj, src: 'live' }, splitsOf(nseStocks, symbol));
 }
 
 function fetchHistory(symbol, rangeKey, callback) {
@@ -219,8 +224,8 @@ function fetchHistory(symbol, rangeKey, callback) {
     setTimeout(function () { callback(seeded, null); }, 150);
     return;
   }
-  fetchJSON(YF1 + encodeURIComponent(symbol) + '?interval=1d&range=' + rangeKey + '&includePrePost=false', TTL.history)
-    .then(function (d) { callback(parseChartHistory(d), null); })
+  fetchPrices(YF1 + encodeURIComponent(symbol) + '?interval=1d&range=' + rangeKey + '&includePrePost=false', TTL.history)
+    .then(function (d) { callback(parseChartHistory(d, symbol), null); })
     .catch(function (e) {
       console.warn('Live history fetch failed for ' + symbol + ', falling back to seeded data:', e.message);
       var seeded = getSeededHistory(symbol, rangeKey);
@@ -232,8 +237,8 @@ function fetchHistory(symbol, rangeKey, callback) {
 // One session of 5-minute prices. There is no simulated version: cb gets null if it can't load.
 function fetchIntraday(symbol, cb) {
   if (!LIVE_MODE) { cb(null, new Error('live mode is off')); return; }
-  fetchJSON(YF1 + encodeURIComponent(symbol) + '?interval=5m&range=1d&includePrePost=false')
-    .then(function (d) { return parseIntraday(d); })
+  fetchPrices(YF1 + encodeURIComponent(symbol) + '?interval=5m&range=1d&includePrePost=false')
+    .then(function (d) { var day = parseIntraday(d); day.prev = truePrev(nseStocks, symbol, day.date, day.prev); return day; })
     .then(function (day) { cb(day, null); }, function (e) { console.warn('One-day prices failed for ' + symbol + ':', e.message); cb(null, e); });
 }
 // The chart for a period on Analyse and Technical: { day } for 1D, otherwise a daily history. If
@@ -293,12 +298,12 @@ function fetchPriceOnly(symbol, callback) {
     callback(seeded || null, seeded ? null : new Error('unknown symbol'));
     return;
   }
-  fetchJSON(YF1 + encodeURIComponent(symbol) + '?interval=1d&range=5d&includePrePost=false')
+  fetchPrices(YF1 + encodeURIComponent(symbol) + '?interval=1d&range=5d&includePrePost=false')
     .then(function (cd) {
       if (!cd || !cd.chart || !cd.chart.result || !cd.chart.result.length) throw new Error('no data for ' + symbol);
       var res = cd.chart.result[0], meta = res.meta;
       var price = meta.regularMarketPrice || meta.previousClose || meta.chartPreviousClose || 0;
-      var dc = quoteDayChange(price, meta, res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close);
+      var dc = dayChange(nseStocks, symbol, price, meta, res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close);
       callback({ sym: symbol, price: price, chg: dc.chg, chgPct: dc.chgPct, src: 'live' }, null);
     })
     .catch(function (e) { fallbackQuote(symbol).then(function (q) { callback(q, q ? null : e); }); });
@@ -921,7 +926,7 @@ function refreshDay() {
   var sym = curSym;
   fetchIntraday(sym, function (day) {
     if (!day || sym !== curSym || aRange !== '1d' || !curA || curA.sym !== sym) return;
-    var dc = quoteDayChange(day.price, day.meta, day.prev ? [day.prev, day.price] : []);
+    var dc = dayChange(nseStocks, sym, day.price, day.meta, day.prev ? [day.prev, day.price] : []);
     curA.price = day.price; curA.chg = dc.chg; curA.chgPct = dc.chgPct; curA.src = 'live';
     showPrice(curA); drawPrice({ day: day }, true); keepChart(sym, '1d', day);
   });
@@ -1463,7 +1468,7 @@ function loadMarket() {
 var stocksLoad = null, nseStocks = null;
 function loadStocks() {
   if (!stocksLoad) {
-    stocksLoad = fetch('data/stocks.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    stocksLoad = fetchWithTimeout('data/stocks.json', 15000).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (d) { nseStocks = d; return d; })
       .catch(function (e) { console.warn('NSE figures failed to load:', e.message); stocksLoad = null; return null; });
   }
@@ -1572,9 +1577,9 @@ function loadHeatmapLive(view) {
   hmLoading++; renderHeatmap();
   plan.batches.forEach(function (b) {
     chain = chain.then(function () {
-      return fetchJSON(HM_SPARK + b.map(encodeURIComponent).join(',') + '&range=5d&interval=1d', 60000)
+      return fetchPrices(HM_SPARK + b.map(encodeURIComponent).join(',') + '&range=5d&interval=1d', 60000)
         .then(function (d) {
-          b.forEach(function (s) { var p = sparkDayChange(d && d[s]); if (p != null) hmLive[s] = { pct: p, t: Date.now() }; });
+          b.forEach(function (s) { var p = sparkEntry(nseStocks, s, d && d[s]).day; if (p != null) hmLive[s] = { pct: p, t: Date.now() }; });
         })
         .catch(function (e) { console.warn('Heatmap live fetch failed:', e.message); });
     });
@@ -2048,8 +2053,8 @@ function loadWatchData(only) {
     if (i >= jobs.length) { wlLoading--; if (!wlAllFailed()) wlUpdated = Date.now(); if (!wlLoading) wlRetry(); renderWatch(); return; }
     var j = jobs[i++];
     if (j.batch) {
-      fetchJSON(HM_SPARK + j.batch.map(encodeURIComponent).join(',') + '&range=1y&interval=1d', WL_FRESH_MS)
-        .then(function (d) { j.batch.forEach(function (s) { var e = d && d[s]; wlData[s] = e && e.close ? wlEntry(e.close, sparkDayChange(e), 'live') : { failed: true }; }); })
+      fetchPrices(HM_SPARK + j.batch.map(encodeURIComponent).join(',') + '&range=1y&interval=1d', WL_FRESH_MS)
+        .then(function (d) { j.batch.forEach(function (s) { var e = d && d[s], x = e && e.close && sparkEntry(nseStocks, s, e); wlData[s] = x ? wlEntry(x.closes, x.day, 'live') : { failed: true }; }); })
         .catch(function (e) { console.warn('Watchlist prices failed:', e.message); j.batch.forEach(function (s) { wlData[s] = { failed: true }; }); })
         .then(next);
     } else {
@@ -2526,11 +2531,11 @@ function loadIsins() {
 }
 // Dividends and splits (Indian bonus issues are listed as splits): { divs: [{ date, amt }], splits: [{ date, ratio }] }
 function fetchEvents(sym) {
-  return fetchJSON(YF1 + encodeURIComponent(sym) + '?interval=1mo&range=max&events=div%2Csplit', TTL.history).then(function (d) {
+  return fetchPrices(YF1 + encodeURIComponent(sym) + '?interval=1mo&range=max&events=div%2Csplit', TTL.history).then(function (d) {
     var res = d && d.chart && d.chart.result && d.chart.result[0]; if (!res) throw new Error('no data for ' + sym);
     var ev = res.events || {}, day = function (t) { return new Date((t + 19800) * 1000).toISOString().slice(0, 10); };
     function list(o, f) { return Object.keys(o || {}).map(function (k) { return f(o[k]); }).sort(function (a, b) { return a.date < b.date ? -1 : 1; }); }
-    return { divs: list(ev.dividends, function (x) { return { date: day(x.date), amt: x.amount }; }), splits: list(ev.splits, function (x) { return { date: day(x.date), ratio: x.numerator / x.denominator }; }) };
+    return { divs: list(ev.dividends, function (x) { return { date: day(x.date), amt: x.amount }; }), splits: mergeSplits(list(ev.splits, function (x) { return { date: day(x.date), ratio: x.numerator / x.denominator }; }), splitsOf(nseStocks, sym), istDateStamp()) };
   });
 }
 async function pdfText(buf, password) {
@@ -3237,8 +3242,8 @@ function fetchLongHistory(p, cb) {
   if (p.typ === 'mf') { fetchMfHistory(p.sym, cb); return; }
   if (!LIVE_MODE) { cb(null, new Error('live mode is off')); return; }
   var to = Math.floor(Date.now() / 86400000) * 86400; // whole days, so the cache key holds for the day
-  fetchJSON(YF1 + encodeURIComponent(p.sym) + '?interval=1d&period1=' + STRESS_FROM + '&period2=' + to + '&includePrePost=false', TTL.history)
-    .then(function (d) { cb(parseChartHistory(d), null); })
+  fetchPrices(YF1 + encodeURIComponent(p.sym) + '?interval=1d&period1=' + STRESS_FROM + '&period2=' + to + '&includePrePost=false', TTL.history)
+    .then(function (d) { cb(parseChartHistory(d, p.sym), null); })
     .catch(function (e) { cb(null, e); });
 }
 function doStress() {

@@ -1096,6 +1096,87 @@ function closeQuote(st, sym) {
   return q;
 }
 
+// ---------- SPLITS AND BONUS ISSUES ----------
+// Yahoo sometimes leaves prices from before a split or bonus on the old scale, so a 2:1 bonus reads
+// as a 67% fall. Its history can break months before the real date: it restates the later bars only.
+// NSE's list of splits (st.splits) says which falls never happened.
+function isoIST(t) { var p = istParts(new Date(t * 1000)); return p.y + '-' + pad2(p.mo) + '-' + pad2(p.d); }
+// [{ date, ratio }] for an NSE symbol; the ratio is how many shares one became.
+function splitsOf(st, sym) {
+  var k = String(sym).slice(0, -3), o = st && st.splits;
+  if (!o || !/\.NS$/.test(sym) || !Object.prototype.hasOwnProperty.call(o, k)) return [];
+  return o[k].map(function (r) { return { date: r[0], ratio: r[1] }; });
+}
+function splitFactor(splits, from, to) { // of splits after `from`, up to and including `to`
+  return splits.reduce(function (f, s) { return s.date > from && s.date <= to ? f * s.ratio : f; }, 1);
+}
+// Restates the bars left on the old scale. They come in blocks (a whole year, a single day), so this
+// walks back from the split: a fall of its size going forward is the end of a block, and a rise of
+// its size is the start. A day's real move, up to 20% either way, is allowed for. Splits of less
+// than 1.45 are left alone, as a fall that small can be real, and so are those of less than 3 more
+// than a year before the split.
+function repairSplits(h, splits) {
+  splits.forEach(function (s) {
+    if (!(s.ratio >= 1.45)) return;
+    var from = addMonths(s.date, -12), tol = Math.min(0.2, Math.log(s.ratio / 1.3)), old = {}, on = false, any = false;
+    for (var i = h.dates.length - 1; i > 0; i--) {
+      if (h.dates[i] > s.date) continue;
+      var r = h.prices[i - 1] / h.prices[i];
+      if (r > 0 && isFinite(r)) {
+        if (!on && Math.abs(Math.log(r / s.ratio)) < tol && (h.dates[i] >= from || s.ratio >= 3)) on = true;
+        else if (on && Math.abs(Math.log(r * s.ratio)) < tol) on = false;
+      }
+      if (on) old[i - 1] = any = true;
+    }
+    if (!any) return;
+    var out = {};
+    Object.keys(h).forEach(function (k) {
+      var by = k === 'volumes' ? s.ratio : /^(prices|opens|highs|lows|adjPrices)$/.test(k) ? 1 / s.ratio : 0;
+      out[k] = !by || !Array.isArray(h[k]) ? h[k] : h[k].map(function (v, i) { return !old[i] || v == null ? v : k === 'volumes' ? Math.round(v * by) : k === 'prices' ? Math.round(v * by * 100) / 100 : v * by; });
+    });
+    h = out;
+  });
+  return h;
+}
+// The previous close for a trading day, on that day's scale. NSE's own close decides whether
+// Yahoo's figure still needs dividing.
+function truePrev(st, sym, date, prev) {
+  var f = splitFactor(splitsOf(st, sym).filter(function (s) { return s.date === date; }), '', date);
+  if (f === 1 || !(prev > 0)) return prev;
+  var r = st.stocks && st.stocks[sym.slice(0, -3)], ref = !r ? null : st.date === date ? r[1] : st.date < date ? r[0] / f : null;
+  if (!(ref > 0)) return prev;
+  return Math.abs(Math.log(prev / f / ref)) < Math.abs(Math.log(prev / ref)) ? prev / f : prev;
+}
+// quoteDayChange, corrected on the day of a split or bonus.
+function dayChange(st, sym, price, meta, closes) {
+  var dc = quoteDayChange(price, meta, closes), t = meta && meta.regularMarketTime;
+  if (dc.chg == null || !(t > 0)) return dc;
+  var prev = price - dc.chg, p = truePrev(st, sym, isoIST(t), prev);
+  return p === prev ? dc : { chg: price - p, chgPct: (price / p - 1) * 100 };
+}
+// Yahoo's 52-week range, or NSE's (stretched to the current price) for a stock with a split in it.
+function trueRange(st, sym, price, date, hi, lo) {
+  var all = splitsOf(st, sym), r = all.length && st.stocks && st.stocks[sym.slice(0, -3)];
+  if (!r || !(r[8] > 0) || !(price > 0) || splitFactor(all, addMonths(date, -12), date) === 1) return { hi: hi, lo: lo };
+  var f = splitFactor(all, st.date, date);
+  return { hi: Math.max(r[7] / f, price), lo: Math.min(r[8] / f, price) };
+}
+// One symbol of Yahoo's "spark" answer: { closes, day }, both corrected.
+function sparkEntry(st, sym, e) {
+  var pct = sparkDayChange(e), c = e && e.close || [], t = e && e.timestamp || [], rows = [];
+  c.forEach(function (v, i) { if (typeof v === 'number' && isFinite(v) && v > 0) rows.push([t[i] > 0 ? isoIST(t[i]) : '', v]); });
+  if (!rows.length || !rows[rows.length - 1][0]) return { closes: rows.map(function (r) { return r[1]; }), day: pct };
+  var last = rows[rows.length - 1], prev = pct == null || pct <= -100 ? null : last[1] / (1 + pct / 100), p = prev && truePrev(st, sym, last[0], prev);
+  return { closes: repairSplits({ dates: rows.map(function (r) { return r[0]; }), prices: rows.map(function (r) { return r[1]; }) }, splitsOf(st, sym)).prices, day: p === prev ? pct : (last[1] / p - 1) * 100 };
+}
+// Yahoo's list of splits with NSE's in place of any within ten days, up to today. Yahoo misses
+// some, and gives a split and a bonus on one day as the split alone.
+function mergeSplits(yahoo, nse, today) {
+  var own = nse.filter(function (s) { return s.date <= today; });
+  return yahoo.filter(function (y) { return !own.some(function (n) { return Math.abs(Date.parse(y.date) - Date.parse(n.date)) <= 10 * 864e5; }); })
+    .concat(own).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+}
+
 // ---------- CHARTS KEPT FOR USE WITHOUT INTERNET ----------
 // A saved record is { t, day: { t, d }, daily: { '1y': { t, h }, '5y': { t, h } } }: the last one-day
 // chart and daily histories of a stock, each with the time (ms) it was saved.
@@ -1869,6 +1950,7 @@ if (typeof module !== 'undefined' && module.exports) {
     sipEntries: sipEntries, toCandles: toCandles, drawdowns: drawdowns,
     ASSET_CLASSES: ASSET_CLASSES, classFromName: classFromName, assetClass: assetClass, assetAllocation: assetAllocation,
     makeBackup: makeBackup, readBackup: readBackup,
-    cutHistory: cutHistory, pickSaved: pickSaved
+    cutHistory: cutHistory, pickSaved: pickSaved,
+    splitsOf: splitsOf, repairSplits: repairSplits, truePrev: truePrev, dayChange: dayChange, trueRange: trueRange, sparkEntry: sparkEntry, mergeSplits: mergeSplits, isoIST: isoIST
   };
 }

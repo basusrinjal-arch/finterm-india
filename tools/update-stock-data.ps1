@@ -21,8 +21,13 @@
 # The previous close is restated on the day of a split or bonus issue, or a 2:1 bonus would read as
 # a 67% fall. It is blank on days with nothing fair to compare with: a company's first day of
 # trading, and the ex-date of a demerger or rights issue.
+# Splits and bonus issues are written too, from five years back to two weeks ahead, because Yahoo leaves
+# some of its older prices on the old scale and shows a fall that never happened (repairSplits in lib.js).
+# Each run reads the last year; older ones are carried over from the file being replaced. To read
+# all five years again, after losing the file: tools\update-stock-data.ps1 -SplitYears 5
 # Nothing is written unless everything loads and looks right, so a failed run keeps the old file.
 # The exception is the 52-week range: without it the rest is still written, and the range is blank.
+param([int]$SplitYears = 1)
 $out = Join-Path (Split-Path -Parent $PSScriptRoot) 'data\stocks.json'
 . (Join-Path $PSScriptRoot 'nse.ps1')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -34,6 +39,14 @@ function ConvertTo-Num($s) { $v = 0.0; if ([double]::TryParse(([string]$s).Trim(
 function Add-Entry($table, $sym, $ex, $v) {
   if (-not $table.ContainsKey($sym)) { $table[$sym] = New-Object Collections.ArrayList }
   [void]$table[$sym].Add(@{ ex = $ex; v = $v })
+}
+
+# How many shares one becomes: 5 for a split from Rs 10 to Rs 2, 3 for a 2:1 bonus, 1 if neither.
+function Get-SplitRatio($t) {
+  $f = 1.0
+  if ($t -match '(?i)split' -and $t -match '(?i)from\s+R[se]\.?\s*([\d.]+).*?to\s+R[se]\.?\s*([\d.]+)') { $f *= [double]::Parse($Matches[1], $inv) / [double]::Parse($Matches[2], $inv) }
+  if ($t -match '(?i)\bbonus\s+(\d+)\s*:\s*(\d+)') { $f *= ([double]$Matches[1] + [double]$Matches[2]) / [double]$Matches[2] }
+  $f
 }
 
 try {
@@ -64,21 +77,17 @@ try {
 
   # ---------- dividends, splits and bonus issues ----------
   $from = $day.AddYears(-1).AddDays(1)
-  $acts = Get-NseJson ('corporates-corporateActions?index=equities&from_date={0}&to_date={1}' -f $from.ToString('dd-MM-yyyy'), $day.ToString('dd-MM-yyyy')) 40
+  $acts = Get-NseJson ('corporates-corporateActions?index=equities&from_date={0}&to_date={1}' -f $from.ToString('dd-MM-yyyy'), $day.AddDays(14).ToString('dd-MM-yyyy')) 40
   if ($acts.Count -lt 500) { throw "NSE returned only $($acts.Count) corporate actions for a year." }
-  $divs = @{}; $factors = @{}; $unread = @{}; $noPrev = @{}
+  $divs = @{}; $factors = @{}; $unread = @{}; $noPrev = @{}; $splits = @{}
   foreach ($a in $acts) {
     if ($a.series -notin 'EQ', 'BE', 'BZ' -or -not $a.exDate -or $a.exDate -eq '-') { continue }
     $s = $a.symbol; $ex = [datetime]::ParseExact($a.exDate, 'dd-MMM-yyyy', $inv); $t = [string]$a.subject
-    if ($ex -lt $from -or $ex -gt $day) { continue }
-    if ($t -match '(?i)split' -and $t -match '(?i)from\s+R[se]\.?\s*([\d.]+).*?to\s+R[se]\.?\s*([\d.]+)') {
-      $f = [double]::Parse($Matches[1], $inv) / [double]::Parse($Matches[2], $inv)
-      Add-Entry $factors $s $ex $f
-    }
-    if ($t -match '(?i)\bbonus\s+(\d+)\s*:\s*(\d+)') {
-      $f = ([double]$Matches[1] + [double]$Matches[2]) / [double]$Matches[2]
-      Add-Entry $factors $s $ex $f
-    }
+    if ($ex -lt $from) { continue }
+    $f = Get-SplitRatio $t
+    if ($f -ne 1) { Add-Entry $splits $s $ex $f }
+    if ($ex -gt $day) { continue }
+    if ($f -ne 1) { Add-Entry $factors $s $ex $f }
     if ($ex -eq $day -and $t -match '(?i)demerger|spin.?off|scheme of|rights|consolidation|reduction') { $noPrev[$s] = $t }
     if ($t -match '(?i)dividend') {
       # every "Rs 5.50" in the notice: one row can hold a final and a special dividend
@@ -87,6 +96,25 @@ try {
       foreach ($x in $m) { if ($x.Groups[2].Success) { $ok = $false } else { $sum += [double]::Parse($x.Groups[1].Value, $inv) } }
       if ($ok) { Add-Entry $divs $s $ex $sum } else { $unread[$s] = $t }
     }
+  }
+
+  # splits and bonus issues older than a year: from the file being replaced, or from NSE if asked
+  if ($SplitYears -gt 1) {
+    for ($n = 1; $n -lt $SplitYears; $n++) {
+      $older = Get-NseJson ('corporates-corporateActions?index=equities&from_date={0}&to_date={1}' -f $from.AddYears(-$n).ToString('dd-MM-yyyy'), $from.AddYears(1 - $n).AddDays(-1).ToString('dd-MM-yyyy')) 40
+      if ($older.Count -lt 500) { throw "NSE returned only $($older.Count) corporate actions for the year from $($from.AddYears(-$n).ToString('dd-MM-yyyy'))." }
+      foreach ($a in $older) {
+        if ($a.series -notin 'EQ', 'BE', 'BZ' -or -not $a.exDate -or $a.exDate -eq '-') { continue }
+        $f = Get-SplitRatio ([string]$a.subject)
+        if ($f -ne 1) { Add-Entry $splits $a.symbol ([datetime]::ParseExact($a.exDate, 'dd-MMM-yyyy', $inv)) $f }
+      }
+    }
+  } elseif (Test-Path -LiteralPath $out) {
+    $had = (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($out))).splits
+    if ($had) { foreach ($p in $had.PSObject.Properties) { foreach ($x in $p.Value) {
+      $ex = [datetime]::ParseExact($x[0], 'yyyy-MM-dd', $inv)
+      if ($ex -lt $from -and $ex -ge $day.AddYears(-6)) { Add-Entry $splits $p.Name $ex ([double]$x[1]) }
+    } } }
   }
 
   # ---------- names ----------
@@ -115,7 +143,7 @@ try {
     $csv = (Get-Nse "$arch/content/CM_52_wk_High_low_$dmY4.csv" -timeout 30) -replace '(?s)^.*?(?="SYMBOL")', ''
     foreach ($r in ($csv | ConvertFrom-Csv)) {
       $hi = ConvertTo-Num $r.Adjusted_52_Week_High; $lo = ConvertTo-Num $r.Adjusted_52_Week_Low
-      if ($r.SERIES -in 'EQ', 'BE', 'BZ' -and $lo -gt 0 -and $hi -ge $lo) { $range[$r.SYMBOL.Trim()] = @($hi, $lo) }
+      if ($r.SERIES -in 'EQ', 'BE', 'BZ' -and $lo -gt 0 -and $hi -ge $lo) { $range[$r.SYMBOL.Trim()] = @($hi, $lo, [datetime]::ParseExact($r.'52_Week_High_Date'.Trim(), 'dd-MMM-yyyy', $inv), [datetime]::ParseExact($r.'52_Week_Low_DT'.Trim(), 'dd-MMM-yyyy', $inv)) }
     }
     if ($range.Count -lt 1500) { throw "NSE's 52-week file has only $($range.Count) companies." }
   } catch { $range = @{}; Write-Host "No 52-week ranges this time: $_" }
@@ -126,7 +154,7 @@ try {
   $pe = @{}; foreach ($r in (Import-Csv "$tmp\pe.csv")) { $pe[$r.SYMBOL.Trim()] = ConvertTo-Num $r.'SYMBOL P/E' }
   $px = @{}; foreach ($r in (Import-Csv "$tmp\pd$dmY4.csv")) { if ($r.SERIES.Trim() -in 'EQ', 'BE', 'BZ') { $px[$r.SYMBOL.Trim()] = $r } }
   $cap = Import-Csv "$tmp\mcap$dmY4.csv" -Header date, sym, series, name, cat, last, face, issue, close, mcap | Select-Object -Skip 1
-  $stocks = @{}
+  $stocks = @{}; $missed = ''
   foreach ($r in $cap) {
     $s = $r.sym.Trim(); $p = $px[$s]
     # ETFs are in this file with units instead of shares; they have no P/E row and are left out
@@ -144,6 +172,13 @@ try {
       $(if ($unread.ContainsKey($s)) { $null } else { [math]::Round($dps / $close * 100, 2) }), $(if ($names[$s]) { $names[$s] } else { $r.name.Trim() }))
     $y = $range[$s]
     if ($ind[$s] -or $y) { $stocks[$s] += $ind[$s] }
+    # NSE sometimes misses a split here: a high from before it that equals the price as traded then
+    if ($y) { foreach ($f in $factors[$s]) {
+      if ($y[2] -lt $f.ex -and [math]::Abs($y[0] / (ConvertTo-Num $p.HI_52_WK) - 1) -lt 0.005) { $y[0] = [math]::Round($y[0] / $f.v, 2); $missed += "$s " }
+      if ($y[3] -lt $f.ex -and [math]::Abs($y[1] / (ConvertTo-Num $p.LO_52_WK) - 1) -lt 0.005) { $y[1] = [math]::Round($y[1] / $f.v, 2) }
+    } }
+    # and after shares are merged it can multiply twice: a high that is a whole number of times the traded one
+    if ($y) { $k = $y[0] / (ConvertTo-Num $p.HI_52_WK); if ($k -gt 1.9 -and [math]::Abs($k / [math]::Round($k) - 1) -lt 0.001) { $y = $null; $missed += "$s (left blank) " } }
     if ($y) { $stocks[$s] += [math]::Max($y[0], [math]::Max($close, (ConvertTo-Num $p.HIGH_PRICE))), [math]::Min($y[1], [math]::Min($close, $(if ((ConvertTo-Num $p.LOW_PRICE) -gt 0) { ConvertTo-Num $p.LOW_PRICE } else { $close }))) }
   }
   if ($stocks.Count -lt 1500) { throw "Only $($stocks.Count) companies read." }
@@ -169,13 +204,19 @@ try {
     ('"updated":"' + (Get-Date).ToString('yyyy-MM-dd') + '"')
     ('"date":"' + $date + '"')
     '"source":"NSE daily reports, index list and corporate actions (nseindia.com)"'
-    '"note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %, company, industry if NSE gives one, 52-week high, 52-week low]; null = none. The previous close is restated for a split or bonus. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close, 52-week high, 52-week low]."'
+    '"note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %, company, industry if NSE gives one, 52-week high, 52-week low]; null = none. The previous close is restated for a split or bonus. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close, 52-week high, 52-week low]. splits: [first day at the new price, shares one became], bonus issues included."'
     ('"index":{' + (($idx.Keys | Sort-Object | ForEach-Object { (ConvertTo-JsonValue $_) + ':' + (ConvertTo-JsonRow $idx[$_]) }) -join ',') + '}')
     ('"nifty50":[' + "`n" + (($n50 | ForEach-Object { ConvertTo-JsonRow $_ }) -join ",`n") + "`n]")
+    ('"splits":{' + "`n" + (($splits.Keys | Where-Object { $stocks[$_] } | Sort-Object | ForEach-Object {
+      # a split and a bonus on one day are one step
+      $rows = $splits[$_] | Group-Object { $_.ex.ToString('yyyy-MM-dd') } | Sort-Object Name | ForEach-Object { $k = 1.0; foreach ($x in $_.Group) { $k *= $x.v }; ConvertTo-JsonRow @($_.Name, [math]::Round($k, 6)) }
+      (ConvertTo-JsonValue $_) + ':[' + (@($rows) -join ',') + ']'
+    }) -join ",`n") + "`n}")
     ('"stocks":{' + "`n" + (($stocks.Keys | Sort-Object | ForEach-Object { (ConvertTo-JsonValue $_) + ':' + (ConvertTo-JsonRow $stocks[$_]) }) -join ",`n") + "`n}")
   ) -join ",`n") + "`n}`n"
   [IO.File]::WriteAllText($out, $json, (New-Object Text.UTF8Encoding $false))
   Write-Host ("Wrote {0}: {1} companies at the {2} close, {3} NIFTY 50 members, {4} with an unreadable dividend notice" -f $out, $stocks.Count, $date, $n50.Count, $unread.Count)
+  Write-Host "  splits and bonus issues of $($splits.Count) companies; 52-week high restated for: $missed"
   foreach ($k in $unread.Keys) { Write-Host "  no yield for ${k}: $($unread[$k])" }
   foreach ($k in $noPrev.Keys) { Write-Host "  no day change for ${k}: $($noPrev[$k])" }
 } finally { Remove-Item -LiteralPath $tmp -Recurse -Force }
