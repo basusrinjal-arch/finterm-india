@@ -167,6 +167,13 @@
     eq(q.price, 100); eq(q.chg, 20); eq(q.chgPct, 25); eq(q.src, 'close'); eq(q.asOf, '2026-12-24');
     eq(L.closeQuote(ST, '^NSEI').price, 200); eq(L.closeQuote(ST, '^NSEI').chgPct, 25); eq(L.closeQuote(ST, '^BSESN'), null); eq(L.closeQuote(ST, 'ZZZ.NS'), null); eq(L.closeQuote(null, 'AAA.NS'), null);
   });
+  test('the last close carries its 52-week range when NSE gives one', function () {
+    var st = { date: '2026-12-24', index: { '^NSEI': [20, 1, 200, 160, 260, 150], '^CNXIT': [19, 3, 300, 310] },
+      stocks: { AAA: [100, 80, 500, 20, 1, 'Alpha', 'Banks', 120, 60], NEW: [100, null, 500, null, 0, 'New'], ODD: [100, 80, 500, 20, 1, 'Odd', null, 0, 0] } };
+    var q = L.closeQuote(st, 'AAA.NS'), x = L.closeQuote(st, '^NSEI');
+    eq(q.hi52, 120); eq(q.lo52, 60); eq(x.hi52, 260); eq(x.lo52, 150); eq(x.price, 200);
+    ['NEW.NS', 'ODD.NS', '^CNXIT'].forEach(function (s) { var c = L.closeQuote(st, s); ok(c.price > 0, s); eq(c.hi52, undefined, s); eq(c.lo52, undefined, s); });
+  });
   test('screener filters and sorting', function () {
     function syms(f) { return L.screenStocks(ST, f).map(function (r) { return r.sym; }).join(' '); }
     eq(syms(), 'BBB.NS CCC.NS AAA.NS');                    // by market cap; a member without figures is left out
@@ -1010,6 +1017,38 @@
   if (isNode) test('data/stocks.json has a name for every company', function () {
     var st = require('../data/stocks.json'), k = Object.keys(st.stocks);
     ok(k.length > 1500); eq(k.filter(function (s) { return typeof st.stocks[s][5] !== 'string' || !st.stocks[s][5]; }).length, 0);
+  });
+  if (isNode) test('data/stocks.json: every close is inside its 52-week range', function () {
+    var st = require('../data/stocks.json');
+    Object.keys(st.stocks).forEach(function (s) { var r = st.stocks[s]; if (r.length > 7) ok(r[7] >= r[0] && r[0] >= r[8] && r[8] > 0, s); });
+    Object.keys(st.index).forEach(function (s) { var r = st.index[s]; if (r.length > 4) ok(r[4] >= r[2] && r[2] >= r[5] && r[5] > 0, s); });
+  });
+
+  // ---------- charts kept for use without internet ----------
+  function dayRows(from, n) { // one row a day, prices 1, 2, 3...
+    var h = { dates: [], prices: [], opens: [], adjPrices: [], adjusted: true, src: 'live' }, t = Date.parse(from + 'T00:00:00Z');
+    for (var i = 0; i < n; i++) { h.dates.push(new Date(t + i * 864e5).toISOString().slice(0, 10)); h.prices.push(i + 1); h.opens.push(i ? i : null); h.adjPrices.push(i + 0.5); }
+    return h;
+  }
+  test('cutHistory keeps the last months, with every list cut at the same row', function () {
+    var h = dayRows('2026-01-01', 365), c = L.cutHistory(h, '1mo');
+    eq(c.dates[0], '2026-11-30'); eq(c.dates[c.dates.length - 1], '2026-12-31'); eq(c.prices.length, c.dates.length); eq(c.opens.length, c.dates.length);
+    eq(c.prices[0], 334); eq(c.opens[0], 333); eq(c.adjPrices[0], 333.5); eq(c.adjusted, true);
+    eq(h.dates.length, 365, 'the saved one is left alone'); eq(L.cutHistory(h, '5y').dates.length, 365); eq(L.cutHistory(h).dates.length, 365);
+  });
+  test('pickSaved finds the newest saved chart that covers the period', function () {
+    var year = dayRows('2026-01-01', 365), five = dayRows('2022-01-01', 1700), day = { date: '2026-12-31', prices: [1] };
+    var rec = { t: 9, day: { t: 7, d: day }, daily: { '1y': { t: 5, h: year }, '5y': { t: 3, h: five } } };
+    var d = L.pickSaved(rec, '1d'); eq(d.day, day); eq(d.savedAt, 7);
+    var m = L.pickSaved(rec, '3mo'); eq(m.src, 'saved'); eq(m.savedAt, 5); eq(m.dates[0], '2026-09-30'); eq(year.src, 'live');
+    eq(L.pickSaved(rec, '1y').dates.length, 365); eq(L.pickSaved(rec, '5y').savedAt, 3); eq(L.pickSaved(rec, '5y').dates.length, 1700);
+    rec.daily['5y'].t = 8; eq(L.pickSaved(rec, '6mo').savedAt, 8, 'the longer one was saved later');
+    eq(L.pickSaved({ daily: { '1y': { t: 5, h: year } } }, '5y'), null, 'a year is not five'); eq(L.pickSaved({ daily: {} }, '1d'), null); eq(L.pickSaved(null, '1y'), null);
+  });
+  if (isNode) test('an update keeps the saved charts: app.js and sw.js use one name', function () {
+    var fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..');
+    var a = /CHART_CACHE = '([^']+)'/.exec(fs.readFileSync(path.join(dir, 'app.js'), 'utf8'))[1], sw = fs.readFileSync(path.join(dir, 'sw.js'), 'utf8');
+    eq(/CHARTS = '([^']+)'/.exec(sw)[1], a); ok(/\[PAGE, DATA, LIBS, CHARTS\]\.indexOf/.test(sw));
   });
 
   // ---------- phone app ----------
