@@ -180,6 +180,29 @@
     eq(L.screenStocks(null, {}).length, 0);
   });
 
+  test('screener over every NSE company', function () {
+    var st = {
+      nifty50: [['AAA', 'Alpha', 'Banks']],
+      stocks: { AAA: [100, 80, 200000, 20, 1, 'Alpha Bank', 'Banks'], MID: [45, 50, 20000, 8, 0, 'Mid Co', 'IT'], SML: [10, 11, 900, null, 6, 'Small Co'], 'NEW&': [118, null, 1500, null, 0, 'New Listing'] }
+    };
+    function syms(f) { return L.screenStocks(st, Object.assign({ all: true }, f)).map(function (r) { return r.sym; }).join(' '); }
+    eq(syms(), 'AAA.NS MID.NS NEW&.NS SML.NS'); eq(L.screenStocks(st, {}).length, 1, 'the NIFTY 50 without all');
+    eq(syms({ minCap: 1000, maxCap: 20000 }), 'NEW&.NS'); eq(syms({ minCap: 20000, maxCap: 100000 }), 'MID.NS'); eq(syms({ minCap: 100000, maxCap: NaN }), 'AAA.NS'); eq(syms({ minCap: 0, maxCap: 1000 }), 'SML.NS'); // a size on the line is in one group only
+    eq(syms({ sector: 'IT' }), 'MID.NS'); eq(syms({ sector: 'Banks' }), 'AAA.NS');
+    eq(syms({ sort: 'fall' }), 'MID.NS SML.NS AAA.NS NEW&.NS'); eq(syms({ sort: 'chg' }), 'AAA.NS SML.NS MID.NS NEW&.NS'); // no change sorts last both ways
+    var r = L.screenStocks(st, { all: true }); eq(r[0].name, 'Alpha'); eq(r[3].name, 'Small Co'); eq(r[3].sector, null); eq(r[2].chgPct, null);
+    eq(L.screenStocks(null, { all: true }).length, 0);
+  });
+  test('top gainers and losers', function () {
+    function row(c, p, m) { return [c, p, m, null, 0, 'x']; }
+    var st = { nifty50: [['D', 'Dee', 'IT']], stocks: { A: row(110, 100, 5000), B: row(105, 100, 500), C: row(100, 100, 5000), D: row(95, 100, 5000), E: row(80, 100, 5000), IPO: row(150, null, 9000) } };
+    function s(l) { return l.map(function (r) { return r.sym.slice(0, -3); }).join(); }
+    var m = L.dayMovers(st, { all: true }, 5);
+    eq(s(m.up), 'A,B'); eq(s(m.down), 'E,D', 'biggest fall first'); eq([m.rose, m.fell, m.same].join(), '2,2,1', 'a first day of trading is not counted');
+    m = L.dayMovers(st, { all: true, minCap: 1000 }, 1); eq(s(m.up), 'A'); eq(s(m.down), 'E'); eq(m.rose, 1); eq(m.fell, 2);
+    m = L.dayMovers(st, {}, 5); eq(m.up.length, 0); eq(s(m.down), 'D'); eq(L.dayMovers(null, {}, 5).rose, 0);
+  });
+
   // ---------- cache / breaker ----------
   test('cache shares in-flight requests and respects TTL', async function () {
     var t = 0, calls = 0, c = L.createCache(function () { return t; });

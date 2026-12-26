@@ -1101,15 +1101,21 @@ function largestNifty50(st, n) {
     .map(function (r) { return { s: r.sym.replace(/\.NS$/, ''), chg: r.chgPct }; });
 }
 
-// NIFTY 50 rows for the Screener. f: { sector, maxPE, minYield, sort: 'mcap'|'pe'|'yield'|'chg' }.
-// A stock without a P/E or yield can't pass a filter on it, and sorts last.
+// Rows for the Screener: the NIFTY 50, or every NSE company with f.all.
+// f: { all, sector, minCap, maxCap (Rs crore, up to but not including), maxPE, minYield,
+//      sort: 'mcap'|'pe'|'yield'|'chg'|'fall' }.
+// A stock without a P/E, yield, change or industry can't pass a filter on it, and sorts last.
 function screenStocks(st, f) {
   f = f || {};
-  var rows = ((st && st.nifty50) || []).filter(function (n) { return st.stocks[n[0]]; }).map(function (n) {
-    var r = st.stocks[n[0]];
-    return { sym: n[0] + '.NS', name: n[1], sector: n[2], price: r[0], chgPct: r[1] > 0 ? (r[0] / r[1] - 1) * 100 : null, mcapCr: r[2], pe: r[3], divYield: r[4] };
+  var n50 = {}, stocks = (st && st.stocks) || {};
+  ((st && st.nifty50) || []).forEach(function (n) { n50[n[0]] = n; });
+  var rows = Object.keys(f.all ? stocks : n50).filter(function (s) { return stocks[s]; }).map(function (s) {
+    var r = stocks[s], n = n50[s] || [];
+    return { sym: s + '.NS', name: n[1] || r[5] || s, sector: n[2] || r[6] || null, price: r[0], chgPct: r[1] > 0 ? (r[0] / r[1] - 1) * 100 : null, mcapCr: r[2], pe: r[3], divYield: r[4] };
   }).filter(function (a) {
     if (f.sector && a.sector !== f.sector) return false;
+    if (f.minCap > 0 && !(a.mcapCr >= f.minCap)) return false;
+    if (f.maxCap > 0 && !(a.mcapCr < f.maxCap)) return false;
     if (f.maxPE > 0 && !(a.pe != null && a.pe <= f.maxPE)) return false;
     if (f.minYield > 0 && !(a.divYield != null && a.divYield >= f.minYield)) return false;
     return true;
@@ -1119,8 +1125,17 @@ function screenStocks(st, f) {
     if (f.sort === 'pe') return num(a.pe, Infinity) === num(b.pe, Infinity) ? 0 : num(a.pe, Infinity) - num(b.pe, Infinity);
     if (f.sort === 'yield') return num(b.divYield, -1) - num(a.divYield, -1);
     if (f.sort === 'chg') return num(b.chgPct, -1e9) - num(a.chgPct, -1e9);
+    if (f.sort === 'fall') return num(a.chgPct, 1e9) - num(b.chgPct, 1e9);
     return num(b.mcapCr, -1) - num(a.mcapCr, -1);
   });
+}
+
+// The day's n biggest risers and fallers among the companies f picks (see screenStocks), and how
+// many rose, fell and stayed the same. Companies with no day change are not counted.
+function dayMovers(st, f, n) {
+  var rows = screenStocks(st, Object.assign({}, f, { sort: 'chg' })).filter(function (r) { return r.chgPct != null; });
+  var up = rows.filter(function (r) { return r.chgPct > 0; }), down = rows.filter(function (r) { return r.chgPct < 0; }).reverse();
+  return { up: up.slice(0, n), down: down.slice(0, n), rose: up.length, fell: down.length, same: rows.length - up.length - down.length };
 }
 
 // ---------- TODAY'S CHART ----------
@@ -1805,7 +1820,7 @@ if (typeof module !== 'undefined' && module.exports) {
     projectCappedSimplex: projectCappedSimplex, equalWeights: equalWeights,
     minVarianceWeights: minVarianceWeights, minVolCap: minVolCap, riskParityWeights: riskParityWeights, csvCell: csvCell, toCSV: toCSV,
     quoteDayChange: quoteDayChange, heatmapYahooSymbol: heatmapYahooSymbol, sparkDayChange: sparkDayChange, sparkBatches: sparkBatches,
-    largestNifty50: largestNifty50, prepareStocks: prepareStocks, searchStocks: searchStocks, linkFor: linkFor, readLink: readLink,
+    largestNifty50: largestNifty50, dayMovers: dayMovers, prepareStocks: prepareStocks, searchStocks: searchStocks, linkFor: linkFor, readLink: readLink,
     aiErrorMessage: aiErrorMessage, installWay: installWay,
     STRATEGY_DEFAULTS: STRATEGY_DEFAULTS, STRATEGY_GRID: STRATEGY_GRID, strategyParamLabel: strategyParamLabel, walkForward: walkForward,
     isISODate: isISODate, isMfCode: isMfCode, sanitizeTxns: sanitizeTxns, legacyToTxns: legacyToTxns, buildHoldings: buildHoldings,
