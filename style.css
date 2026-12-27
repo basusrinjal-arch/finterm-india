@@ -361,7 +361,10 @@ a { color: var(--saf2); }
 .leg label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mut); }
 .leg small { font-size: 12px; color: var(--mut); }
 .leg .btn { padding: 0; justify-content: center; }
-.pay-k { grid-template-columns: repeat(5, 1fr); }
+.pay-k { grid-template-columns: repeat(3, 1fr); }
+.pay-k .ks { color: var(--mut); }
+.fee { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--mut); }
+.fee input { width: 76px; }
 .pay-k .kv { font-size: 17px; }
 .pay-k .be { white-space: nowrap; } .pay-k .be small { font-size: 13px; font-weight: 500; color: var(--mut); }
 .bs { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: middle; }
@@ -458,7 +461,7 @@ a { color: var(--saf2); }
   .leg { grid-template-columns: 1fr 1fr 1.3fr 38px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
   .leg .btn { grid-column: 4; grid-row: 1; } .leg label:nth-of-type(1) { grid-column: 1; } .leg label:nth-of-type(2) { grid-column: 2 / 4; } .leg small { grid-column: 1 / -1; }
   .leg label { flex-direction: column; align-items: flex-start; gap: 2px; }
-  .pay-k { grid-template-columns: repeat(2, 1fr); } .pay-k > :last-child { grid-column: 1 / -1; }
+  .pay-k { grid-template-columns: repeat(2, 1fr); }
   .zhint { font-size: 11px; }
   .hm-grid { grid-template-columns: repeat(3, 1fr) !important; }
   .fs-l { width: 122px; }

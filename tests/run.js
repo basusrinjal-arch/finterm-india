@@ -115,6 +115,39 @@
     eq(ic.maxProfit, 4); eq(ic.maxLoss, -6); eq(ic.breakevens.join(), '86,114'); eq(ic.net, 4);
     var ratio = L.payoffStats([leg('call', 1, 100, 6), leg('call', -1, 110, 2, 2)], 1); eq(ratio.maxLoss, -Infinity); eq(ratio.breakevens.join(), '102,118');
   });
+  test('option charges for one order', function () {
+    // worked by hand: 65 units at 114.15 = 7419.75 of premium, Rs 20 brokerage
+    // exchange 2.636237 + SEBI 0.007420 + brokerage 20 = 22.643657, with 18% GST 26.719515
+    near(L.orderCharges(1, 7419.75, 20), 26.719515 + 0.222593, 1e-5); // stamp duty on a buy
+    near(L.orderCharges(-1, 7419.75, 20), 26.719515 + 11.129625, 1e-5); // STT on a sale
+    near(L.orderCharges(1, 0, 20), 23.6, 1e-9);
+    near(L.holdCharges([leg('call', 1, 25300, 114.15)], 65, 20), 26.942108 + 23.6, 1e-5);
+  });
+  test('breakeven after charges', function () {
+    // (7419.75 + 50.542108) / (65 x 0.9985) = 115.10022 points above the strike
+    var c = [leg('call', 1, 25300, 114.15)], s = L.payoffStats(c, 65, 20);
+    near(s.breakevens[0], 25300 + 7470.292108 / 64.9025, 1e-6); near(s.maxLoss, -7470.292108, 1e-5); eq(s.maxProfit, Infinity); near(s.net, -7419.75, 1e-9);
+    near(L.payoffAt(c, s.breakevens[0], 65, 20), 0, 1e-6);
+    // a bought option breaks even further away, a sold one has less room
+    ok(L.payoffStats([leg('put', 1, 25300, 114.15)], 65, 20).breakevens[0] < 25300 - 114.15);
+    ok(L.payoffStats([leg('call', -1, 25300, 114.15)], 65, 20).breakevens[0] < 25300 + 114.15);
+    ok(L.payoffStats([leg('put', -1, 25300, 114.15)], 65, 20).breakevens[0] > 25300 - 114.15);
+    // charges can use up a small gain completely
+    var tiny = L.payoffStats([leg('call', -1, 25300, 0.5)], 65, 20); eq(tiny.breakevens.length, 0); ok(tiny.maxProfit < 0);
+  });
+  test('spreads stay limited after charges', function () {
+    var bull = [leg('call', 1, 25000, 200), leg('call', -1, 25200, 110)], bear = [leg('put', 1, 25200, 200), leg('put', -1, 25000, 190)];
+    var condor = [leg('put', 1, 24600, 20), leg('put', -1, 24800, 45), leg('call', -1, 25200, 45), leg('call', 1, 25400, 20)];
+    [bull, bear, condor].forEach(function (x) { var a = L.payoffStats(x, 65), b = L.payoffStats(x, 65, 20); eq(a.breakevens.length, b.breakevens.length); ok(isFinite(b.maxLoss) && isFinite(b.maxProfit)); ok(b.maxLoss < a.maxLoss && b.maxProfit < a.maxProfit); });
+    var c = L.payoffStats(condor, 65, 20), p = L.payoffStats(condor, 65); ok(c.breakevens[0] > p.breakevens[0] && c.breakevens[1] < p.breakevens[1]);
+  });
+  test('chance of profit after charges', function () {
+    var T = 0.05, r = 0.06, v = 0.13, c = [leg('call', 1, 25300, 114.15)], put = [leg('put', 1, 25200, 200), leg('put', -1, 25000, 190)];
+    near(L.profitChance(c, 65, null, 25280, T, r, v), L.chanceBetween(25280, T, r, v, 25414.15, Infinity), 1e-9);
+    ok(L.profitChance(c, 65, 20, 25280, T, r, v) < L.profitChance(c, 65, null, 25280, T, r, v));
+    near(L.profitChance(put, 65, 20, 25280, T, r, v), L.chanceBetween(25280, T, r, v, 0, L.payoffStats(put, 65, 20).breakevens[0]), 1e-9);
+    eq(L.profitChance([leg('call', -1, 25300, 0.5)], 65, 20, 25280, T, r, v), 0);
+  });
   test('implied volatility and expiry time', function () {
     near(L.impliedVol(L.bsm(25000, 25200, 0.05, 0.06, 0.14, 'call').price, 25000, 25200, 0.05, 0.06, 'call'), 0.14, 1e-6);
     eq(L.impliedVol(0, 100, 100, 1, 0.06, 'call'), null); eq(L.impliedVol(500, 100, 100, 1, 0.06, 'call'), null);

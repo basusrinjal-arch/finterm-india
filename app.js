@@ -1240,11 +1240,13 @@ function onLegChange(e) {
   $('opt-preset').value = 'own';
   if (f === 'lots' || f === 'prem') { row.querySelector('small').textContent = l.src === 'yours' ? 'your price' : l.src === 'model' ? 'model price' : l.src; renderPayoff(); } else renderLegs();
 }
+// brokerage per order, kept on this device
+function optFee() { var v = parseFloat($('opt-fee').value); return v >= 0 && v <= 1000 ? v : 20; }
 function renderPayoff() {
   dC('opt-pay-c');
   $('opt-pay').style.display = optLegs.length ? '' : 'none';
   if (!optLegs.length) return;
-  var lot = optLot(), st = payoffStats(optLegs, lot), o = optInputs(), ks = optLegs.map(function (l) { return l.k; });
+  var lot = optLot(), fee = optFee(), st = payoffStats(optLegs, lot, fee), plain = payoffStats(optLegs, lot).breakevens, o = optInputs(), ks = optLegs.map(function (l) { return l.k; });
   function money(x) { return (x < 0 ? '-' : '') + '₹' + Math.abs(Math.round(x)).toLocaleString('en-IN'); }
   $('op-max').textContent = st.maxProfit === Infinity ? 'Unlimited' : money(st.maxProfit);
   $('op-loss').textContent = st.maxLoss === -Infinity ? 'Unlimited' : money(st.maxLoss);
@@ -1253,19 +1255,25 @@ function renderPayoff() {
     var far = Math.round((b / o.S - 1) * 1000) / 10;
     return '<span class="be">' + Math.round(b).toLocaleString('en-IN') + ' <small>(' + (far > 0 ? '+' : '') + (far || 0).toFixed(1) + '%)</small></span>';
   }).join(' and ') : 'None';
+  $('op-be0').textContent = (plain.map(function (b) { return Math.round(b).toLocaleString('en-IN'); }).join(' and ') || 'None') + ' before charges';
   $('op-net-l').textContent = st.net < 0 ? 'You pay' : 'You receive'; $('op-net').textContent = money(Math.abs(st.net));
-  // chance of ending on the profitable side of the breakevens
-  var cuts = [0].concat(st.breakevens, [Infinity]), odds = 0;
-  for (var i = 1; i < cuts.length; i++) { var m = cuts[i] === Infinity ? cuts[i - 1] * 1.5 + 1 : (cuts[i] + cuts[i - 1]) / 2; if (payoffAt(optLegs, m, lot) > 0) odds += chanceBetween(o.S, o.T, o.r, o.sigma, cuts[i - 1], cuts[i]); }
-  $('op-odds').textContent = Math.round(odds * 100) + '%';
+  $('op-fee').textContent = money(holdCharges(optLegs, lot, fee));
+  $('op-fee0').textContent = optLegs.some(function (l) { return l.side > 0; }) ? 'plus ' + pct(OPT_CHARGES.sttExercise, 2) + ' STT on any payout at expiry' : 'if held to expiry';
+  $('op-odds').textContent = Math.round(profitChance(optLegs, lot, fee, o.S, o.T, o.r, o.sigma) * 100) + '%';
   var far = Math.max.apply(null, ks.concat(st.breakevens).map(function (k) { return Math.abs(k / o.S - 1); }).concat(0.02)), w = Math.min(far * 1.6, 0.3), lo = o.S * (1 - w), hi = o.S * (1 + w), xs = [];
   for (var j = 0; j <= 120; j++) xs.push(lo + (hi - lo) * j / 120);
   xs = xs.concat(ks, st.breakevens, [o.S]).filter(function (x) { return x >= lo && x <= hi; }).sort(function (a, b) { return a - b; });
-  function now(S) { return optLegs.reduce(function (s, l) { return s + l.side * l.lots * lot * (bsm(S, l.k, o.T, o.r, o.sigma, l.type).price - l.prem); }, 0); }
+  // closing everything today: the way in and the way out both cost an order
+  function now(S) {
+    return optLegs.reduce(function (s, l) {
+      var n = l.lots * lot, p = bsm(S, l.k, o.T, o.r, o.sigma, l.type).price;
+      return s + l.side * n * (p - l.prem) - orderCharges(l.side, n * l.prem, fee) - orderCharges(-l.side, n * p, fee);
+    }, 0);
+  }
   CH['opt-pay-c'] = new Chart($('opt-pay-c').getContext('2d'), {
     type: 'line',
     data: { datasets: [
-      { label: 'At expiry', data: xs.map(function (x) { return { x: x, y: payoffAt(optLegs, x, lot) }; }), borderColor: C.ink, borderWidth: 2, pointRadius: 0, fill: { target: 'origin', above: fade(C.up, 0.16), below: fade(C.dn, 0.14) } },
+      { label: 'At expiry', data: xs.map(function (x) { return { x: x, y: payoffAt(optLegs, x, lot, fee) }; }), borderColor: C.ink, borderWidth: 2, pointRadius: 0, fill: { target: 'origin', above: fade(C.up, 0.16), below: fade(C.dn, 0.14) } },
       { label: 'If the index moved there today (model)', data: xs.map(function (x) { return { x: x, y: now(x) }; }), borderColor: C.acc, borderWidth: 1.5, borderDash: [5, 4], pointRadius: 0, fill: false }
     ] },
     options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false },
@@ -1280,8 +1288,9 @@ function renderPayoff() {
     } }]
   });
   var sells = optLegs.some(function (l) { return l.side < 0; });
-  $('op-note').textContent = 'One lot is ' + lot + ' units. For ' + fmtDay($('opt-exp').value) + ', before brokerage and taxes. The chance of profit is worked out from the volatility above; it is not a forecast.'
-    + (sells ? ' Selling options needs margin with your broker' + (st.maxLoss === -Infinity ? ', and there is no limit to what this mix can lose.' : '.') : '');
+  $('op-note').textContent = 'One lot is ' + lot + ' units. For ' + fmtDay($('opt-exp').value) + '. Every figure except the premium is after charges: ₹' + fee + ' brokerage per option to open it and again at expiry, STT, NSE and SEBI fees, stamp duty and GST. Rates checked ' + fmtDay(OPT_CHARGES.checked) + '; your broker may charge differently. Income tax is not included. The chance of profit is worked out from the volatility above; it is not a forecast.'
+    + (sells ? ' Selling options needs margin with your broker' + (st.maxLoss === -Infinity ? ', and there is no limit to what this mix can lose.' : '.') : '')
+    + (st.maxLoss > -Infinity && [Math.min.apply(null, ks) * 0.9, Math.max.apply(null, ks) * 1.1].some(function (x) { return payoffAt(optLegs, x, lot, fee) < st.maxLoss - 1; }) ? ' If the index runs far past the outer strikes, STT on the option you bought adds a little to the loss.' : '');
 }
 
 // ---------- POSITION SIZE ----------
@@ -3770,6 +3779,8 @@ document.addEventListener('DOMContentLoaded', function () {
   $('opt-exp').addEventListener('change', function () { setOptVol(optChanged); });
   ['opt-price', 'opt-vol'].forEach(function (id) { $(id).addEventListener('change', function () { if (id === 'opt-vol') optVolSrc = 'volatility is your own figure'; else optSpotSrc = 'Index level is your own figure'; optChanged(); }); });
   $('opt-preset').addEventListener('change', function () { if (this.value !== 'own') usePreset(); });
+  try { var fee = localStorage.getItem('finterm.optfee'); if (fee !== null && fee !== '') $('opt-fee').value = fee; } catch (e) {}
+  $('opt-fee').addEventListener('change', function () { this.value = optFee(); try { localStorage.setItem('finterm.optfee', this.value); } catch (e) {} renderPayoff(); });
   $('opt-legs').addEventListener('change', onLegChange);
   $('opt-legs').addEventListener('click', function (e) { var b = e.target.closest('[data-f="x"]'); if (b) { optLegs.splice(+b.closest('.leg').getAttribute('data-i'), 1); $('opt-preset').value = optLegs.length ? 'own' : 'empty'; renderLegs(); } });
   $('opt-body').addEventListener('click', function (e) { var b = e.target.closest('[data-leg]'); if (!b) return; var x = b.getAttribute('data-leg').split('|'); addLeg(x[0], +x[1], +x[2]); $('opt-preset').value = 'own'; renderLegs(); $('opt-pay-t').scrollIntoView({ block: 'start' }); });
