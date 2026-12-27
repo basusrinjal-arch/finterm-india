@@ -1248,7 +1248,11 @@ function renderPayoff() {
   function money(x) { return (x < 0 ? '-' : '') + '₹' + Math.abs(Math.round(x)).toLocaleString('en-IN'); }
   $('op-max').textContent = st.maxProfit === Infinity ? 'Unlimited' : money(st.maxProfit);
   $('op-loss').textContent = st.maxLoss === -Infinity ? 'Unlimited' : money(st.maxLoss);
-  $('op-be').textContent = st.breakevens.length ? st.breakevens.map(function (b) { return Math.round(b).toLocaleString('en-IN'); }).join(' and ') : 'None';
+  // each breakeven as an index level, with how far the index is from it now
+  $('op-be').innerHTML = st.breakevens.length ? st.breakevens.map(function (b) {
+    var far = Math.round((b / o.S - 1) * 1000) / 10;
+    return '<span class="be">' + Math.round(b).toLocaleString('en-IN') + ' <small>(' + (far > 0 ? '+' : '') + (far || 0).toFixed(1) + '%)</small></span>';
+  }).join(' and ') : 'None';
   $('op-net-l').textContent = st.net < 0 ? 'You pay' : 'You receive'; $('op-net').textContent = money(Math.abs(st.net));
   // chance of ending on the profitable side of the breakevens
   var cuts = [0].concat(st.breakevens, [Infinity]), odds = 0;
