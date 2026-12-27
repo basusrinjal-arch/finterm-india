@@ -1348,22 +1348,45 @@ function atmVol(rows, S, T, r) {
   var c = impliedVol(near[1], S, near[0], T, r, 'call'), p = impliedVol(near[2], S, near[0], T, r, 'put');
   return c && p ? (c + p) / 2 : null;
 }
+// What trading an NSE index option costs, as fractions of the premium unless noted. brokerage and
+// GST: GST is charged on brokerage, exchange and SEBI fees. sttSell: paid by the seller on the
+// premium. sttExercise: paid by the holder on what the option is worth at expiry. stamp: buyer only.
+// Checked against zerodha.com/charges; the STT rates apply from 1 April 2026.
+var OPT_CHARGES = { checked: '2026-12-27', sttSell: 0.0015, sttExercise: 0.0015, exchange: 0.0003553, sebi: 0.000001, stamp: 0.00003, gst: 0.18 };
+// Charges in rupees for one order. side: 1 buy | -1 sell. value: premium x units.
+function orderCharges(side, value, brokerage) {
+  var R = OPT_CHARGES, fees = value * (R.exchange + R.sebi);
+  return (brokerage + fees) * (1 + R.gst) + value * (side > 0 ? R.stamp : R.sttSell);
+}
+// Charges for opening these options and holding them to expiry, before the STT on any that end in
+// the money: one order each to open, and brokerage once more at expiry.
+function holdCharges(legs, lot, brokerage) {
+  return legs.reduce(function (s, l) { return s + orderCharges(l.side, l.lots * lot * l.prem, brokerage) + orderCharges(1, 0, brokerage); }, 0);
+}
 // Profit or loss at expiry if the index ends at S. legs: { type: 'call'|'put', side: 1 buy | -1 sell,
-// k: strike, prem: price paid or received, lots }.
-function payoffAt(legs, S, lot) {
+// k: strike, prem: price paid or received, lots }. With brokerage (rupees per order) given, the
+// result is after charges.
+function payoffAt(legs, S, lot, brokerage) {
+  var net = brokerage != null;
   return legs.reduce(function (sum, l) {
     var worth = l.type === 'call' ? Math.max(S - l.k, 0) : Math.max(l.k - S, 0);
+    if (net && l.side > 0) worth *= 1 - OPT_CHARGES.sttExercise;
     return sum + l.side * l.lots * lot * (worth - l.prem);
-  }, 0);
+  }, net ? -holdCharges(legs, lot, brokerage) : 0);
 }
 // The payoff is a set of straight lines that bend only at the strikes, so its highest, lowest and
 // zero points can be found exactly. maxProfit / maxLoss are Infinity / -Infinity when unlimited.
-function payoffStats(legs, lot) {
+// After charges, a spread that is flat beyond its outer strikes tilts down very slightly, because
+// STT on the bought option keeps growing. That tilt is left out here: it would only matter with the
+// index near zero or several times higher, yet it would show as an unlimited loss.
+function payoffStats(legs, lot, brokerage) {
   if (!legs.length) return null;
   var ks = legs.map(function (l) { return l.k; }).sort(function (a, b) { return a - b; }).filter(function (k, i, a) { return !i || k !== a[i - 1]; });
-  var pts = [0].concat(ks), vals = pts.map(function (s) { return payoffAt(legs, s, lot); });
-  var slope = legs.reduce(function (s, l) { return s + (l.type === 'call' ? l.side * l.lots * lot : 0); }, 0); // above the last strike
-  var be = [], eps = 1e-9;
+  var eps = 1e-9, be = [];
+  var pts = Math.abs(payoffAt(legs, 0, lot) - payoffAt(legs, ks[0], lot)) < eps ? ks : [0].concat(ks);
+  var vals = pts.map(function (s) { return payoffAt(legs, s, lot, brokerage); });
+  function slopeAbove(keep) { return legs.reduce(function (s, l) { return s + (l.type === 'call' ? l.side * l.lots * lot * (l.side > 0 ? keep : 1) : 0); }, 0); }
+  var slope = slopeAbove(1); // above the last strike
   function add(x) { if (!be.length || Math.abs(be[be.length - 1] - x) > 1e-6) be.push(x); }
   for (var i = 1; i < pts.length; i++) {
     var a = vals[i - 1], b = vals[i];
@@ -1372,9 +1395,19 @@ function payoffStats(legs, lot) {
     else if (a * b < 0) add(pts[i - 1] + (pts[i] - pts[i - 1]) * a / (a - b));
   }
   var last = vals[vals.length - 1];
-  if (slope && Math.abs(last) > eps && last * slope < 0) add(pts[pts.length - 1] - last / slope);
+  if (slope && Math.abs(last) > eps && last * slope < 0) add(pts[pts.length - 1] - last / slopeAbove(brokerage == null ? 1 : 1 - OPT_CHARGES.sttExercise));
   return { maxProfit: slope > 0 ? Infinity : Math.max.apply(null, vals), maxLoss: slope < 0 ? -Infinity : Math.min.apply(null, vals),
     breakevens: be, net: legs.reduce(function (s, l) { return s - l.side * l.lots * lot * l.prem; }, 0) };
+}
+// Chance of ending with a profit: the profit keeps its sign between two breakevens, so each stretch
+// is judged just inside its edge.
+function profitChance(legs, lot, brokerage, S, T, r, sigma) {
+  var cuts = [0].concat(payoffStats(legs, lot, brokerage).breakevens, [Infinity]), odds = 0;
+  for (var i = 1; i < cuts.length; i++) {
+    var lo = cuts[i - 1], hi = cuts[i], at = !lo && hi === Infinity ? S : hi === Infinity ? lo * 1.0001 : lo ? (lo + hi) / 2 : hi * 0.9999;
+    if (payoffAt(legs, at, lot, brokerage) > 0) odds += chanceBetween(S, T, r, sigma, lo, hi);
+  }
+  return odds;
 }
 // Chance the index ends between lo and hi, on the same assumptions as the prices (a flat
 // volatility and the risk-free rate as drift). A model figure, not a forecast.
@@ -1919,7 +1952,7 @@ function stockNewsLinks(sym, name) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    escapeHTML: escapeHTML, normSymbol: normSymbol, istParts: istParts, fmtISTTime: fmtISTTime, nseSession: nseSession, parseIntraday: parseIntraday, zoomRange: zoomRange, slideRange: slideRange, cleanListName: cleanListName, sanitizeLists: sanitizeLists, uniqueName: uniqueName, moveItem: moveItem, sortWatch: sortWatch, yearsToExpiry: yearsToExpiry, impliedVol: impliedVol, atmVol: atmVol, payoffAt: payoffAt, payoffStats: payoffStats, chanceBetween: chanceBetween, positionSize: positionSize, holdingEvents: holdingEvents, dividendPerShare: dividendPerShare, addDays: addDays, nseFigures: nseFigures, closeQuote: closeQuote, screenStocks: screenStocks,
+    escapeHTML: escapeHTML, normSymbol: normSymbol, istParts: istParts, fmtISTTime: fmtISTTime, nseSession: nseSession, parseIntraday: parseIntraday, zoomRange: zoomRange, slideRange: slideRange, cleanListName: cleanListName, sanitizeLists: sanitizeLists, uniqueName: uniqueName, moveItem: moveItem, sortWatch: sortWatch, yearsToExpiry: yearsToExpiry, impliedVol: impliedVol, atmVol: atmVol, payoffAt: payoffAt, payoffStats: payoffStats, OPT_CHARGES: OPT_CHARGES, orderCharges: orderCharges, holdCharges: holdCharges, profitChance: profitChance, chanceBetween: chanceBetween, positionSize: positionSize, holdingEvents: holdingEvents, dividendPerShare: dividendPerShare, addDays: addDays, nseFigures: nseFigures, closeQuote: closeQuote, screenStocks: screenStocks,
     createCache: createCache, createBreaker: createBreaker,
     sma: sma, ema: ema, boll: boll, rsiCalc: rsiCalc, macdCalc: macdCalc, atrCalc: atrCalc, lastVal: lastVal,
     normCDF: normCDF, bsm: bsm, strategySignals: strategySignals, runBacktest: runBacktest, adjustOpens: adjustOpens,

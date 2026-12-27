@@ -235,14 +235,16 @@
       </div>
       <div class="ic" style="margin-bottom:14px"><div class="ict" id="opt-pay-t">Payoff at expiry</div>
         <div class="r" style="margin-bottom:8px"><select id="opt-preset" aria-label="Strategy">
-          <option value="long-call">Buy a call</option><option value="long-put">Buy a put</option><option value="bull-call">Bull call spread</option><option value="bear-put">Bear put spread</option><option value="straddle">Buy a straddle</option><option value="strangle">Buy a strangle</option><option value="condor">Iron condor</option><option value="empty">Clear all</option><option value="own">Your own mix</option></select></div>
+          <option value="long-call">Buy a call</option><option value="long-put">Buy a put</option><option value="bull-call">Bull call spread</option><option value="bear-put">Bear put spread</option><option value="straddle">Buy a straddle</option><option value="strangle">Buy a strangle</option><option value="condor">Iron condor</option><option value="empty">Clear all</option><option value="own">Your own mix</option></select>
+          <label class="fee">Brokerage, ₹ per order<input id="opt-fee" type="number" min="0" max="1000" step="1" value="20"/></label></div>
         <div id="opt-legs"></div>
         <div id="opt-pay">
           <div class="kg pay-k">
             <div class="kc"><div class="kl">Most you can make</div><div class="kv" id="op-max">--</div></div>
             <div class="kc"><div class="kl">Most you can lose</div><div class="kv" id="op-loss">--</div></div>
-            <div class="kc"><div class="kl">Breakeven</div><div class="kv" id="op-be">--</div></div>
+            <div class="kc"><div class="kl">Breakeven after charges</div><div class="kv" id="op-be">--</div><div class="ks" id="op-be0"></div></div>
             <div class="kc"><div class="kl" id="op-net-l">You pay</div><div class="kv" id="op-net">--</div></div>
+            <div class="kc"><div class="kl">Charges</div><div class="kv" id="op-fee">--</div><div class="ks" id="op-fee0"></div></div>
             <div class="kc"><div class="kl">Chance of profit (model)</div><div class="kv" id="op-odds">--</div></div>
           </div>
           <div class="cw" style="height:clamp(240px,38vh,340px);margin-bottom:4px"><canvas id="opt-pay-c" role="img" aria-label="Profit or loss at expiry for each index level">Payoff chart</canvas></div>
