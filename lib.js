@@ -1092,7 +1092,7 @@ function closeQuote(st, sym) {
   if (!(r[0] > 0)) return null;
   var chg = r[1] > 0 ? r[0] - r[1] : null, y = sym.charAt(0) === '^' ? r.slice(2) : r.slice(7);
   var q = { sym: sym, price: r[0], chg: chg, chgPct: chg == null ? null : chg / r[1] * 100, src: 'close', asOf: st.date };
-  if (y[1] > 0 && y[0] >= y[1]) { q.hi52 = y[0]; q.lo52 = y[1]; }
+  if (y[1] > 0 && y[0] >= y[1] && !demergedSince(sym, addMonths(st.date, -12))) { q.hi52 = y[0]; q.lo52 = y[1]; }
   return q;
 }
 
@@ -1138,20 +1138,40 @@ function repairSplits(h, splits) {
   });
   return h;
 }
-// Demergers whose history Yahoo leaves unadjusted. NSE finds the first price without the demerged
-// business in a special pre-open session, so the open that day against the close before it says how
-// much of the old price went to the other company. Add a stock only after checking its chart.
-var DEMERGERS = { TMPV: ['2025-10-14'] }; // Tata Motors: the commercial vehicles became TMCV
+// Demergers whose history Yahoo leaves unadjusted: [day, NSE's opening price, NSE's close before].
+// NSE finds that opening price, without the demerged business, in a special session, so the two say
+// how much of the old price went to the other company. From NSE's demergers of Dec 2021 to Dec 2026,
+// each checked against its daily files. Most others Yahoo adjusts itself. Add new ones by hand.
+var DEMERGERS = {
+  AARTIIND: [['2022-10-19', 650.1, 744.9]], ABFRL: [['2025-05-22', 98, 268.95]],
+  ALLCARGO: [['2023-04-18', 260.2, 345.85], ['2025-11-12', 10.6, 33.87]], ARSHIYA: [['2022-03-03', 31.95, 38.4]],
+  BHAGYANGR: [['2026-10-08', 39, 454.55]], CHEMBOND: [['2025-05-09', 289, 547.6]],
+  CPCAP: [['2025-05-09', 259, 393.75]], DBREALTY: [['2025-07-18', 204, 235.27]],
+  DCMSRIND: [['2025-12-26', 51, 172.16]], DHAMPURSUG: [['2022-05-13', 319, 360.2]],
+  GHCL: [['2023-04-06', 510, 543.25]], HEGAM: [['2026-09-07', 260, 728.25]],
+  HERCULES: [['2024-10-11', 190, 678.9]], INDIAGLYCO: [['2026-09-02', 225, 1111.7]],
+  JHS: [['2023-09-11', 24.75, 26.15]], KHADIM: [['2025-06-06', 254.6, 309.75]],
+  KMSUGAR: [['2026-10-01', 27.1, 33.68]], MHLXMIRU: [['2024-04-19', 220, 318.5]],
+  MIRZAINT: [['2023-03-29', 33, 252.85]], NIITLTD: [['2023-06-08', 92.15, 405.4]],
+  QUESS: [['2025-04-15', 284, 604.9]], RAYMOND: [['2024-07-11', 1906, 3156.1], ['2025-05-14', 525, 1564.3]],
+  ROSSELLIND: [['2024-09-20', 179.8, 621.65]], SANOFI: [['2024-06-13', 6300, 10072.65]],
+  SCI: [['2023-03-31', 93.6, 120.65]], SEMAC: [['2024-05-03', 2330, 3423.35]],
+  SHANKARA: [['2025-09-24', 255, 990.5]], SKFINDIA: [['2025-10-15', 2300, 5008.4]],
+  STAR: [['2024-12-06', 650.05, 1485.05]], STLTECH: [['2025-04-24', 61.11, 86.97]],
+  TMPV: [['2025-10-14', 400, 660.75]], TRIVENI: [['2026-07-22', 289.95, 471.5]],
+  VEDL: [['2026-04-30', 289.5, 773.6]], VERANDA: [['2026-10-06', 28.4, 212.76]]
+};
 function demergersOf(sym) {
   var k = /\.(NS|BO)$/.test(sym) ? String(sym).slice(0, -3) : '';
-  return Object.prototype.hasOwnProperty.call(DEMERGERS, k) ? DEMERGERS[k] : [];
+  return (Object.prototype.hasOwnProperty.call(DEMERGERS, k) ? DEMERGERS[k] : []).map(function (r) { return { date: r[0], factor: r[1] / r[2] }; });
 }
 // Restates the bars before each demerger, and keeps the closes as they were in tradedPrices: someone
 // who held the stock also got shares of the other company, so their own past value needs those.
-function adjustDemergers(h, dates) {
-  dates.forEach(function (day) {
-    var n = h.dates.indexOf(day), f = n > 0 && h.opens && h.opens[n] / h.prices[n - 1];
-    if (!(f > 0 && f < 0.9)) return; // no such day, or already restated
+function adjustDemergers(h, list) {
+  list.forEach(function (d) {
+    var n = h.dates.indexOf(d.date), f = d.factor, move = n > 0 && Math.log(h.prices[n] / h.prices[n - 1]);
+    // left alone if that day's change is nearer to none than to the demerger: already restated
+    if (!(n > 0) || !(Math.abs(move - Math.log(f)) < Math.abs(move))) return;
     var out = {};
     Object.keys(h).forEach(function (k) {
       out[k] = !/^(prices|opens|highs|lows|adjPrices)$/.test(k) || !Array.isArray(h[k]) ? h[k]
@@ -1161,6 +1181,14 @@ function adjustDemergers(h, dates) {
     h = out;
   });
   return h;
+}
+function demergedSince(sym, from) { return demergersOf(sym).some(function (d) { return d.date > from; }); }
+// The 52-week range of a stock with a demerger in the year, from its restated year of bars. Yahoo and
+// NSE both give the old, higher prices. Null for any other stock.
+function demergerRange(h, sym, price) {
+  if (!h || !h.dates.length || !demergedSince(sym, addMonths(h.dates[h.dates.length - 1], -12))) return null;
+  function all(k) { return h.prices.map(function (p, i) { return h[k] && h[k][i] > 0 ? h[k][i] : p; }).concat(price > 0 ? price : []); }
+  return { hi: Math.max.apply(null, all('highs')), lo: Math.min.apply(null, all('lows')) };
 }
 // Yahoo sometimes gives stocks a bar on a day NSE was shut: the last close again, with no volume.
 // market.json lists only the current year's holidays, so days found in older history are kept here.
@@ -1204,7 +1232,7 @@ function sparkEntry(st, sym, e) {
   c.forEach(function (v, i) { if (typeof v === 'number' && isFinite(v) && v > 0) rows.push([t[i] > 0 ? isoIST(t[i]) : '', v]); });
   if (!rows.length || !rows[rows.length - 1][0]) return { closes: rows.map(function (r) { return r[1]; }), day: pct };
   var last = rows[rows.length - 1], prev = pct == null || pct <= -100 ? null : last[1] / (1 + pct / 100), p = prev && truePrev(st, sym, last[0], prev);
-  return { closes: repairSplits({ dates: rows.map(function (r) { return r[0]; }), prices: rows.map(function (r) { return r[1]; }) }, splitsOf(st, sym)).prices, day: p === prev ? pct : (last[1] / p - 1) * 100 };
+  return { closes: adjustDemergers(repairSplits({ dates: rows.map(function (r) { return r[0]; }), prices: rows.map(function (r) { return r[1]; }) }, splitsOf(st, sym)), demergersOf(sym)).prices, day: p === prev ? pct : (last[1] / p - 1) * 100 };
 }
 // Yahoo's list of splits with NSE's in place of any within ten days, up to today. Yahoo misses
 // some, and gives a split and a bonus on one day as the split alone.
@@ -1830,7 +1858,8 @@ function newTrades(existing, incoming) {
 
 // ---------- MONTHLY SIP ENTRIES ----------
 // One purchase a month at the price on the instalment date, or on the next day that has one
-// (within a week, else the month is reported in `missed`). hist: { dates, prices }.
+// (within a week, else the month is reported in `missed`). hist: { dates, prices }, and tradedPrices where a
+// demerger changed prices: a purchase is at the price paid that day.
 // o: { amount, start, end, whole (whole shares only), stamp (0.005% stamp duty on fund
 // purchases since 1 July 2020, taken off before units are allotted) }.
 function sipEntries(hist, o) {
@@ -1842,7 +1871,7 @@ function sipEntries(hist, o) {
     while (j < hist.dates.length && hist.dates[j] < due) j++;
     if (daysBetween(due, hist.dates[j]) > 7) { missed.push(due); continue; }
     if (hist.dates[j] > o.end) break;
-    var px = hist.prices[j], amt = o.stamp && hist.dates[j] >= '2020-07-01' ? o.amount / 1.00005 : o.amount;
+    var px = (hist.tradedPrices || hist.prices)[j], amt = o.stamp && hist.dates[j] >= '2020-07-01' ? o.amount / 1.00005 : o.amount;
     var qty = o.whole ? Math.floor(amt / px + 1e-9) : Math.round(amt / px * 1000) / 1000;
     if (!(qty > 0)) { small++; continue; }
     rows.push({ date: hist.dates[j], qty: qty, price: px });
@@ -2021,6 +2050,6 @@ if (typeof module !== 'undefined' && module.exports) {
     ASSET_CLASSES: ASSET_CLASSES, classFromName: classFromName, assetClass: assetClass, assetAllocation: assetAllocation,
     makeBackup: makeBackup, readBackup: readBackup,
     cutHistory: cutHistory, pickSaved: pickSaved,
-    splitsOf: splitsOf, repairSplits: repairSplits, demergersOf: demergersOf, adjustDemergers: adjustDemergers, dropHolidays: dropHolidays, truePrev: truePrev, dayChange: dayChange, trueRange: trueRange, sparkEntry: sparkEntry, mergeSplits: mergeSplits, isoIST: isoIST
+    splitsOf: splitsOf, repairSplits: repairSplits, demergersOf: demergersOf, adjustDemergers: adjustDemergers, demergerRange: demergerRange, dropHolidays: dropHolidays, truePrev: truePrev, dayChange: dayChange, trueRange: trueRange, sparkEntry: sparkEntry, mergeSplits: mergeSplits, isoIST: isoIST
   };
 }
