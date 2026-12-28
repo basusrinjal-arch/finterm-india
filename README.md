@@ -66,6 +66,8 @@ RBI policy rates live in one place, `RBI_POLICY` in `data.js`. Update it after e
 
 Yahoo sometimes leaves prices from before a split or bonus issue on the old scale, in blocks, which shows a fall that never happened (Trent on 1 January 2026, for one). `data/stocks.json` lists NSE's splits and bonus issues of the last five years, and `repairSplits`, `dayChange` and `trueRange` in `lib.js` use it to correct histories, the change on the day, and the 52-week range.
 
+Yahoo also leaves Tata Motors (TMPV) unadjusted for its demerger on 14 October 2025, which reads as a 40% fall. `adjustDemergers` restates the earlier prices by that day's opening price over the close before it, as NSE sets that opening price in a special session for the business that is left. Growth vs Nifty 50 keeps the prices as traded, since a holder also received TMCV shares: enter those as a purchase of their own. The stocks covered are in `DEMERGERS` in `lib.js`. `dropHolidays` removes the bars Yahoo gives stocks on days NSE was shut, such as 15 January 2026.
+
 Results dates, FII/DII flows, NSE trading holidays and coming dividends are in `data/market.json`, rebuilt by the same workflow after each trading day. To refresh by hand: `powershell -ExecutionPolicy Bypass -File tools\update-market-data.ps1`, `tools\update-stock-data.ps1` for `data/stocks.json`, and `tools\update-options-data.ps1` for `data/options.json` (expiry dates, lot sizes and closing prices of index options). The one-hour Diwali session is not covered.
 
 Each deploy stamps `style.css`, `lib.js`, `data.js` and `app.js` with the commit (`app.js?v=...`) and writes `version.txt`, so a visitor with an older saved page is moved to the new version when they open it.
