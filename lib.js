@@ -1138,6 +1138,43 @@ function repairSplits(h, splits) {
   });
   return h;
 }
+// Demergers whose history Yahoo leaves unadjusted. NSE finds the first price without the demerged
+// business in a special pre-open session, so the open that day against the close before it says how
+// much of the old price went to the other company. Add a stock only after checking its chart.
+var DEMERGERS = { TMPV: ['2025-10-14'] }; // Tata Motors: the commercial vehicles became TMCV
+function demergersOf(sym) {
+  var k = /\.(NS|BO)$/.test(sym) ? String(sym).slice(0, -3) : '';
+  return Object.prototype.hasOwnProperty.call(DEMERGERS, k) ? DEMERGERS[k] : [];
+}
+// Restates the bars before each demerger, and keeps the closes as they were in tradedPrices: someone
+// who held the stock also got shares of the other company, so their own past value needs those.
+function adjustDemergers(h, dates) {
+  dates.forEach(function (day) {
+    var n = h.dates.indexOf(day), f = n > 0 && h.opens && h.opens[n] / h.prices[n - 1];
+    if (!(f > 0 && f < 0.9)) return; // no such day, or already restated
+    var out = {};
+    Object.keys(h).forEach(function (k) {
+      out[k] = !/^(prices|opens|highs|lows|adjPrices)$/.test(k) || !Array.isArray(h[k]) ? h[k]
+        : h[k].map(function (v, i) { return i >= n || v == null ? v : k === 'prices' ? Math.round(v * f * 100) / 100 : v * f; });
+    });
+    out.tradedPrices = h.tradedPrices || h.prices;
+    h = out;
+  });
+  return h;
+}
+// Yahoo sometimes gives stocks a bar on a day NSE was shut: the last close again, with no volume.
+// market.json lists only the current year's holidays, so days found in older history are kept here.
+var FALSE_DAYS = { '2026-01-15': 'Municipal Corporation Election - Maharashtra' };
+function dropHolidays(h, sym, holidays) {
+  if (!/\.(NS|BO)$/.test(sym)) return h; // Yahoo's index bars can have no volume on real days
+  var keep = h.dates.map(function (d, i) {
+    return !(i > 0 && (FALSE_DAYS[d] || holidays && holidays[d]) && h.volumes && !h.volumes[i] && h.prices[i] === h.prices[i - 1]);
+  });
+  if (keep.indexOf(false) < 0) return h;
+  var out = {};
+  Object.keys(h).forEach(function (k) { out[k] = Array.isArray(h[k]) ? h[k].filter(function (v, i) { return keep[i]; }) : h[k]; });
+  return out;
+}
 // The previous close for a trading day, on that day's scale. NSE's own close decides whether
 // Yahoo's figure still needs dividing.
 function truePrev(st, sym, date, prev) {
@@ -1984,6 +2021,6 @@ if (typeof module !== 'undefined' && module.exports) {
     ASSET_CLASSES: ASSET_CLASSES, classFromName: classFromName, assetClass: assetClass, assetAllocation: assetAllocation,
     makeBackup: makeBackup, readBackup: readBackup,
     cutHistory: cutHistory, pickSaved: pickSaved,
-    splitsOf: splitsOf, repairSplits: repairSplits, truePrev: truePrev, dayChange: dayChange, trueRange: trueRange, sparkEntry: sparkEntry, mergeSplits: mergeSplits, isoIST: isoIST
+    splitsOf: splitsOf, repairSplits: repairSplits, demergersOf: demergersOf, adjustDemergers: adjustDemergers, dropHolidays: dropHolidays, truePrev: truePrev, dayChange: dayChange, trueRange: trueRange, sparkEntry: sparkEntry, mergeSplits: mergeSplits, isoIST: isoIST
   };
 }

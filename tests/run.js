@@ -1086,6 +1086,34 @@
     eq(L.repairSplits(h, [{ date: '2026-03-06', ratio: 10 }]).prices.join(), '34.7,35.4,69.5,70.1,109.6,110.4,120');
     eq(L.repairSplits({ dates: ['2025-01-31', '2025-02-01', '2025-02-03'], prices: [18.83, 97.8, 18.83] }, [{ date: '2025-10-03', ratio: 5 }]).prices.join(), '18.83,19.56,18.83', 'one day');
   });
+  test('adjustDemergers restates Tata Motors before its demerger', function () {
+    var h = { dates: ['2025-10-10', '2025-10-13', '2025-10-14', '2025-10-15'], prices: [678.95, 660.75, 395.45, 390.85], opens: [684.8, null, 400, 403], highs: [690, 680, 421.55, 403], lows: [670, 658, 376.3, 388], adjPrices: [673.364, 655.314, 392.197, 387.634], volumes: [1, 2, 3, 4], adjusted: true, src: 'live' };
+    var r = L.adjustDemergers(h, L.demergersOf('TMPV.NS'));
+    eq(r.prices.join(), '411.02,400,395.45,390.85'); near(r.opens[0], 414.558, 1e-2); eq(r.opens[1], null); eq(r.opens[2], 400); near(r.highs[1], 411.654, 1e-2); near(r.lows[1], 398.335, 1e-2);
+    near(r.adjPrices[2] / r.adjPrices[1], 392.197 / 655.314 / (400 / 660.75), 1e-9); eq(r.volumes, h.volumes); eq(r.dates, h.dates); eq(r.adjusted, true);
+    eq(r.tradedPrices, h.prices, 'what the shares traded at'); eq(h.prices[0], 678.95, 'the original is left alone');
+    eq(L.adjustDemergers(r, L.demergersOf('TMPV.NS')), r, 'only once');
+    eq(L.cutHistory(r, '1mo').tradedPrices.length, 4);
+  });
+  test('adjustDemergers leaves other stocks and ranges alone', function () {
+    eq(L.demergersOf('TMPV.BO').length, 1); ['ITC.NS', 'TMCV.NS', 'TMPV', '^NSEI', 'constructor.NS', undefined].forEach(function (s) { eq(L.demergersOf(s).length, 0, String(s)); });
+    function same(h) { eq(L.adjustDemergers(h, ['2025-10-14']), h); }
+    same({ dates: ['2025-10-14', '2025-10-15'], prices: [395.45, 390.85], opens: [400, 403] });
+    same({ dates: ['2025-10-15', '2025-10-16'], prices: [390.85, 396.8], opens: [403, 395.45] });
+    same({ dates: ['2025-10-13', '2025-10-14'], prices: [660.75, 395.45], opens: [679, null] });
+    same({ dates: ['2025-10-13', '2025-10-14'], prices: [660.75, 395.45] });
+  });
+  test('dropHolidays removes bars on days NSE was shut', function () {
+    var h = { dates: ['2026-01-14', '2026-01-15', '2026-01-16', '2026-01-26'], prices: [421, 421, 418.2, 418.2], volumes: [10, 0, 20, null], opens: [426, 421, 424, 418.2], src: 'live' };
+    var r = L.dropHolidays(h, 'KOTAKBANK.NS', null);
+    eq(r.dates.join(), '2026-01-14,2026-01-16,2026-01-26'); eq(r.prices.join(), '421,418.2,418.2'); eq(r.opens.join(), '426,424,418.2'); eq(r.src, 'live'); eq(h.dates.length, 4, 'the original is left alone');
+    eq(L.dropHolidays(h, 'KOTAKBANK.BO', { '2026-01-26': 'Republic Day' }).dates.join(), '2026-01-14,2026-01-16');
+    eq(L.dropHolidays(h, '^NSEI', null), h, 'an index'); eq(L.dropHolidays(h, 'AAPL', null), h, 'not an Indian stock');
+  });
+  test('dropHolidays keeps real sessions', function () {
+    function same(vol, price, day) { var h = { dates: ['2026-11-06', day || '2026-11-08'], prices: [100, price], volumes: [5, vol] }; eq(L.dropHolidays(h, 'TCS.NS', { '2026-11-08': 'Diwali Laxmi Pujan' }), h); }
+    same(7, 100); same(0, 101); same(0, 100, '2026-11-09');
+  });
   test('the change on the day of a bonus is measured from the restated close', function () {
     var meta = { regularMarketTime: at('2026-12-24'), regularMarketChangePercent: -66.93, regularMarketChange: -780 };
     var d = L.dayChange(SP, 'SBCL.NS', 385.4, meta); near(d.chgPct, -0.79, 0.02); near(d.chg, -3.07, 0.06);

@@ -192,7 +192,8 @@ function fetchQuote(symbol, callback) {
     });
 }
 
-// Daily bars from Yahoo's chart endpoint, corrected for splits. Throws if there are none.
+// Daily bars from Yahoo's chart endpoint, corrected for splits, demergers and bars on NSE holidays.
+// Throws if there are none.
 function parseChartHistory(d, symbol) {
   if (!d || !d.chart || !d.chart.result || !d.chart.result.length) throw new Error('no data');
   var res = d.chart.result[0], ts = res.timestamp || [], qd = res.indicators.quote[0] || {};
@@ -213,7 +214,8 @@ function parseChartHistory(d, symbol) {
     }
   }
   if (!prices.length) throw new Error('empty series');
-  return repairSplits({ prices: prices, dates: dates, volumes: volumes, opens: opens, highs: highs, lows: lows, adjPrices: adj, adjusted: !!rawAdj, src: 'live' }, splitsOf(nseStocks, symbol));
+  var h = dropHolidays({ prices: prices, dates: dates, volumes: volumes, opens: opens, highs: highs, lows: lows, adjPrices: adj, adjusted: !!rawAdj, src: 'live' }, symbol, nseHol);
+  return adjustDemergers(repairSplits(h, splitsOf(nseStocks, symbol)), demergersOf(symbol));
 }
 
 function fetchHistory(symbol, rangeKey, callback) {
@@ -3106,7 +3108,7 @@ function doGrowth() {
     var it = items[i];
     load.textContent = 'Loading prices: ' + dispName(it, 30) + ' (' + (i + 1) + ' of ' + items.length + ')...';
     fetchAssetHistory(it, range, function (h, e) {
-      if (!e && h && h.prices && h.prices.length >= 2 && h.src === 'live') hists[it.key] = { dates: h.dates, prices: h.prices };
+      if (!e && h && h.prices && h.prices.length >= 2 && h.src === 'live') hists[it.key] = { dates: h.dates, prices: h.tradedPrices || h.prices }; // shares from a demerger are trades of their own
       else why[it.key] = e && /NSE close/.test(e.message) ? 'only an NSE close, no price history' : h && h.src !== 'live' ? 'live prices unavailable' : 'no price history';
       i++; next();
     });
