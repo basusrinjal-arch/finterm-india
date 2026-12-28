@@ -156,13 +156,15 @@ function fetchQuote(symbol, callback) {
       var res = cd.chart.result[0], meta = res.meta;
       var price = meta.regularMarketPrice || meta.previousClose || meta.chartPreviousClose || 0;
       var dc = dayChange(nseStocks, symbol, price, meta, res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close);
-      var yr = trueRange(nseStocks, symbol, price, isoIST(meta.regularMarketTime || Date.now() / 1000), meta.fiftyTwoWeekHigh, meta.fiftyTwoWeekLow);
+      var hist = null;
+      try { hist = parseChartHistory(cd, symbol); } catch (e) { /* a price without a history */ }
+      var yr = demergerRange(hist, symbol, price) || trueRange(nseStocks, symbol, price, isoIST(meta.regularMarketTime || Date.now() / 1000), meta.fiftyTwoWeekHigh, meta.fiftyTwoWeekLow);
       var quote = {
         sym: symbol, name: meta.longName || meta.shortName || symbol, price: price, chg: dc.chg, chgPct: dc.chgPct,
         mcap: meta.marketCap, volume: meta.regularMarketVolume,
         lo52: yr.lo, hi52: yr.hi, src: 'live'
       };
-      try { keepChart(symbol, '1y', parseChartHistory(cd, symbol)); } catch (e) { /* a price without a history */ }
+      if (hist) keepChart(symbol, '1y', hist);
       // Fundamentals are a best-effort enrichment on top of the live price. Yahoo's
       // quoteSummary endpoint now demands an auth "crumb" it won't issue cross-origin
       // (it returns HTTP 200 with an Unauthorized/Invalid-Crumb body, not a fetch
