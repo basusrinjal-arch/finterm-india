@@ -14,7 +14,7 @@
   function fail(msg) { throw new Error(msg); }
   function ok(c, msg) { if (!c) fail(msg || 'expected truthy'); }
   function eq(a, b, msg) { if (a !== b) fail((msg || 'not equal') + ': got ' + JSON.stringify(a) + ', expected ' + JSON.stringify(b)); }
-  function near(a, b, tol, msg) { if (!(Math.abs(a - b) <= tol)) fail((msg || 'not near') + ': got ' + a + ', expected ' + b + ' +/- ' + tol); }
+  function near(a, b, tol, msg) { if (tol == null) tol = 1e-9; if (!(Math.abs(a - b) <= tol)) fail((msg || 'not near') + ': got ' + a + ', expected ' + b + ' +/- ' + tol); }
   function throws(fn, msg) { var t = false; try { fn(); } catch (e) { t = true; } if (!t) fail(msg || "expected an error"); }
 
   // ---------- safety ----------
@@ -1024,6 +1024,12 @@
     }
   });
 
+  if (isNode) test('every Indian index and share on the heatmap has an NSE close to fall back to', function () {
+    var st = require('../data/stocks.json'), H = require('../data.js').HEATMAP_DATA;
+    H.sector.concat(H.indices).forEach(function (d) { var q = L.closeQuote(st, L.heatmapYahooSymbol(d.s)); ok(q && isFinite(q.chgPct) && q.asOf, d.s); });
+    eq(L.closeQuote(st, L.heatmapYahooSymbol('SPX')), null);
+  });
+
   // ---------- search and links ----------
   test('searchStocks finds companies by symbol, name, initials and near misses', function () {
     var dir = [{ sym: '^NSEI', name: 'NIFTY 50' }, { sym: 'SBIN.NS', name: 'State Bank of India' }, { sym: 'NIFTYBEES.NS', name: 'Nippon Nifty 50 ETF' }];
@@ -1229,6 +1235,80 @@
     eq(L.installWay('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36', 10), '');
     eq(L.installWay(undefined, 0), '');
   });
+  // ---------- figures from company results, tips and selling ----------
+  test('results give ROE, debt to equity and three-year growth, and nothing where they can not', function () {
+    var R = { results: { A: ['2026-03-31', 'C', 'company', 200, 30, 150, 75, 20, 100, 15, 1], B: ['2026-03-31', 'S', 'bank', 90, -5, -20, null, null, 80, -2, 2] } };
+    var a = L.resultsOf(R, 'A.NS'), b = L.resultsOf(R, 'B.NS');
+    near(a.roe, 0.2); near(a.debtEq, 0.5); near(a.profitGrowth, Math.pow(2, 1 / 3) - 1); eq(a.group, true);
+    eq(b.roe, null); eq(b.debtEq, null); eq(b.profitGrowth, null); eq(L.resultsOf(R, 'A.BO'), null); eq(L.resultsOf(R, 'toString.NS'), null); eq(L.resultsOf(null, 'A.NS'), null);
+  });
+  test('growthNeeded: growing at the answer really gives the return asked for', function () {
+    near(L.growthNeeded(20, 0, 0.12, 20, 10), 0.12); near(L.growthNeeded(20, 0.02, 0.12, 20, 10), 0.1);
+    var g = L.growthNeeded(60, 0, 0.12, 20, 10), end = Math.pow(1 + g, 10) * 20; // earnings of 1 now, price 60
+    near(Math.pow(end / 60, 1 / 10) - 1, 0.12); ok(g > 0.24);
+    eq(L.growthNeeded(null, 0, 0.12, 20, 10), null); eq(L.growthNeeded(-5, 0, 0.12, 20, 10), null); eq(L.growthNeeded(20, 0, 0.12, 20, 0), null);
+  });
+  test('checks: flags, days to sell and warning signs', function () {
+    var ck = { days: 20, date: '2026-12-29', checks: { BIG: ['EQ', 0, 100000, 51, 20, 0, 0, ''], BAD: ['BZ', 2, 0.5, null, 20, 4, 12, 'g2 i h'] } };
+    var big = L.checksOf(ck, 'BIG.NS'), bad = L.checksOf(ck, 'BAD.NS');
+    eq(big.value, 1e10); eq(bad.flags.g, 2); eq(bad.flags.i, 1); eq(L.checksOf(ck, 'NONE.NS'), null); eq(L.checksOf(null, 'BIG.NS'), null);
+    eq(L.exitPlan(1e5, big).days, 1); eq(L.exitPlan(1e5, big).level, 'good');
+    eq(L.exitPlan(1e5, bad).days, 20); eq(L.exitPlan(1e5, bad).level, 'mid'); eq(L.exitPlan(1e6, bad).level, 'bad'); eq(L.exitPlan(1e5, { value: 0, low: 0 }).days, null);
+    eq(L.exitPlan(5e4 * 0.1 * 3, bad).days, 3, 'no rounding up from floating point');
+    var t = L.tipChecks({ ck: bad, res: { end: '2026-03-31', profit: -5, own: 10, debtEq: 3 }, mcapCr: 40, pe: null, prices: [] }), names = t.map(function (x) { return x.t; });
+    ['On an NSE watch list', 'Marked for insolvency', 'In the Z group', 'Stuck at the upper limit', 'Closed at the lower limit', 'It lost money', 'High debt', 'A small company', 'Hardly traded'].forEach(function (n) { ok(names.indexOf(n) >= 0, n); });
+    ok(t[0].bad === 2 && t[t.length - 1].bad <= t[0].bad); ok(names.indexOf('Trades freely') < 0 && names.indexOf('Not on NSE\'s watch lists') < 0);
+    eq(L.tipChecks({ ck: big, res: { end: '2026-03-31', profit: 500 }, mcapCr: 1e5, pe: 20 }).filter(function (x) { return x.bad; }).length, 0);
+    var up = []; for (var i = 0; i < 80; i++) up.push(i < 20 ? 100 : 100 + (i - 19) * 2);
+    ok(L.tipChecks({ prices: up }).some(function (x) { return x.t === 'The price has already run up'; }));
+  });
+  test('ETFs keep their last close with its date, and what their holdings were worth', function () {
+    var p = L.prepareListed([['NIFTYBEES.NS', 'Nippon Nifty', 'Equity ETF', 50, 285.99, '2026-12-30', 287.34, 288.46, '2026-12-29', 287.34], ['OLD.NS', 'Old', 'Equity ETF', 1]]), it = p[0], q = L.listedQuote(it);
+    eq(q.price, 285.99); eq(q.asOf, '2026-12-30'); eq(q.src, 'close'); near(q.chg, -1.35, 1e-6); near(it.nav.gap, 287.34 / 288.46 - 1, 1e-9);
+    eq(L.listedQuote(p[1]), null); eq(L.listedQuote(null), null);
+  });
+  // ---------- what did I really earn ----------
+  test('reallyEarned: costs, tax and inflation each take their part', function () {
+    var rules = { from: 2025, to: 2026, equityShort: 20, long: 12.5, equityExempt: 125000 }, cpi = { last: '2026-12', index: { '2024-12': 100, '2026-12': 110 } };
+    var tx = [{ id: 1, typ: 'stock', sym: 'A.NS', side: 'buy', qty: 1000, price: 1000, date: '2024-12-30' }];
+    var o = { txns: tx, holdings: [{ key: 'A.NS', typ: 'stock', qty: 1000, price: 1500 }], pays: [], cost: function (t, s, a) { return a * 0.001; }, bucket: function () { return 'longEq'; }, rules: rules, slab: 0.3, cpi: cpi, today: '2026-12-30' };
+    var r = L.reallyEarned(o);
+    near(r.steps[0].gain, 500000); near(r.costs, 2500); near(r.tax, (500000 - 125000) * 0.125 * 1.04, 1e-6);
+    near(r.steps[2].gain, 500000 - 2500 - 48750, 1e-6); near(r.steps[0].rate, Math.sqrt(1.5) - 1, 1e-3);
+    near(r.inflation, Math.sqrt(1.1) - 1, 1e-3); near(1 + r.steps[3].rate, (1 + r.steps[2].rate) / (1 + r.inflation), 1e-3);
+    o.pays = [{ date: '2026-06-01', amt: 1000 }]; near(L.reallyEarned(o).tax - r.tax, 312, 1e-6);
+    o.cpi = null; eq(L.reallyEarned(o).steps[3], null);
+    o.txns = [Object.assign({}, tx[0], { date: null })]; eq(L.reallyEarned(o).reason, 'undated');
+    eq(L.cpiAt(cpi, '2027-03-01'), 110); eq(L.cpiAt(cpi, '2001-01-01'), null);
+  });
+  test('tradeCost: a share sale of Rs 1 lakh, and a fund', function () {
+    var C = { stt: 0.001, exchange: 0.0000317, gst: 0.18, stamp: 0.00015, demat: 15.34, fundStamp: 0.00005, fundStt: 0.00001 };
+    near(L.tradeCost(C, 'stock', 'sell', 1e5, 0), 100 + 3.17 * 1.18 + 15.34, 1e-6); near(L.tradeCost(C, 'stock', 'buy', 1e5, 0.005), 100 + (500 + 3.17) * 1.18 + 15, 1e-6);
+    near(L.tradeCost(C, 'mf', 'buy', 1e5, 0.005), 5, 1e-6); near(L.tradeCost(C, 'etf', 'sell', 0, 0), 0);
+  });
+  // ---------- Supertrend, VWAP and drawn lines ----------
+  test('supertrend follows a rise from below, turns on a crash and stays above the fall', function () {
+    var h = { prices: [], highs: [], lows: [] };
+    for (var i = 0; i < 60; i++) { var c = i < 35 ? 100 + i : 134 - (i - 34) * 5; h.prices.push(c); h.highs.push(c + 1); h.lows.push(c - 1); }
+    var s = L.supertrend(h, 10, 3);
+    eq(s.up[5], null); ok(s.up[30] < h.prices[30] && s.down[30] == null); ok(s.down[45] > h.prices[45] && s.up[45] == null);
+    for (var k = 12; k < 34; k++) ok(s.up[k] >= s.up[k - 1], 'never moves away while rising');
+    for (k = 0; k < 60; k++) ok(s.up[k] == null || s.down[k] == null);
+  });
+  test('vwapFrom weights by volume', function () {
+    var v = L.vwapFrom({ prices: [100, 200], highs: [100, 200], lows: [100, 200], volumes: [300, 100] });
+    eq(v[0], 100); eq(v[1], 125); eq(L.vwapFrom({ prices: [1, 2], highs: [1, 2], lows: [1, 2], volumes: [] })[1], null);
+  });
+  test('drawn lines: values on the chart, clean-up and backup', function () {
+    var D = ['2026-01-01', '2026-01-02', '2026-01-05', '2026-01-06', '2026-01-07'];
+    eq(L.drawnValues({ a: D[1], p: 10, b: D[3], q: 20 }, D).join(), ',10,15,20,25'); eq(L.drawnValues({ a: D[2], p: 7 }, D).join(), '7,7,7,7,7');
+    eq(L.drawnValues({ a: '2025-01-01', p: 5, b: '2025-02-01', q: 6 }, D).filter(function (x) { return x != null; }).length, 0);
+    var s = L.sanitizeDrawn({ 'TCS.NS': [{ a: D[0], p: 5, on: D[4] }, { a: D[3], p: 5, b: D[0], q: 6 }, { a: 'x', p: 5 }], 'bad sym<': [{ a: D[0], p: 5 }] });
+    eq(JSON.stringify(s), '{"TCS.NS":[{"a":"2026-01-01","p":5,"on":"2026-01-07"}]}'); eq(JSON.stringify(L.sanitizeDrawn([1])), '{}');
+    var b = L.makeBackup({ txns: [], alerts: [], lists: { active: 0, lists: [{ name: 'A', syms: ['TCS.NS'] }] }, targets: {}, drawn: s }, '2026-12-30T00:00:00Z');
+    eq(JSON.stringify(L.readBackup(JSON.parse(JSON.stringify(b))).drawn), JSON.stringify(s));
+  });
+
   if (isNode) test('the app files that manifest.json and sw.js name are all there', function () {
     var fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..');
     function read(f) { return fs.readFileSync(path.join(dir, f), 'utf8'); }

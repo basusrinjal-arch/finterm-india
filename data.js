@@ -140,6 +140,13 @@ var FUND_BENCHMARKS = [
 // other years show their gains without a tax estimate. Check them after every Budget.
 var TAX_RULES = { checked: '2026-12-24', from: 2025, to: 2026, equityShort: 20, long: 12.5, equityExempt: 125000 };
 
+// What buying and selling to keep costs, as shares of the amount, for "What did I really earn?".
+// Shares, ETFs and bonds from zerodha.com/charges (NSE, equity delivery): stt on both sides of a
+// share trade, exchange and SEBI fees, GST on those and on brokerage, stamp duty on buying, and
+// demat: rupees for each sale. Fund units: stamp duty on buying (fundStamp) and STT on selling equity
+// units (fundStt, also for ETFs).
+var TRADE_COSTS = { checked: '2026-12-30', stt: 0.001, exchange: 0.0000317, gst: 0.18, stamp: 0.00015, demat: 15.34, fundStamp: 0.00005, fundStt: 0.00001 };
+
 var MACRO_CHECKED = '2026-12-24';
 var MACRO_DATA = [
   { l: 'RBI repo rate', v: RBI_POLICY.repo.toFixed(2) + '%', s: RBI_POLICY.change, c: 'dn' },

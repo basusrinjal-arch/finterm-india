@@ -154,7 +154,17 @@
             <div class="ic"><div class="ict">Fundamentals</div><div id="a-fund"></div></div>
           </div>
         </div>
-        <div class="ic" id="a-fscore" style="display:none;margin-bottom:10px"></div>
+        <div class="ic" id="a-fscore" style="display:none;margin-bottom:14px"></div>
+        <div class="ig">
+          <section class="ic" id="a-tip" style="display:none" aria-labelledby="a-tip-t"><h2 class="ict" id="a-tip-t">Check a tip</h2>
+            <div class="ks" id="a-tip-h"></div><ul class="tips" id="a-tip-l"></ul><div class="note" id="a-tip-n"></div></section>
+          <section class="ic" id="a-exit" style="display:none" aria-labelledby="a-exit-t"><h2 class="ict" id="a-exit-t">Can I get out?</h2>
+            <label class="fl">Shares to sell<input id="a-exit-q" type="number" min="0" step="any" inputmode="decimal"></label>
+            <div class="kv" id="a-exit-d" style="margin:10px 0 4px" aria-live="polite">--</div><div id="a-exit-r"></div><div class="note" id="a-exit-n"></div></section>
+        </div>
+        <section class="ic" id="a-imp" style="display:none;margin-bottom:14px" aria-labelledby="a-imp-t"><h2 class="ict" id="a-imp-t">What is the price assuming?</h2>
+          <div class="r" style="margin:4px 0 10px"><label class="fl">Return you want, % a year<input id="a-imp-r" type="number" value="12" min="0" max="60" step="0.5" inputmode="decimal"></label><label class="fl">For how many years<input id="a-imp-y" type="number" value="10" min="1" max="40" step="1" inputmode="numeric"></label><label class="fl">P/E at the end<input id="a-imp-pe" type="number" value="20" min="1" step="1" inputmode="decimal"></label></div>
+          <div id="a-imp-o" aria-live="polite"></div></section>
       </div>
     </div>
 
@@ -174,6 +184,8 @@
         <button class="chip" id="ic-vol" data-ind="vol">Volume</button>
         <button class="chip" id="ic-ema" data-ind="ema">EMA 12/26</button>
         <button class="chip" id="ic-atr" data-ind="atr">ATR</button>
+        <button class="chip" id="ic-st" data-ind="st" title="A line that trails the price: below it while the trend is up, above it while down. 10 days, 3 times the average range.">Supertrend</button>
+        <button class="chip" id="ic-vwap" data-ind="vwap" title="The average price paid since the first day shown, weighted by shares traded">VWAP</button>
       </div>
       <div class="load" id="t-load" style="display:none">Loading indicator data...</div>
       <div class="err" id="t-err" style="display:none"></div>
@@ -181,6 +193,9 @@
         <div id="t-box" class="cbox">
         <div class="cw" style="height:clamp(290px,46vh,440px);margin-bottom:4px"><canvas id="t-c" role="img" aria-label="Price chart with overlays">Price chart</canvas></div>
         <div class="ks" id="t-note" style="color:var(--mut);margin-bottom:8px"></div>
+        <div class="draw"><button type="button" class="chip" id="t-draw-line" aria-pressed="false">Draw a trend line</button><button type="button" class="chip" id="t-draw-level" aria-pressed="false">Draw a level</button>
+          <form id="t-draw-form" style="display:none"><input id="t-draw-px" type="number" min="0" step="any" inputmode="decimal" placeholder="Price" aria-label="Price of the level"><button class="btn">Add</button></form>
+          <span class="ks" id="t-draw-hint" role="status"></span><ul id="t-lines"></ul></div>
         <div class="cw" id="t-sw" style="height:120px;display:none"><canvas id="t-sub" role="img" aria-label="Sub indicator">Sub indicator</canvas></div>
         </div>
         <div class="ig">
@@ -474,7 +489,9 @@
         <button class="btn" id="p-growth-btn" title="Your portfolio's value since your first purchase, next to the same money in the Nifty 50"><i class="ti ti-chart-line" aria-hidden="true"></i> Growth vs Nifty 50</button>
         <button class="btn" id="p-risk-btn"><i class="ti ti-chart-dots" aria-hidden="true"></i> Risk &amp; allocation</button>
         <button class="btn" id="p-stress-btn" title="What today's holdings would have lost in past Indian sell-offs"><i class="ti ti-trending-down" aria-hidden="true"></i> Stress test</button>
+        <button class="btn" id="p-exit-btn" title="How many days it could take to sell each holding"><i class="ti ti-door-exit" aria-hidden="true"></i> Can I get out?</button>
         <button class="btn" id="p-tax-btn" title="Realised gains by financial year, and what is short or long term today"><i class="ti ti-receipt-tax" aria-hidden="true"></i> Tax view</button>
+        <button class="btn" id="p-net-btn" title="Your return after trading costs, tax and inflation"><i class="ti ti-wallet" aria-hidden="true"></i> What did I really earn?</button>
         <button class="btn" id="p-inc-btn" title="Dividends and bond interest from your holdings, by financial year"><i class="ti ti-coins" aria-hidden="true"></i> Income</button>
         <button class="btn" id="p-fvi-btn" title="Each fund you hold against an index fund of the same kind"><i class="ti ti-scale" aria-hidden="true"></i> Funds vs index</button>
         <button class="btn" id="p-bond-btn" title="Yield to maturity and interest-rate risk of G-Secs, state loans and T-bills"><i class="ti ti-building-bank" aria-hidden="true"></i> Bond yields</button>
@@ -483,6 +500,9 @@
         <button class="btn" id="p-restore-btn" title="Load a backup file, replacing what is saved in this browser"><i class="ti ti-database-import" aria-hidden="true"></i> Restore</button>
         <input type="file" id="p-restore-file" accept=".json,application/json" style="display:none" aria-label="Backup file"/>
       </div>
+      <div class="err" id="p-exit-err" style="display:none"></div>
+      <div id="p-exit" style="display:none"><div class="ic" style="margin-bottom:14px"><h2 class="ict">Can I get out?</h2><div class="ks" id="p-exit-sum"></div>
+        <div class="tbl-wrap" style="margin-top:8px"><table class="tbl"><thead><tr><th>Holding</th><th>Time to sell</th><th>Value</th><th>Why</th></tr></thead><tbody id="p-exit-body"></tbody></table></div><div class="note" id="p-exit-note"></div></div></div>
       <div class="err" id="p-tax-err" style="display:none"></div>
       <div id="p-tax" style="display:none">
         <div class="ic"><div class="ict">Capital gains</div>
@@ -519,6 +539,11 @@
         </div>
         <div class="note" id="p-bond-note"></div>
       </div>
+      <div class="load" id="p-net-load" style="display:none"></div>
+      <div class="err" id="p-net-err" style="display:none"></div>
+      <div id="p-net" style="display:none"><div class="ic" style="margin-bottom:14px"><h2 class="ict">What did I really earn?</h2>
+        <div class="r" style="margin:4px 0 10px"><label class="fl" style="max-width:220px">Your income tax slab<select id="p-net-slab"><option value="0">0%</option><option value="5">5%</option><option value="10">10%</option><option value="15">15%</option><option value="20">20%</option><option value="25">25%</option><option value="30" selected>30%</option></select></label><label class="fl" style="max-width:220px">Brokerage, % of each trade<input id="p-net-brk" type="number" value="0" min="0" max="5" step="0.05" inputmode="decimal"></label></div>
+        <div id="p-net-body" aria-live="polite"></div><div class="ks" id="p-net-sum" style="margin-top:10px;font-weight:600"></div><div class="note" id="p-net-note"></div></div></div>
       <div class="load" id="p-inc-load" style="display:none"></div>
       <div class="err" id="p-inc-err" style="display:none"></div>
       <div id="p-inc" style="display:none">
@@ -574,7 +599,7 @@
         <div class="ic"><div class="ict">Each holding</div><div class="tbl-wrap" id="p-st-each"></div></div>
         <div class="note" id="p-stress-note"></div>
       </div>
-      <div class="note">Enter each buy and sale with its date; holdings, average cost and realised P&amp;L follow from them, first in first out. Include brokerage in the price if you want it counted. XIRR is your annual return allowing for when money went in and came out, with today's value as the last cash flow. Mutual funds are valued at AMFI's latest NAV (via mfapi.in). Everything is saved in this browser only (localStorage); nothing is sent to a server, and clearing site data deletes it, so use Back up to keep a copy in a file. SIM marks a price that came from simulated data because the live quote failed.</div>
+      <div class="note">Enter each buy and sale with its date; holdings, average cost and realised P&amp;L follow from them, first in first out. Include brokerage in the price if you want it counted. XIRR is your annual return allowing for when money went in and came out, with today's value as the last cash flow. Mutual funds are valued at AMFI's latest NAV (via mfapi.in). Everything is saved in this browser only (localStorage); nothing is sent to a server, and clearing site data deletes it, so use Back up to keep a copy in a file. With no live price, the last NSE close is used, with its date. SIM marks a made-up price, and only appears with live mode off.</div>
       <button class="xbtn" style="margin-top:9px" id="p-ai-btn">Ask AI to analyze my portfolio</button>
       <div class="ai-box" id="p-ai" style="display:none"></div>
     </div>

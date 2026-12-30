@@ -523,6 +523,12 @@ function prepareListed(list) {
     var close = +r[4], item = { code: sym, name: name, cat: cat, words: words, pairs: pairs, rank: +r[3] || 0, growth: false, direct: false };
     if (close > 0 && isISODate(r[5])) { item.close = close; item.date = r[5]; }
     if (isISODate(r[6])) item.maturity = r[6];
+    // ETFs have live prices, so their close is kept apart: it is only for when those don't load.
+    // nav is the fund's own value of one unit, on its date, with the price at that day's close.
+    if (!isISODate(r[6]) && +r[6] > 0 && item.close) {
+      item.last = { close: item.close, date: item.date, prev: +r[6] }; delete item.close; delete item.date;
+      if (+r[7] > 0 && isISODate(r[8]) && +r[9] > 0) item.nav = { nav: +r[7], date: r[8], close: +r[9], gap: +r[9] / +r[7] - 1 };
+    }
     return item;
   });
 }
@@ -799,7 +805,7 @@ function betaAgainst(asset, bench, days) {
 var BACKUP_APP = 'finterm-india';
 function makeBackup(data, nowIso) {
   var lists = sanitizeLists(data.lists), active = lists.lists[lists.active]; // watchlist: for older versions of the site
-  return { app: BACKUP_APP, version: 1, exportedAt: nowIso, transactions: data.txns || [], alerts: data.alerts || [], watchlist: active.syms, watchlists: lists, targets: data.targets || {} };
+  return { app: BACKUP_APP, version: 1, exportedAt: nowIso, transactions: data.txns || [], alerts: data.alerts || [], watchlist: active.syms, watchlists: lists, targets: data.targets || {}, drawn: data.drawn || {} };
 }
 // Validates a parsed backup file. Throws an Error with a readable message if it can't be used.
 function readBackup(obj) {
@@ -812,7 +818,7 @@ function readBackup(obj) {
   function total(ls) { return ls.reduce(function (n, l) { return n + len(l && l.syms); }, 0); }
   var bad = buildHoldings(txns).errors;
   if (bad.length) throw new Error('The backup can\'t be used: for ' + bad[0].sym + ', ' + bad[0].msg + '.');
-  return { txns: txns, alerts: alerts, lists: lists, targets: sanitizeTargets(obj.targets),
+  return { txns: txns, alerts: alerts, lists: lists, targets: sanitizeTargets(obj.targets), drawn: sanitizeDrawn(obj.drawn),
     dropped: len(obj.transactions) - txns.length + len(obj.alerts) - alerts.length + (many ? total(obj.watchlists.lists) : len(obj.watchlist)) - total(lists.lists) };
 }
 
@@ -1010,7 +1016,7 @@ function nseFigures(st, sym) {
   if (!st) return null;
   function own(o, k) { return o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null; }
   var ix = own(st.index, sym);
-  if (ix) return { pe: ix[0], eps: null, divYield: ix[1], mcapCr: null, date: st.date };
+  if (ix) return { pe: ix[0], eps: null, divYield: ix[1], mcapCr: null, date: ix[6] || st.date }; // SENSEX, from BSE, has its own date
   var r = /\.NS$/.test(sym) ? own(st.stocks, sym.slice(0, -3)) : null;
   if (!r) return null;
   return { pe: r[3], eps: r[3] > 0 ? Math.round(r[0] / r[3] * 100) / 100 : null, divYield: r[4], mcapCr: r[2], date: st.date };
@@ -1085,13 +1091,106 @@ function readLink(hash) {
   return { tab: tab, sym: /[.^=]/.test(sym) ? sym : sym + '.NS' };
 }
 
+// The last NSE close of an ETF or bond in data/exchange.json as a quote, or null.
+function listedQuote(item) {
+  var c = item && (item.last || (item.close ? { close: item.close, date: item.date } : null));
+  if (!c) return null;
+  var chg = c.prev > 0 ? c.close - c.prev : null;
+  return { sym: item.code, name: item.name, price: c.close, chg: chg, chgPct: chg == null ? null : chg / c.prev * 100, src: 'close', asOf: c.date };
+}
+
+// ---------- ANNUAL RESULTS (data/results.json) ----------
+// A company's last full year as it filed it with NSE, Rs crore, or null. kind is company, bank,
+// lender (NBFC) or insurer: only a plain company has debt and an operating margin here, as
+// borrowing is what the others trade in. roe and debtEq are of the money shareholders have in it
+// at the year end; growth is a year, over the three years before.
+function resultsOf(rs, sym) {
+  var r = rs && rs.results && /\.NS$/.test(sym) && Object.prototype.hasOwnProperty.call(rs.results, sym.slice(0, -3)) ? rs.results[sym.slice(0, -3)] : null;
+  if (!r) return null;
+  function growth(now, then) { return now > 0 && then > 0 ? Math.pow(now / then, 1 / 3) - 1 : null; }
+  return { end: r[0], group: r[1] === 'C', kind: r[2], sales: r[3], profit: r[4], own: r[5], debt: r[6], margin: r[7], sales0: r[8], profit0: r[9],
+    roe: r[5] > 0 ? r[4] / r[5] : null, debtEq: r[6] != null && r[5] > 0 ? r[6] / r[5] : null, salesGrowth: growth(r[3], r[8]), profitGrowth: growth(r[4], r[9]) };
+}
+// A P/E this low is almost always a one-off gain, or a business that has since left the company.
+function oddProfit(pe) { return pe > 0 && pe < 4; }
+// How fast yearly earnings per share must grow for a buyer at today's P/E to earn `want` a year for
+// `years`, if the P/E is `exitPe` by then and the dividend yield stays the same. Rates as fractions.
+function growthNeeded(pe, yld, want, exitPe, years) {
+  if (!(pe > 0) || !(exitPe > 0) || !(years > 0)) return null;
+  return (1 + want - (yld || 0)) * Math.pow(pe / exitPe, 1 / years) - 1;
+}
+
+// ---------- CHECK A TIP, CAN I GET OUT? (data/checks.json) ----------
+// NSE's warnings about a share or ETF and how much of it trades, or null. value: rupees traded on a
+// typical day (median). flags: { g: 2 } = GSM stage 2; see the note in the file.
+function checksOf(ck, sym) {
+  var r = ck && ck.checks && /\.NS$/.test(sym) && Object.prototype.hasOwnProperty.call(ck.checks, sym.slice(0, -3)) ? ck.checks[sym.slice(0, -3)] : null;
+  if (!r) return null;
+  var flags = {};
+  String(r[7] || '').split(' ').forEach(function (f) { if (f) flags[f.charAt(0)] = f.length > 1 ? +f.slice(1) : 1; });
+  return { series: r[0], band: r[1], value: r[2] * 1e5, deliv: r[3], traded: r[4], low: r[5], high: r[6], flags: flags, days: ck.days, date: ck.date };
+}
+// Days to sell `amount` rupees without being more than `share` of a typical day's trading. days is
+// null when it hardly trades at all.
+function exitPlan(amount, ck, share) {
+  var perDay = ck.value * (share || 0.1), days = perDay > 0 ? Math.ceil(amount / perDay - 1e-9) : null;
+  return { perDay: perDay, days: days, ofDay: ck.value > 0 ? amount / ck.value : null,
+    level: days == null || days > 60 ? 'bad' : days > 5 || ck.low > 0 ? 'mid' : 'good' };
+}
+// Warning signs to look at before acting on a tip. x: { ck, res, pe, mcapCr, prices } (any can be
+// missing). Returns [{ bad, t, d }]: bad 2 = serious, 1 = worth a look, 0 = looked at and fine.
+function tipChecks(x) {
+  var out = [], c = x.ck, r = x.res, f = c ? c.flags : {}, on = [];
+  function add(bad, t, d) { out.push({ bad: bad, t: t, d: d }); }
+  function cr(v) { v = Math.round(v * 100) / 100; return 'Rs ' + (Math.abs(v) >= 100 ? Math.round(v) : v).toLocaleString('en-IN') + ' crore'; }
+  if (c) {
+    if (f.g != null) on.push('GSM' + (f.g ? ' stage ' + f.g : ''));
+    if (f.l != null) on.push('long-term ASM stage ' + f.l);
+    if (f.s != null) on.push('short-term ASM stage ' + f.s);
+    if (f.e != null) on.push('ESM stage ' + f.e);
+    if (on.length) add(2, 'On an NSE watch list', on.join(', ') + '. NSE puts shares here after unusual moves in price or trading, or weak finances, and limits how they trade. It says this is not a finding against the company.');
+    if (f.i != null) add(2, 'Marked for insolvency', 'NSE marks this company as being in the insolvency process. Shareholders are paid last, and often get nothing.');
+    if (f.d != null) add(2, 'Default on debt', 'NSE marks this company for a default on what it owes.');
+    if (f.c != null) add(2, 'Lenders are working out its debt', 'NSE marks an agreement between its creditors, which usually means it is struggling to repay.');
+    if (f.m != null) add(2, 'Tips are going around', 'NSE has marked this share for unsolicited messages or social media posts pushing it. People who send these often sell to those who buy.');
+    if (c.series === 'BZ' || c.series === 'SZ') add(2, 'In the Z group', 'The company has not met some of NSE\'s listing rules.');
+    if (f.p != null) add(1, 'Owners have pledged shares', 'A large part of the owners\' shares are pledged or tied up for loans. If the price falls, lenders can sell them, which pushes it down further.');
+    if (f.f != null) add(1, 'Listing fee not paid', 'NSE says the company has not paid its yearly listing fee.');
+    if (f.h != null) add(1, 'Very few people trade it', 'Fewer than 100 different investors traded it in the last 30 days.');
+    if (f.o != null) add(1, 'Leaving futures and options', 'NSE is removing its futures and options contracts.');
+    if (c.high >= 3) add(2, 'Stuck at the upper limit', 'It closed at its highest allowed price on ' + c.high + ' of the last ' + c.traded + ' days it traded. Prices pushed up like this can fall the same way, with no buyers.');
+    if (c.low >= 1) add(c.low >= 3 ? 2 : 1, 'Closed at the lower limit', 'On ' + c.low + ' of the last ' + c.traded + ' days it traded, it closed at its lowest allowed price, when sellers can be left without buyers.');
+    if (/^(BE|BZ|ST|SZ)$/.test(c.series)) add(1, 'Full delivery only', 'Each trade must be settled in full, so you can\'t buy and sell it on the same day.');
+    if (/^(SM|ST|SZ)$/.test(c.series)) add(1, 'Small-company (SME) share', 'It trades only in large lots, with fewer buyers and lighter disclosure rules than the main market.');
+    if (c.value < 1e7) add(c.value < 1e6 ? 2 : 1, 'Hardly traded', 'About Rs ' + (c.value >= 1e5 ? Math.round(c.value / 1e5) + ' lakh' : Math.round(c.value).toLocaleString('en-IN')) + ' changes hands on a typical day, so a few orders can move the price.');
+  }
+  if (x.mcapCr != null && x.mcapCr < 500) add(1, 'A small company', 'All its shares together are worth ' + cr(x.mcapCr) + '. Small companies are the easiest to push up with tips.');
+  if (r) {
+    var yr = 'the year to ' + monthName(r.end);
+    if (r.profit < 0) add(1, 'It lost money', 'A loss of ' + cr(-r.profit) + ' in ' + yr + '.');
+    else if (r.profit0 > 0 && r.profit < r.profit0 * 0.8) add(1, 'Profit has fallen', cr(r.profit) + ' in ' + yr + ', against ' + cr(r.profit0) + ' three years before.');
+    if (r.own != null && r.own <= 0) add(2, 'Owes more than it owns', 'Its debts were more than everything it had at the end of ' + yr + '.');
+    else if (r.debtEq > 2) add(1, 'High debt', 'Its borrowings are ' + r.debtEq.toFixed(1) + ' times the shareholders\' money.');
+  }
+  if (oddProfit(x.pe)) add(1, 'Last year\'s profit may be a one-off', 'The price is only ' + (Math.round(x.pe * 10) / 10) + ' times that profit. It may look cheap because of a gain that won\'t come again, or a business that has since left the company.');
+  if (x.pe > 80) add(1, 'A very high price for its profit', 'The price is ' + Math.round(x.pe) + ' times a year\'s profit. See "What is the price assuming?".');
+  var p = (x.prices || []).filter(function (v) { return v > 0; }), n = p.length, m3 = n > 64 ? p[n - 1] / p[n - 64] - 1 : null, y1 = n > 200 ? p[n - 1] / p[0] - 1 : null;
+  if (m3 > 0.5) add(m3 > 1 ? 2 : 1, 'The price has already run up', 'Up ' + Math.round(m3 * 100) + '% in three months. A tip after a rise like this may be someone looking for buyers.');
+  else if (y1 > 1.5) add(1, 'The price has already run up', 'Up ' + Math.round(y1 * 100) + '% in a year.');
+  if (c && !on.length && !out.some(function (o) { return o.bad === 2; })) add(0, 'Not on NSE\'s watch lists', 'Nothing from GSM, ASM or ESM, no insolvency and no default marked.');
+  if (c && c.value >= 1e7 && !c.low) add(0, 'Trades freely', 'It traded on ' + c.traded + ' of the last ' + c.days + ' days and never closed at its lower limit.');
+  if (r && r.profit > 0) add(0, 'It makes a profit', cr(r.profit) + ' in the year to ' + monthName(r.end) + '.');
+  return out.sort(function (a, b) { return b.bad - a.bad; });
+}
+function monthName(iso) { return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+iso.slice(5, 7) - 1] + ' ' + iso.slice(0, 4); }
+
 // The last NSE close as a quote, for when no live price can be loaded. Null if NSE has no row.
 function closeQuote(st, sym) {
   if (!nseFigures(st, sym)) return null;
   var r = sym.charAt(0) === '^' ? st.index[sym].slice(2) : st.stocks[sym.slice(0, -3)];
   if (!(r[0] > 0)) return null;
   var chg = r[1] > 0 ? r[0] - r[1] : null, y = sym.charAt(0) === '^' ? r.slice(2) : r.slice(7);
-  var q = { sym: sym, price: r[0], chg: chg, chgPct: chg == null ? null : chg / r[1] * 100, src: 'close', asOf: st.date };
+  var q = { sym: sym, price: r[0], chg: chg, chgPct: chg == null ? null : chg / r[1] * 100, src: 'close', asOf: nseFigures(st, sym).date };
   if (y[1] > 0 && y[0] >= y[1] && !demergedSince(st, sym, addMonths(st.date, -12))) { q.hi52 = y[0]; q.lo52 = y[1]; }
   return q;
 }
@@ -1888,6 +1987,107 @@ function sipEntries(hist, o) {
   return { rows: rows, missed: missed, small: small };
 }
 
+// ---------- WHAT DID I REALLY EARN? ----------
+// Consumer prices in the month of a date, or in the newest month known if that is earlier. Null
+// before the series starts. cpi is data/cpi.json.
+function cpiAt(cpi, iso) {
+  if (!cpi || !cpi.index) return null;
+  var m = iso.slice(0, 7);
+  return cpi.index[m > cpi.last ? cpi.last : m] || null;
+}
+// A portfolio's return in four steps: before anything, after trading costs, after tax, and after
+// inflation. o: { txns, holdings (as from buildHoldings, with prices), pays: [{ date, amt }] income
+// received, cost(typ, side, amount) -> rupees, bucket(lot, date) -> short, slab, longEq, longOther
+// or unsure, rules: TAX_RULES, slab: 0.3, cpi, today }. It is worked out as if everything were sold today.
+// The sale of everything today is a sale too: it pays its costs and its tax.
+// Returns { steps: [{ gain, rate }], put, costs, tax, unsure, years, inflation } or { reason }.
+var CESS = 0.04;
+// What one trade costs, in rupees: C is TRADE_COSTS, brokerage a share of the amount (shares, ETFs
+// and bonds only: a fund house takes none).
+function tradeCost(C, typ, side, amount, brokerage) {
+  if (typ === 'mf') return amount * (side === 'buy' ? C.fundStamp : C.fundStt);
+  return amount * (brokerage + C.exchange) * (1 + C.gst) + amount * (typ === 'stock' ? C.stt : typ === 'etf' && side === 'sell' ? C.fundStt : 0)
+    + (typ === 'bond' ? 0 : side === 'buy' ? amount * C.stamp : 0) + (side === 'sell' && amount > 0 ? C.demat : 0);
+}
+function reallyEarned(o) {
+  var cf = portfolioCashflows(o.txns, o.holdings, o.today), sum = function (f) { return f.reduce(function (s, x) { return s + x.amt; }, 0); };
+  if (!cf.flows) return { reason: cf.reason };
+  var flows = cf.flows.concat(o.pays), px = {}, years = {}, unsure = 0, costs = [], tax = [];
+  o.txns.forEach(function (t) { costs.push({ date: t.date, amt: -o.cost(t.typ, t.side, t.qty * t.price) }); });
+  o.holdings.forEach(function (h) { px[h.key] = h.price; costs.push({ date: o.today, amt: -o.cost(h.typ, 'sell', h.qty * h.price) }); });
+  function book(lot, date, gain) {
+    var b = o.bucket(lot, date), y = finYear(date);
+    if (b === 'unsure') { unsure += gain; return; }
+    years[y] = years[y] || { short: 0, slab: 0, longEq: 0, longOther: 0 }; years[y][b] += gain;
+  }
+  var lots = gainLots(o.txns);
+  lots.sold.forEach(function (l) { book(l, l.sell, l.gain); });
+  lots.open.forEach(function (l) { if (px[l.key] > 0) book(l, o.today, l.qty * (px[l.key] - l.buyPx)); });
+  // each year's tax falls at its end, or today for this one
+  Object.keys(years).forEach(function (y) {
+    var e = taxEstimate(years[y], o.rules), end = (+y + 1) + '-03-31';
+    tax.push({ date: end < o.today ? end : o.today, amt: -(e.tax + e.slab * o.slab) * (1 + CESS) });
+  });
+  o.pays.forEach(function (p) { tax.push({ date: p.date, amt: -p.amt * o.slab * (1 + CESS) }); });
+  var net = flows.concat(costs), kept = net.concat(tax), now = cpiAt(o.cpi, o.today), first = cpiAt(o.cpi, cf.firstDate);
+  var real = now && first ? kept.map(function (f) { return { date: f.date, amt: f.amt * now / cpiAt(o.cpi, f.date) }; }) : null;
+  return { steps: [flows, net, kept, real].map(function (f) { return f ? { gain: sum(f), rate: xirr(f) } : null; }),
+    put: o.txns.reduce(function (s, t) { return s + (t.side === 'buy' ? t.qty * t.price : 0); }, 0), income: sum(o.pays), costs: -sum(costs), tax: -sum(tax), unsure: unsure, years: cf.years, firstDate: cf.firstDate,
+    inflation: real && cf.years > 0.08 ? Math.pow(now / first, 1 / cf.years) - 1 : null };
+}
+
+// ---------- SUPERTREND AND VWAP ----------
+// Supertrend as charting sites draw it: the middle of the day plus or minus `mult` average true
+// ranges, following the price and never moving back towards it until a close crosses it.
+// h as for atrCalc. Returns { up: [], down: [] }: the line while the trend is up, and while down.
+function supertrend(h, n, mult) {
+  var a = atrCalc(h, n || 10), c = h.prices, out = { up: [], down: [] }, fu = null, fl = null, up = true;
+  mult = mult || 3;
+  for (var i = 0; i < c.length; i++) {
+    if (a[i] == null) { out.up.push(null); out.down.push(null); continue; }
+    var hi = h.highs[i] != null ? h.highs[i] : c[i], lo = h.lows[i] != null ? h.lows[i] : c[i], mid = (hi + lo) / 2, u = mid + mult * a[i], l = mid - mult * a[i];
+    fu = fu == null || u < fu || c[i - 1] > fu ? u : fu;
+    fl = fl == null || l > fl || c[i - 1] < fl ? l : fl;
+    if (up && c[i] < fl) up = false; else if (!up && c[i] > fu) up = true;
+    out.up.push(up ? Math.round(fl * 100) / 100 : null); out.down.push(up ? null : Math.round(fu * 100) / 100);
+  }
+  return out;
+}
+// Average price paid since the first day of h, each day's (high + low + close) / 3 weighted by the
+// shares traded. All null without volumes, highs and lows.
+function vwapFrom(h) {
+  var pv = 0, v = 0;
+  return h.prices.map(function (c, i) {
+    var q = h.volumes && h.volumes[i];
+    if (q > 0 && h.highs && h.highs[i] != null && h.lows[i] != null) { pv += q * (h.highs[i] + h.lows[i] + c) / 3; v += q; }
+    return v > 0 ? Math.round(pv / v * 100) / 100 : null;
+  });
+}
+// Lines drawn on a chart: [{ a: date, p: price, b: date, q: price, on }] per symbol; a level has no b.
+// on is the day it was drawn, so that a later split can move it (see splitFactor).
+function sanitizeDrawn(o) {
+  var out = {};
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return out;
+  Object.keys(o).slice(0, 300).forEach(function (s) {
+    if (normSymbol(s) !== s || !Array.isArray(o[s])) return;
+    var l = o[s].filter(function (d) { return d && isISODate(d.a) && d.p > 0 && isFinite(d.p) && (d.b == null || (isISODate(d.b) && d.b > d.a && d.q > 0 && isFinite(d.q))); })
+      .slice(0, 20).map(function (d) { var x = { a: d.a, p: +d.p }; if (d.b != null) { x.b = d.b; x.q = +d.q; } if (isISODate(d.on)) x.on = d.on; return x; });
+    if (l.length) out[s] = l;
+  });
+  return out;
+}
+// A drawn line's price on each of `dates` (days counted in trading rows, as the eye sees them).
+// A trend line carries on to the right; null to the left of where it starts.
+function drawnValues(d, dates) {
+  function at(iso) { for (var i = 0; i < dates.length; i++) if (dates[i] >= iso) return i; return dates.length - 1; }
+  if (d.b == null) return dates.map(function () { return d.p; });
+  var i0 = at(d.a), i1 = at(d.b);
+  if (d.b < dates[0] || i1 === i0) return dates.map(function () { return null; });
+  // started before the chart does: count its missing days as five a week
+  if (d.a < dates[0]) i0 = -Math.round((Date.parse(dates[0]) - Date.parse(d.a)) / 86400000 * 5 / 7);
+  return dates.map(function (x, i) { var v = d.p + (d.q - d.p) * (i - i0) / (i1 - i0); return i < i0 || v <= 0 ? null : Math.round(v * 100) / 100; });
+}
+
 // ---------- CANDLES ----------
 // Daily bars -> candles, at most `max` of them: grouped by week, then by month, when there are
 // more days than fit. h: { dates, opens, highs, lows, prices, volumes }. Each candle keeps `at`,
@@ -2059,6 +2259,8 @@ if (typeof module !== 'undefined' && module.exports) {
     ASSET_CLASSES: ASSET_CLASSES, classFromName: classFromName, assetClass: assetClass, assetAllocation: assetAllocation,
     makeBackup: makeBackup, readBackup: readBackup,
     cutHistory: cutHistory, pickSaved: pickSaved,
+    nseFigures: nseFigures, closeQuote: closeQuote, listedQuote: listedQuote, resultsOf: resultsOf, growthNeeded: growthNeeded, oddProfit: oddProfit, checksOf: checksOf, exitPlan: exitPlan, tipChecks: tipChecks, monthName: monthName,
+    cpiAt: cpiAt, tradeCost: tradeCost, reallyEarned: reallyEarned, supertrend: supertrend, vwapFrom: vwapFrom, sanitizeDrawn: sanitizeDrawn, drawnValues: drawnValues,
     splitsOf: splitsOf, repairSplits: repairSplits, demergersOf: demergersOf, adjustDemergers: adjustDemergers, demergerRange: demergerRange, dropHolidays: dropHolidays, truePrev: truePrev, dayChange: dayChange, trueRange: trueRange, sparkEntry: sparkEntry, mergeSplits: mergeSplits, isoIST: isoIST
   };
 }
