@@ -6,9 +6,12 @@ name: Refresh fund, ETF and G-Sec lists
 #   data/market.json    upcoming results dates, FII/DII flows, holidays and coming dividends (from NSE)
 #   data/stocks.json    name, close, P/E, market cap and dividend yield of every NSE company (from NSE)
 #   data/options.json   NIFTY and BANKNIFTY expiries, lot sizes and option closes (from NSE)
+#   data/checks.json    NSE's warnings about each share, and how much of it trades (from NSE)
+#   data/results.json   each company's last full-year results, as filed (from NSE; the past two weeks' filings)
 # Every Saturday at 06:00 IST (00:30 UTC), all of those again and:
 #   data/funds.json     active mutual fund schemes (AMFI, via mfapi.in)
 #   data/isin.json      fund ISINs, for importing statements (same source)
+#   data/cpi.json       consumer price index by month (MoSPI; a new month comes out around the 12th)
 # If any changed, they are committed to main and the site is tested and deployed.
 # To run it now: Actions tab > "Refresh fund, ETF and G-Sec lists" > Run workflow.
 on:
@@ -95,11 +98,30 @@ jobs:
         shell: powershell
         run: .\tools\update-options-data.ps1
 
+      - name: Rebuild NSE's warnings and trading figures (NSE)
+        id: checks
+        continue-on-error: true
+        shell: powershell
+        run: .\tools\update-checks-data.ps1
+
+      - name: Add newly filed annual results (NSE)
+        id: results
+        continue-on-error: true
+        shell: powershell
+        run: .\tools\update-results-data.ps1
+
+      - name: Add a new month of inflation (MoSPI)
+        id: cpi
+        if: ${{ github.event.schedule != '20 18 * * 1-5' }}
+        continue-on-error: true
+        shell: powershell
+        run: .\tools\update-cpi-data.ps1
+
       - name: Say so if NSE's files for today were not out yet
         if: ${{ github.event.schedule == '20 18 * * 1-5' }}
         shell: bash
         run: |
-          for f in stocks options; do
+          for f in stocks options checks; do
             d=$(sed -n 's/^"date":"\([0-9-]*\)".*/\1/p' "data/$f.json" | head -1)
             [ "$d" = "$(date -u +%F)" ] || echo "::warning::data/$f.json is for $d, not today. The next run will catch up."
           done
@@ -108,23 +130,23 @@ jobs:
         id: commit
         shell: bash
         run: |
-          if git diff --quiet -- data/exchange.json data/funds.json data/isin.json data/market.json data/stocks.json data/options.json; then
+          if git diff --quiet -- data/exchange.json data/funds.json data/isin.json data/market.json data/stocks.json data/options.json data/checks.json data/results.json data/cpi.json; then
             echo "Nothing changed."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add data/exchange.json data/funds.json data/isin.json data/market.json data/stocks.json data/options.json
+          git add data/exchange.json data/funds.json data/isin.json data/market.json data/stocks.json data/options.json data/checks.json data/results.json data/cpi.json
           git commit -m "Refresh NSE prices and lists"
           git push origin HEAD:main
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Fail the run if a list could not be rebuilt
-        if: steps.nse.outcome == 'failure' || steps.amfi.outcome == 'failure' || steps.market.outcome == 'failure' || steps.stocks.outcome == 'failure' || steps.options.outcome == 'failure'
+        if: steps.nse.outcome == 'failure' || steps.amfi.outcome == 'failure' || steps.market.outcome == 'failure' || steps.stocks.outcome == 'failure' || steps.options.outcome == 'failure' || steps.checks.outcome == 'failure' || steps.results.outcome == 'failure' || steps.cpi.outcome == 'failure'
         shell: bash
         run: |
-          echo "::error::NSE list: ${{ steps.nse.outcome }}, fund list: ${{ steps.amfi.outcome }}, results, flows and holidays: ${{ steps.market.outcome }}, P/E and yields: ${{ steps.stocks.outcome }}, options: ${{ steps.options.outcome }}. Anything that did rebuild was still committed. Run the failed script on your computer instead (see the README)."
+          echo "::error::NSE list: ${{ steps.nse.outcome }}, fund list: ${{ steps.amfi.outcome }}, results, flows and holidays: ${{ steps.market.outcome }}, P/E and yields: ${{ steps.stocks.outcome }}, options: ${{ steps.options.outcome }}, warnings: ${{ steps.checks.outcome }}, annual results: ${{ steps.results.outcome }}, inflation: ${{ steps.cpi.outcome }}. Anything that did rebuild was still committed. Run the failed script on your computer instead (see the README)."
           exit 1
 
   # A commit pushed by this workflow does not start pages.yml by itself, so it is called here.

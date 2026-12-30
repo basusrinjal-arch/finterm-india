@@ -15,6 +15,7 @@
 #                                                  bonuses and rights. It stops at the day before, so
 #                                                  the day's own high and low are added here
 #   nseindia.com/api/allIndices                    52-week high and low of the indices
+#   bseindia.com Index_Bhavcopy/INDEXSummary_ddmmyyyy.csv  SENSEX close and range, from BSE
 # Dividend yield = dividends that went ex in the last 12 months / the close. Dividends paid
 # before a split or bonus issue are restated per today's share. Blank for trusts (REITs and
 # InvITs), which pay interest and capital too.
@@ -211,22 +212,37 @@ try {
   })
   $missing = @($n50 | Where-Object { -not $stocks[$_[0]] } | ForEach-Object { $_[0] })
   if ($n50.Count -lt 45 -or $missing.Count -gt 2) { throw "NIFTY 50: $($n50.Count) members, no figures for: $($missing -join ', ')" }
-  $idx = @{}; $want = @{ 'Nifty 50' = '^NSEI'; 'Nifty Bank' = '^NSEBANK'; 'Nifty IT' = '^CNXIT' }
+  $idx = @{}; $want = @{
+    'Nifty 50' = '^NSEI'; 'Nifty Bank' = '^NSEBANK'; 'Nifty IT' = '^CNXIT'
+    # for the heatmap; a run goes on without these
+    'Nifty Auto' = '^CNXAUTO'; 'Nifty FMCG' = '^CNXFMCG'; 'Nifty Pharma' = '^CNXPHARMA'; 'Nifty Metal' = '^CNXMETAL'; 'Nifty Realty' = '^CNXREALTY'
+    'Nifty Energy' = '^CNXENERGY'; 'Nifty Midcap 50' = '^NSEMDCP50'; 'Nifty Smallcap 100' = '^CNXSC'
+  }
   foreach ($r in (Import-Csv "$tmp\idx.csv")) { $w = $want[$r.'Index Name'.Trim()]; if ($w) {
     $c = ConvertTo-Num $r.'Closing Index Value'
     $idx[$w] = @((ConvertTo-Num $r.'P/E'), (ConvertTo-Num $r.'Div Yield'), $c, [math]::Round($c - (ConvertTo-Num $r.'Points Change'), 2))
     # this one is a live figure, so it is used only if it belongs to the same close
     $y = $idxRange[$r.'Index Name'.Trim().ToUpper()]
     if ($y -and [math]::Abs([double]$y.last - $c) -lt 0.01 -and $y.yearLow -gt 0) { $idx[$w] += [double]$y.yearHigh, [double]$y.yearLow }
+    elseif ($old -and $old.date -eq $date -and @($old.index.$w).Count -gt 5) { $idx[$w] += @($old.index.$w)[4, 5] } # run again after the market has moved on
   } }
-  if ($idx.Count -ne 3 -or @($idx.Values | Where-Object { -not ($_[0] -gt 0 -and $_[2] -gt 0) }).Count) { throw 'Index closes or P/E figures are missing.' }
+  if (@('^NSEI', '^NSEBANK', '^CNXIT' | Where-Object { -not ($idx[$_] -and $idx[$_][0] -gt 0) }).Count -or @($idx.Values | Where-Object { -not ($_[2] -gt 0) }).Count) { throw 'Index closes or P/E figures are missing.' }
+
+  # SENSEX is BSE's. If its file isn't there the last one is kept, with its own date.
+  try {
+    Get-Nse "https://www.bseindia.com/bsedata/Index_Bhavcopy/INDEXSummary_$dmY4.csv" -outFile "$tmp\bse.csv" -timeout 20
+    $r = Import-Csv "$tmp\bse.csv" | Where-Object { $_.IndexID -eq 'SENSEX' } | Select-Object -First 1
+    $c = ConvertTo-Num $r.ClosePrice; $p = ConvertTo-Num $r.PreviousClose
+    if (-not ($c -gt 0 -and $p -gt 0)) { throw 'no SENSEX row' }
+    $idx['^BSESN'] = @($null, $null, $c, $p, (ConvertTo-Num $r.'52weeksHigh'), (ConvertTo-Num $r.'52weeksLow'), $date)
+  } catch { Write-Host "  no SENSEX close this time: $_"; if ($old -and $old.index.'^BSESN') { $idx['^BSESN'] = @($old.index.'^BSESN') } }
 
   # ---------- write (one company per line, so changes are easy to read in git) ----------
   $json = "{`n" + (@(
     ('"updated":"' + (Get-Date).ToString('yyyy-MM-dd') + '"')
     ('"date":"' + $date + '"')
-    '"source":"NSE daily reports, index list and corporate actions (nseindia.com)"'
-    '"note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %, company, industry if NSE gives one, 52-week high, 52-week low]; null = none. The previous close is restated for a split or bonus. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close, 52-week high, 52-week low]. splits: [first day at the new price, shares one became], bonus issues included. demergers: [first day without the business, opening price, close before]."'
+    '"source":"NSE daily reports, index list and corporate actions (nseindia.com); SENSEX from BSE (bseindia.com)"'
+    '"note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %, company, industry if NSE gives one, 52-week high, 52-week low]; null = none. The previous close is restated for a split or bonus. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close, 52-week high, 52-week low], and for SENSEX (from BSE) its date. splits: [first day at the new price, shares one became], bonus issues included. demergers: [first day without the business, opening price, close before]."'
     ('"index":{' + (($idx.Keys | Sort-Object | ForEach-Object { (ConvertTo-JsonValue $_) + ':' + (ConvertTo-JsonRow $idx[$_]) }) -join ',') + '}')
     ('"nifty50":[' + "`n" + (($n50 | ForEach-Object { ConvertTo-JsonRow $_ }) -join ",`n") + "`n]")
     ('"splits":{' + "`n" + (($splits.Keys | Where-Object { $stocks[$_] } | Sort-Object | ForEach-Object {
