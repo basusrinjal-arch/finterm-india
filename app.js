@@ -158,7 +158,7 @@ function fetchQuote(symbol, callback) {
       var dc = dayChange(nseStocks, symbol, price, meta, res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close);
       var hist = null;
       try { hist = parseChartHistory(cd, symbol); } catch (e) { /* a price without a history */ }
-      var yr = demergerRange(hist, symbol, price) || trueRange(nseStocks, symbol, price, isoIST(meta.regularMarketTime || Date.now() / 1000), meta.fiftyTwoWeekHigh, meta.fiftyTwoWeekLow);
+      var yr = demergerRange(nseStocks, hist, symbol, price) || trueRange(nseStocks, symbol, price, isoIST(meta.regularMarketTime || Date.now() / 1000), meta.fiftyTwoWeekHigh, meta.fiftyTwoWeekLow);
       var quote = {
         sym: symbol, name: meta.longName || meta.shortName || symbol, price: price, chg: dc.chg, chgPct: dc.chgPct,
         mcap: meta.marketCap, volume: meta.regularMarketVolume,
@@ -217,7 +217,7 @@ function parseChartHistory(d, symbol) {
   }
   if (!prices.length) throw new Error('empty series');
   var h = dropHolidays({ prices: prices, dates: dates, volumes: volumes, opens: opens, highs: highs, lows: lows, adjPrices: adj, adjusted: !!rawAdj, src: 'live' }, symbol, nseHol);
-  return adjustDemergers(repairSplits(h, splitsOf(nseStocks, symbol)), demergersOf(symbol));
+  return adjustDemergers(repairSplits(h, splitsOf(nseStocks, symbol)), demergersOf(nseStocks, symbol));
 }
 
 function fetchHistory(symbol, rangeKey, callback) {

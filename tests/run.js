@@ -871,7 +871,7 @@
   });
 
   test('sipEntries buys at the price paid before a demerger, not the restated one', function () {
-    var h = L.adjustDemergers({ dates: ['2026-04-29', '2026-04-30'], prices: [773.6, 271.55] }, L.demergersOf('VEDL.NS'));
+    var h = L.adjustDemergers({ dates: ['2026-04-29', '2026-04-30'], prices: [773.6, 271.55] }, L.demergersOf(null, 'VEDL.NS'));
     eq(h.prices[0], 289.5); var r = L.sipEntries(h, { amount: 5000, start: '2026-04-29', end: '2026-04-30', whole: true }).rows; eq(r.length, 1); eq(r[0].price, 773.6); eq(r[0].qty, 6);
   });
   test('sipEntries buys once a month, moves off closed days and reports gaps', function () {
@@ -1092,35 +1092,35 @@
   });
   test('adjustDemergers restates Tata Motors before its demerger', function () {
     var h = { dates: ['2025-10-10', '2025-10-13', '2025-10-14', '2025-10-15'], prices: [678.95, 660.75, 395.45, 390.85], opens: [684.8, null, 400, 403], highs: [690, 680, 421.55, 403], lows: [670, 658, 376.3, 388], adjPrices: [673.364, 655.314, 392.197, 387.634], volumes: [1, 2, 3, 4], adjusted: true, src: 'live' };
-    var r = L.adjustDemergers(h, L.demergersOf('TMPV.NS'));
-    near(L.demergersOf('TMPV.NS')[0].factor, 400 / 660.75, 1e-12);
+    var r = L.adjustDemergers(h, L.demergersOf(null, 'TMPV.NS'));
+    near(L.demergersOf(null, 'TMPV.NS')[0].factor, 400 / 660.75, 1e-12);
     eq(r.prices.join(), '411.02,400,395.45,390.85'); near(r.opens[0], 414.558, 1e-2); eq(r.opens[1], null); eq(r.opens[2], 400); near(r.highs[1], 411.654, 1e-2); near(r.lows[1], 398.335, 1e-2);
     near(r.adjPrices[2] / r.adjPrices[1], 392.197 / 655.314 / (400 / 660.75), 1e-9); eq(r.volumes, h.volumes); eq(r.dates, h.dates); eq(r.adjusted, true);
     eq(r.tradedPrices, h.prices, 'what the shares traded at'); eq(h.prices[0], 678.95, 'the original is left alone');
-    eq(L.adjustDemergers(r, L.demergersOf('TMPV.NS')), r, 'only once');
+    eq(L.adjustDemergers(r, L.demergersOf(null, 'TMPV.NS')), r, 'only once');
     eq(L.cutHistory(r, '1mo').tradedPrices.length, 4);
   });
   test('adjustDemergers leaves other stocks and ranges alone', function () {
-    eq(L.demergersOf('TMPV.BO').length, 1); ['ITC.NS', 'TMCV.NS', 'TMPV', '^NSEI', 'constructor.NS', undefined].forEach(function (s) { eq(L.demergersOf(s).length, 0, String(s)); });
-    function same(h) { eq(L.adjustDemergers(h, L.demergersOf('TMPV.NS')), h); }
+    eq(L.demergersOf(null, 'TMPV.BO').length, 1); ['ITC.NS', 'TMCV.NS', 'TMPV', '^NSEI', 'constructor.NS', undefined].forEach(function (s) { eq(L.demergersOf(null, s).length, 0, String(s)); });
+    function same(h) { eq(L.adjustDemergers(h, L.demergersOf(null, 'TMPV.NS')), h); }
     same({ dates: ['2025-10-14', '2025-10-15'], prices: [395.45, 390.85], opens: [400, 403] });
     same({ dates: ['2025-10-15', '2025-10-16'], prices: [390.85, 396.8], opens: [403, 395.45] });
     same({ dates: ['2025-10-13', '2025-10-14'], prices: [400, 395.45] }); same({ dates: ['2025-10-13', '2025-10-14'], prices: [454.95, 395.45] });
   });
   test('adjustDemergers handles two demergers of one stock, and prices without opens', function () {
     var h = { dates: ['2024-07-10', '2024-07-11', '2025-05-13', '2025-05-14'], prices: [3156.1, 2001.3, 1564.3, 551.2] };
-    var l = L.demergersOf('RAYMOND.NS'); eq(l.length, 2);
+    var l = L.demergersOf(null, 'RAYMOND.NS'); eq(l.length, 2);
     var r = L.adjustDemergers(h, l); eq(r.prices.join(), '639.68,671.66,525,551.2'); eq(r.tradedPrices, h.prices); eq(L.adjustDemergers(r, l), r, 'only once');
     eq(L.cutHistory({ dates: ['2024-07-10'], prices: [1] }, '1y').prices.length, 1);
   });
   test('the smallest demerger is told apart from one already restated', function () {
-    var l = L.demergersOf('JHS.NS'), h = { dates: ['2023-09-08', '2023-09-11'], prices: [26.15, 24.7] }, r = L.adjustDemergers(h, l);
+    var l = L.demergersOf(null, 'JHS.NS'), h = { dates: ['2023-09-08', '2023-09-11'], prices: [26.15, 24.7] }, r = L.adjustDemergers(h, l);
     eq(r.prices.join(), '24.75,24.7'); eq(L.adjustDemergers(r, l), r);
   });
   test('every demerger listed is a fall, on a weekday, in date order', function () {
     var n = 0;
     'AARTIIND ABFRL ALLCARGO ARSHIYA BHAGYANGR CHEMBOND CPCAP DBREALTY DCMSRIND DHAMPURSUG GHCL HEGAM HERCULES INDIAGLYCO JHS KHADIM KMSUGAR MHLXMIRU MIRZAINT NIITLTD QUESS RAYMOND ROSSELLIND SANOFI SCI SEMAC SHANKARA SKFINDIA STAR STLTECH TMPV TRIVENI VEDL VERANDA'.split(' ').forEach(function (s) {
-      var l = L.demergersOf(s + '.NS'); ok(l.length > 0, s); n += l.length;
+      var l = L.demergersOf(null, s + '.NS'); ok(l.length > 0, s); n += l.length;
       l.forEach(function (d, i) { ok(L.isISODate(d.date) && d.factor > 0.05 && d.factor < 0.95, s); var w = new Date(d.date + 'T00:00:00Z').getUTCDay(); ok(w > 0 && w < 6, s); ok(!i || l[i - 1].date < d.date, s); });
     });
     eq(n, 36);
@@ -1128,11 +1128,21 @@
   test('the watchlist and the 52-week range allow for a demerger', function () {
     var days = ['2026-04-28', '2026-04-29', '2026-04-30', '2026-12-24'], c = [760, 773.6, 271.55, 222.4];
     var x = L.sparkEntry(SP, 'VEDL.NS', { close: c, timestamp: days.map(at), previousClose: 222 }); eq(x.closes.join(), '284.41,289.5,271.55,222.4');
-    var h = L.adjustDemergers({ dates: days, prices: c, highs: [795, 780, null, 225], lows: [750, 760, 270, 221] }, L.demergersOf('VEDL.NS')), f = 289.5 / 773.6;
-    var r = L.demergerRange(h, 'VEDL.NS', 222.4); near(r.hi, 795 * f, 1e-9); eq(r.lo, 221); eq(L.demergerRange(h, 'VEDL.NS', 210).lo, 210, 'a new low now');
-    eq(L.demergerRange(h, 'TCS.NS', 222.4), null); eq(L.demergerRange(h, 'TMPV.NS', 222.4), null, 'more than a year ago'); eq(L.demergerRange(null, 'VEDL.NS', 1), null);
+    var h = L.adjustDemergers({ dates: days, prices: c, highs: [795, 780, null, 225], lows: [750, 760, 270, 221] }, L.demergersOf(null, 'VEDL.NS')), f = 289.5 / 773.6;
+    var r = L.demergerRange(null, h, 'VEDL.NS', 222.4); near(r.hi, 795 * f, 1e-9); eq(r.lo, 221); eq(L.demergerRange(null, h, 'VEDL.NS', 210).lo, 210, 'a new low now');
+    eq(L.demergerRange(null, h, 'TCS.NS', 222.4), null); eq(L.demergerRange(null, h, 'TMPV.NS', 222.4), null, 'more than a year ago'); eq(L.demergerRange(null, null, 'VEDL.NS', 1), null);
     var row = [222.4, 225, 1, 1, 1, 'Vedanta', null, 795, 221.12], st = { date: '2026-12-24', index: {}, stocks: { VEDL: row, TCS: row } };
     eq(L.closeQuote(st, 'VEDL.NS').hi52, undefined, 'no range rather than the old prices'); eq(L.closeQuote(st, 'TCS.NS').hi52, 795); eq(L.closeQuote(st, 'VEDL.NS').price, 222.4);
+  });
+  test('demergers found by the nightly refresh are used without being typed in', function () {
+    var st = { date: '2026-12-29', index: {}, stocks: { GUJENERGY: [300, 299, 1, 1, 1, 'G', null, 420, 250] }, demergers: { GUJENERGY: [['2026-07-02', 290, 340]], GENUSPOWER: [['2026-02-06', 249.9, 253.85]], VEDL: [['2026-04-30', 289.5, 773.6]] } };
+    var l = L.demergersOf(st, 'GUJENERGY.NS'); eq(l.length, 1); eq(l[0].date, '2026-07-02'); near(l[0].factor, 290 / 340, 1e-12); eq(L.demergersOf(null, 'GUJENERGY.NS').length, 0);
+    eq(L.demergersOf(st, 'GENUSPOWER.NS').length, 0, 'too small to tell from an ordinary day'); eq(L.demergersOf(st, 'VEDL.NS').length, 1, 'not counted twice'); eq(L.demergersOf(st, 'constructor.NS').length, 0);
+    var h = { dates: ['2026-07-01', '2026-07-02'], prices: [340, 300.05], opens: [335, 290] }, r = L.adjustDemergers(h, l);
+    eq(r.prices.join(), '290,300.05'); eq(L.adjustDemergers(r, l), r, 'only once');
+    // the close alone would look like the demerger here, but the opening price says Yahoo had restated it
+    var done = { dates: ['2026-07-01', '2026-07-02'], prices: [290, 262], opens: [288, 290] }; eq(L.adjustDemergers(done, l), done);
+    eq(L.closeQuote(st, 'GUJENERGY.NS').hi52, undefined);
   });
   test('dropHolidays removes bars on days NSE was shut', function () {
     var h = { dates: ['2026-01-14', '2026-01-15', '2026-01-16', '2026-01-26'], prices: [421, 421, 418.2, 418.2], volumes: [10, 0, 20, null], opens: [426, 421, 424, 418.2], src: 'live' };

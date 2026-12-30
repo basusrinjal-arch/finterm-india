@@ -1092,7 +1092,7 @@ function closeQuote(st, sym) {
   if (!(r[0] > 0)) return null;
   var chg = r[1] > 0 ? r[0] - r[1] : null, y = sym.charAt(0) === '^' ? r.slice(2) : r.slice(7);
   var q = { sym: sym, price: r[0], chg: chg, chgPct: chg == null ? null : chg / r[1] * 100, src: 'close', asOf: st.date };
-  if (y[1] > 0 && y[0] >= y[1] && !demergedSince(sym, addMonths(st.date, -12))) { q.hi52 = y[0]; q.lo52 = y[1]; }
+  if (y[1] > 0 && y[0] >= y[1] && !demergedSince(st, sym, addMonths(st.date, -12))) { q.hi52 = y[0]; q.lo52 = y[1]; }
   return q;
 }
 
@@ -1141,7 +1141,8 @@ function repairSplits(h, splits) {
 // Demergers whose history Yahoo leaves unadjusted: [day, NSE's opening price, NSE's close before].
 // NSE finds that opening price, without the demerged business, in a special session, so the two say
 // how much of the old price went to the other company. From NSE's demergers of Dec 2021 to Dec 2026,
-// each checked against its daily files. Most others Yahoo adjusts itself. Add new ones by hand.
+// each checked against its daily files. Most others Yahoo adjusts itself. New ones need no typing:
+// the nightly refresh writes them to stocks.json (st.demergers), in the same form.
 var DEMERGERS = {
   AARTIIND: [['2022-10-19', 650.1, 744.9]], ABFRL: [['2025-05-22', 98, 268.95]],
   ALLCARGO: [['2023-04-18', 260.2, 345.85], ['2025-11-12', 10.6, 33.87]], ARSHIYA: [['2022-03-03', 31.95, 38.4]],
@@ -1161,15 +1162,23 @@ var DEMERGERS = {
   TMPV: [['2025-10-14', 400, 660.75]], TRIVENI: [['2026-07-22', 289.95, 471.5]],
   VEDL: [['2026-04-30', 289.5, 773.6]], VERANDA: [['2026-10-06', 28.4, 212.76]]
 };
-function demergersOf(sym) {
+function demergersOf(st, sym) {
   var k = /\.(NS|BO)$/.test(sym) ? String(sym).slice(0, -3) : '';
-  return (Object.prototype.hasOwnProperty.call(DEMERGERS, k) ? DEMERGERS[k] : []).map(function (r) { return { date: r[0], factor: r[1] / r[2] }; });
+  function rows(o) { return o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : []; }
+  var mine = rows(DEMERGERS), found = rows(st && st.demergers).filter(function (r) { return !mine.some(function (m) { return m[0] === r[0]; }); });
+  return mine.map(function (r) { return { date: r[0], factor: r[1] / r[2] }; })
+    .concat(found.map(function (r) { return { date: r[0], factor: r[1] / r[2], found: true }; }))
+    .filter(function (d) { return d.factor > 0 && d.factor < 0.97; }) // smaller than that can't be told from an ordinary day
+    .sort(function (a, b) { return a.date < b.date ? -1 : 1; });
 }
 // Restates the bars before each demerger, and keeps the closes as they were in tradedPrices: someone
 // who held the stock also got shares of the other company, so their own past value needs those.
 function adjustDemergers(h, list) {
   list.forEach(function (d) {
-    var n = h.dates.indexOf(d.date), f = d.factor, move = n > 0 && Math.log(h.prices[n] / h.prices[n - 1]);
+    // one found by the nightly refresh is judged by the day's opening price where there is one, which
+    // is NSE's own figure and so tells exactly whether Yahoo has restated the days before
+    var n = h.dates.indexOf(d.date), f = d.factor, first = d.found && h.opens && h.opens[n] > 0 ? h.opens[n] : h.prices[n];
+    var move = n > 0 && Math.log(first / h.prices[n - 1]);
     // left alone if that day's change is nearer to none than to the demerger: already restated
     if (!(n > 0) || !(Math.abs(move - Math.log(f)) < Math.abs(move))) return;
     var out = {};
@@ -1182,11 +1191,11 @@ function adjustDemergers(h, list) {
   });
   return h;
 }
-function demergedSince(sym, from) { return demergersOf(sym).some(function (d) { return d.date > from; }); }
+function demergedSince(st, sym, from) { return demergersOf(st, sym).some(function (d) { return d.date > from; }); }
 // The 52-week range of a stock with a demerger in the year, from its restated year of bars. Yahoo and
 // NSE both give the old, higher prices. Null for any other stock.
-function demergerRange(h, sym, price) {
-  if (!h || !h.dates.length || !demergedSince(sym, addMonths(h.dates[h.dates.length - 1], -12))) return null;
+function demergerRange(st, h, sym, price) {
+  if (!h || !h.dates.length || !demergedSince(st, sym, addMonths(h.dates[h.dates.length - 1], -12))) return null;
   function all(k) { return h.prices.map(function (p, i) { return h[k] && h[k][i] > 0 ? h[k][i] : p; }).concat(price > 0 ? price : []); }
   return { hi: Math.max.apply(null, all('highs')), lo: Math.min.apply(null, all('lows')) };
 }
@@ -1232,7 +1241,7 @@ function sparkEntry(st, sym, e) {
   c.forEach(function (v, i) { if (typeof v === 'number' && isFinite(v) && v > 0) rows.push([t[i] > 0 ? isoIST(t[i]) : '', v]); });
   if (!rows.length || !rows[rows.length - 1][0]) return { closes: rows.map(function (r) { return r[1]; }), day: pct };
   var last = rows[rows.length - 1], prev = pct == null || pct <= -100 ? null : last[1] / (1 + pct / 100), p = prev && truePrev(st, sym, last[0], prev);
-  return { closes: adjustDemergers(repairSplits({ dates: rows.map(function (r) { return r[0]; }), prices: rows.map(function (r) { return r[1]; }) }, splitsOf(st, sym)), demergersOf(sym)).prices, day: p === prev ? pct : (last[1] / p - 1) * 100 };
+  return { closes: adjustDemergers(repairSplits({ dates: rows.map(function (r) { return r[0]; }), prices: rows.map(function (r) { return r[1]; }) }, splitsOf(st, sym)), demergersOf(st, sym)).prices, day: p === prev ? pct : (last[1] / p - 1) * 100 };
 }
 // Yahoo's list of splits with NSE's in place of any within ten days, up to today. Yahoo misses
 // some, and gives a split and a bonus on one day as the split alone.

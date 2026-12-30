@@ -25,6 +25,9 @@
 # some of its older prices on the old scale and shows a fall that never happened (repairSplits in lib.js).
 # Each run reads the last year; older ones are carried over from the file being replaced. To read
 # all five years again, after losing the file: tools\update-stock-data.ps1 -SplitYears 5
+# Demergers of the last year are written as well: [first day without the business, NSE's opening price
+# that day, its close before]. NSE finds that opening price in a special session, so the two say how
+# much of the old price went to the other company (adjustDemergers in lib.js). Older ones are carried over.
 # Nothing is written unless everything loads and looks right, so a failed run keeps the old file.
 # The exception is the 52-week range: without it the rest is still written, and the range is blank.
 param([int]$SplitYears = 1)
@@ -79,7 +82,7 @@ try {
   $from = $day.AddYears(-1).AddDays(1)
   $acts = Get-NseJson ('corporates-corporateActions?index=equities&from_date={0}&to_date={1}' -f $from.ToString('dd-MM-yyyy'), $day.AddDays(14).ToString('dd-MM-yyyy')) 40
   if ($acts.Count -lt 500) { throw "NSE returned only $($acts.Count) corporate actions for a year." }
-  $divs = @{}; $factors = @{}; $unread = @{}; $noPrev = @{}; $splits = @{}
+  $divs = @{}; $factors = @{}; $unread = @{}; $noPrev = @{}; $splits = @{}; $parted = @{}
   foreach ($a in $acts) {
     if ($a.series -notin 'EQ', 'BE', 'BZ' -or -not $a.exDate -or $a.exDate -eq '-') { continue }
     $s = $a.symbol; $ex = [datetime]::ParseExact($a.exDate, 'dd-MMM-yyyy', $inv); $t = [string]$a.subject
@@ -88,7 +91,8 @@ try {
     if ($f -ne 1) { Add-Entry $splits $s $ex $f }
     if ($ex -gt $day) { continue }
     if ($f -ne 1) { Add-Entry $factors $s $ex $f }
-    if ($ex -eq $day -and $t -match '(?i)demerger|spin.?off|scheme of|rights|consolidation|reduction') { $noPrev[$s] = $t }
+    if ($t -match '(?i)de.?merger|spin.?off') { $parted["$s|$($ex.ToString('yyyy-MM-dd'))"] = $f }
+    if ($ex -eq $day -and $t -match '(?i)de.?merger|spin.?off|scheme of|rights|consolidation|reduction') { $noPrev[$s] = $t }
     if ($t -match '(?i)dividend') {
       # every "Rs 5.50" in the notice: one row can hold a final and a special dividend
       $m = [regex]::Matches(($t -replace '(?i)\bbonus.*$', '' -replace '(?i)face value split.*$', ''), '(?i)R[se]\.?\s*(\d+(?:\.\d+)?|\.\d+)(\s+\d+)?')
@@ -98,6 +102,7 @@ try {
     }
   }
 
+  $old = $null; if (Test-Path -LiteralPath $out) { $old = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($out)) }
   # splits and bonus issues older than a year: from the file being replaced, or from NSE if asked
   if ($SplitYears -gt 1) {
     for ($n = 1; $n -lt $SplitYears; $n++) {
@@ -109,12 +114,29 @@ try {
         if ($f -ne 1) { Add-Entry $splits $a.symbol ([datetime]::ParseExact($a.exDate, 'dd-MMM-yyyy', $inv)) $f }
       }
     }
-  } elseif (Test-Path -LiteralPath $out) {
-    $had = (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($out))).splits
+  } elseif ($old) {
+    $had = $old.splits
     if ($had) { foreach ($p in $had.PSObject.Properties) { foreach ($x in $p.Value) {
       $ex = [datetime]::ParseExact($x[0], 'yyyy-MM-dd', $inv)
       if ($ex -lt $from -and $ex -ge $day.AddYears(-6)) { Add-Entry $splits $p.Name $ex ([double]$x[1]) }
     } } }
+  }
+
+  # ---------- demergers ----------
+  # Only days not in the file yet are looked up, so a missed night is caught up later. A failed
+  # lookup is tried again on the next run.
+  $demergers = @{}
+  if ($old -and $old.demergers) { foreach ($p in $old.demergers.PSObject.Properties) { foreach ($x in $p.Value) { $demergers["$($p.Name)|$($x[0])"] = @($x[0], [double]$x[1], [double]$x[2]) } } }
+  foreach ($k in @($parted.Keys | Where-Object { -not $demergers.ContainsKey($_) } | Sort-Object)) {
+    $s, $ex = $k -split '\|'
+    try {
+      $csv = (Get-Nse "$arch/products/content/sec_bhavdata_full_$([datetime]::ParseExact($ex, 'yyyy-MM-dd', $inv).ToString('ddMMyyyy')).csv" -timeout 30) -replace ', +', ','
+      $r = $csv | ConvertFrom-Csv | Where-Object { $_.SYMBOL -eq $s -and $_.SERIES -in 'EQ', 'BE', 'BZ' } | Select-Object -First 1
+      $o = ConvertTo-Num $r.OPEN_PRICE; $c = ConvertTo-Num $r.PREV_CLOSE
+      if (-not ($o -gt 0 -and $c -gt 0)) { throw 'no opening price or previous close' }
+      $demergers[$k] = @($ex, $o, [math]::Round($c / $parted[$k], 2))
+      Write-Host "  new demerger: $s on $ex, from Rs $c to an opening price of Rs $o"
+    } catch { Write-Host "  demerger of $s on $ex not read this time: $_" }
   }
 
   # ---------- names ----------
@@ -204,13 +226,17 @@ try {
     ('"updated":"' + (Get-Date).ToString('yyyy-MM-dd') + '"')
     ('"date":"' + $date + '"')
     '"source":"NSE daily reports, index list and corporate actions (nseindia.com)"'
-    '"note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %, company, industry if NSE gives one, 52-week high, 52-week low]; null = none. The previous close is restated for a split or bonus. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close, 52-week high, 52-week low]. splits: [first day at the new price, shares one became], bonus issues included."'
+    '"note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %, company, industry if NSE gives one, 52-week high, 52-week low]; null = none. The previous close is restated for a split or bonus. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close, 52-week high, 52-week low]. splits: [first day at the new price, shares one became], bonus issues included. demergers: [first day without the business, opening price, close before]."'
     ('"index":{' + (($idx.Keys | Sort-Object | ForEach-Object { (ConvertTo-JsonValue $_) + ':' + (ConvertTo-JsonRow $idx[$_]) }) -join ',') + '}')
     ('"nifty50":[' + "`n" + (($n50 | ForEach-Object { ConvertTo-JsonRow $_ }) -join ",`n") + "`n]")
     ('"splits":{' + "`n" + (($splits.Keys | Where-Object { $stocks[$_] } | Sort-Object | ForEach-Object {
       # a split and a bonus on one day are one step
       $rows = $splits[$_] | Group-Object { $_.ex.ToString('yyyy-MM-dd') } | Sort-Object Name | ForEach-Object { $k = 1.0; foreach ($x in $_.Group) { $k *= $x.v }; ConvertTo-JsonRow @($_.Name, [math]::Round($k, 6)) }
       (ConvertTo-JsonValue $_) + ':[' + (@($rows) -join ',') + ']'
+    }) -join ",`n") + "`n}")
+    ('"demergers":{' + "`n" + (($demergers.Keys | ForEach-Object { ($_ -split '\|')[0] } | Sort-Object -Unique | ForEach-Object {
+      $s = $_
+      (ConvertTo-JsonValue $s) + ':[' + ((@($demergers.Keys | Where-Object { $_.StartsWith("$s|") } | Sort-Object) | ForEach-Object { ConvertTo-JsonRow $demergers[$_] }) -join ',') + ']'
     }) -join ",`n") + "`n}")
     ('"stocks":{' + "`n" + (($stocks.Keys | Sort-Object | ForEach-Object { (ConvertTo-JsonValue $_) + ':' + (ConvertTo-JsonRow $stocks[$_]) }) -join ",`n") + "`n}")
   ) -join ",`n") + "`n}`n"
