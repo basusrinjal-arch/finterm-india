@@ -1,8 +1,8 @@
 {
-"updated":"2026-12-29",
+"updated":"2026-12-30",
 "source":"NSE event calendar, trading holidays and FII/DII trading activity (nseindia.com)",
 "note":"results: [board meeting date, symbol, company, quarter end, in NIFTY 50]. flows: [buy, sell, net] in Rs crore, cash market. actions: [ex-date, symbol, notice].",
-"flows":{"date":"2026-12-29","fii":[13090.16,8359.14,4731.02],"dii":[14085.27,16179.36,-2094.09]},
+"flows":{"date":"2026-12-30","fii":[13379.39,13748.47,-369.08],"dii":[43576.54,41097.16,2479.38]},
 "holidays":{
 "2026-01-15":"Municipal Corporation Election - Maharashtra",
 "2026-01-26":"Republic Day",
@@ -26,16 +26,12 @@
 "2026-12-25":"Christmas"
 },
 "actions":[
-["2026-12-30","ASMS","Rights 22:63 @ Premium Rs 3.60/-"],
-["2026-12-30","IOC","Interim Dividend - Rs 3 Per Share"],
 ["2026-12-31","IRCON","Interim Dividend - Rs 2 Per Share"],
 ["2026-12-31","RVNL","Interim Dividend - Re 1 Per Share"],
 ["2027-01-01","IRCTC","Interim Dividend - Rs 6/- Per Share"],
 ["2027-01-08","STYLAMIND","Face Value Split (Sub-Division) - From Rs 5/- Per Share To Re 1/- Per Share"]
 ],
 "results":[
-["2026-12-31","SRGHFL","SRG Housing Finance","2026-09-30",0],
-["2026-12-31","TMCINDIA","TMC Transformers (India)","2026-09-30",0],
 ["2027-01-01","HEGAM","HEG Advanced Materials","2026-09-30",0],
 ["2027-01-02","GUJVICTORY","Gujarat Victory Forgings","2026-09-30",0],
 ["2027-01-07","ANANDRATHI","Anand Rathi Wealth","2026-12-31",0],
@@ -62,8 +58,10 @@
 ["2027-01-16","JKCEMENT","JK Cement","2026-12-31",0],
 ["2027-01-18","ULTRACEMCO","UltraTech Cement","2026-12-31",1],
 ["2027-01-19","ADANIENSOL","Adani Energy Solutions","2026-12-31",0],
+["2027-01-19","ATGL","Adani Total Gas","2026-12-31",0],
 ["2027-01-19","LTTS","L\u0026T Technology Services","2026-12-31",0],
 ["2027-01-19","NAM-INDIA","Nippon Life India Asset Management","2026-12-31",0],
+["2027-01-19","SMLMAH","SML Mahindra","2026-12-31",0],
 ["2027-01-20","ADANIPOWER","Adani Power","2026-12-31",0],
 ["2027-01-20","IDFCFIRSTB","IDFC First Bank","2026-12-31",0],
 ["2027-01-21","DRREDDY","Dr. Reddy\u0027s Laboratories","2026-12-31",1],
@@ -74,12 +72,14 @@
 ["2027-01-22","ATUL","Atul","2026-12-31",0],
 ["2027-01-22","CIPLA","Cipla","2026-12-31",1],
 ["2027-01-22","COFORGE","Coforge","2026-12-31",0],
+["2027-01-22","J\u0026KBANK","The Jammu \u0026 Kashmir Bank","2026-12-31",0],
 ["2027-01-22","MASTEK","Mastek","2026-12-31",0],
 ["2027-01-23","INDUSINDBK","IndusInd Bank","2026-12-31",0],
 ["2027-01-23","KOTAKBANK","Kotak Mahindra Bank","2026-12-31",1],
 ["2027-01-23","SBFC","SBFC Finance","2026-12-31",0],
 ["2027-01-25","CAMS","Computer Age Management Services","2026-12-31",0],
 ["2027-01-25","MAHLOG","Mahindra Logistics","2026-12-31",0],
+["2027-01-25","RML","Rane (Madras)","2026-12-31",0],
 ["2027-01-27","M\u0026MFIN","Mahindra \u0026 Mahindra Financial Services","2026-12-31",0],
 ["2027-01-27","SHREDIGCEM","Shree Digvijay Cement Co.Ltd","2026-12-31",0],
 ["2027-01-28","BIKAJI","Bikaji Foods International","2026-12-31",0],
@@ -113,6 +113,8 @@
 ["2027-02-10","MFSL","Max Financial Services","2026-12-31",0],
 ["2027-02-10","MINDTECK","Mindteck (India)","2026-12-31",0],
 ["2027-02-10","PGHL","Procter \u0026 Gamble Health","2026-12-31",0],
-["2027-02-12","HINDALCO","Hindalco Industries","2026-12-31",1]
+["2027-02-12","HINDALCO","Hindalco Industries","2026-12-31",1],
+["2027-02-12","RANEHOLDIN","Rane Holdings","2026-12-31",0],
+["2027-02-26","RAIN","Rain Industries","2026-12-31",0]
 ]
 }
