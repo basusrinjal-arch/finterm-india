@@ -2,7 +2,8 @@
 # Portfolio tab's ETF and G-Sec pickers.
 #   powershell -ExecutionPolicy Bypass -File tools\update-exchange-lists.ps1
 # Sources (NSE's public archives, no login):
-#   ETFs: content/equities/eq_etfseclist.csv (symbol, fund house, underlying index)
+#   ETFs: content/equities/eq_etfseclist.csv (symbol, fund house, underlying index); their closes from
+#   the bhavcopies below, and the fair value of one unit (NAV) from AMFI's daily list (amfiindia.com)
 #   G-Secs, state loans (SDLs), T-bills and Sovereign Gold Bonds: the daily cash-market
 #   bhavcopy. The last 10 trading days are read, so a security that did not trade on one
 #   day is still listed, with its latest close. Yahoo has no prices for these, so the app
@@ -63,6 +64,25 @@ function Get-EtfCategory($kind, $key) {
     default { return 'Equity ETF' }
   }
 }
+# the newest close of each symbol, with the close before it
+$last = @{}
+foreach ($b in $bhav) { foreach ($r in $b.rows) { if ($r.SctySrs -in 'EQ', 'BE' -and -not $last.ContainsKey($r.TckrSymb) -and [double]$r.ClsPric -gt 0) { $last[$r.TckrSymb] = @([double]$r.ClsPric, $b.date, [double]$r.PrvsClsgPric) } } }
+# AMFI's NAVs, by ISIN. They come out later than the closes, so each is kept with the close of its own
+# day: the gap between price and NAV only means something for one and the same day.
+$onDay = @{}
+foreach ($b in $bhav) { foreach ($r in $b.rows) { if ($r.SctySrs -in 'EQ', 'BE') { $onDay["$($r.TckrSymb)|$($b.date)"] = [double]$r.ClsPric } } }
+$navs = @{}
+try {
+  Get-NseFile 'https://www.amfiindia.com/spages/NAVAll.txt' (Join-Path $tmp 'nav.txt')
+  foreach ($line in [IO.File]::ReadLines((Join-Path $tmp 'nav.txt'))) {
+    $f = $line.Split(';'); if ($f.Count -lt 6) { continue }
+    $d = [datetime]::MinValue; $v = 0.0
+    if ([datetime]::TryParseExact($f[-1].Trim(), 'dd-MMM-yyyy', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$d) -and [double]::TryParse($f[-2], 'Float', [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -gt 0) {
+      foreach ($i in 1, 2) { if ($f[$i] -match '^INF') { $navs[$f[$i].Trim()] = @($v, $d.ToString('yyyy-MM-dd')) } }
+    }
+  }
+} catch { Write-Warning "ETF NAVs not loaded: $($_.Exception.Message)" }
+$withNav = 0
 $etfs = @()
 Get-NseFile 'https://nsearchives.nseindia.com/content/equities/eq_etfseclist.csv' (Join-Path $tmp 'etf.csv')
 foreach ($r in (Import-Csv (Join-Path $tmp 'etf.csv'))) {
@@ -84,7 +104,10 @@ foreach ($r in (Import-Csv (Join-Path $tmp 'etf.csv'))) {
   if ($sym -match 'BBETF(\d{2})(\d{2})$' -and $name -notmatch '20\d\d') {
     $name += ' ' + (Get-Culture).DateTimeFormat.GetAbbreviatedMonthName([int]$Matches[1]) + ' 20' + $Matches[2]
   }
-  $etfs += , @("$sym.NS", $name, $cat, [math]::Round([double]$value[$sym] / 1e7, 2))
+  $row = @("$sym.NS", $name, $cat, [math]::Round([double]$value[$sym] / 1e7, 2))
+  $c = $last[$sym]; $n = $navs[([string]$r.ISINNumber).Trim()]
+  if ($c) { $row += $c[0], $c[1], $c[2]; if ($n -and $onDay["$sym|$($n[1])"] -gt 0) { $row += $n[0], $n[1], $onDay["$sym|$($n[1])"]; $withNav++ } }
+  $etfs += , $row
 }
 
 # ---------- government securities ----------
@@ -179,10 +202,10 @@ $head = [ordered]@{
   updated = $today.ToString('yyyy-MM-dd')
   source  = 'NSE ETF list and cash-market bhavcopies (nsearchives.nseindia.com)'
   days    = @($bhav | ForEach-Object { $_.date })
-  note    = 'etfs: [symbol, name, category, traded value Rs cr over those days]. govt: the same, then NSE close and its date, and the maturity date where NSE gives one.'
+  note    = 'etfs: [symbol, name, category, traded value Rs cr over those days, NSE close, its date, the close before, then where AMFI has it the NAV, its date and the close on that date]. govt: the first four, then NSE close and its date, and the maturity date where NSE gives one.'
 }
 $json = ($head | ConvertTo-Json -Compress).TrimEnd('}') + ',"etfs":' + (ConvertTo-JsonRows $etfs) + ',"govt":' + (ConvertTo-JsonRows $govRows) + '}'
 [IO.File]::WriteAllText($out, $json, (New-Object Text.UTF8Encoding $false))
 Remove-Item -Recurse -Force $tmp
-Write-Host ("Wrote {0}: {1} ETFs, {2} government securities, {3:N0} KB" -f $out, $etfs.Count, $govRows.Count, ((Get-Item $out).Length / 1KB))
+Write-Host ("Wrote {0}: {1} ETFs, {4} with a NAV, {2} government securities, {3:N0} KB" -f $out, $etfs.Count, $govRows.Count, ((Get-Item $out).Length / 1KB), $withNav)
 $govRows | Group-Object { $_[2] } | ForEach-Object { Write-Host ("  {0}: {1}" -f $_.Name, $_.Count) }

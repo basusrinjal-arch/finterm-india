@@ -1,9 +1,9 @@
 {
-"updated":"2026-12-29",
+"updated":"2026-12-30",
 "date":"2026-12-29",
-"source":"NSE daily reports, index list and corporate actions (nseindia.com)",
-"note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %, company, industry if NSE gives one, 52-week high, 52-week low]; null = none. The previous close is restated for a split or bonus. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close, 52-week high, 52-week low]. splits: [first day at the new price, shares one became], bonus issues included.",
-"index":{"^CNXIT":[19.38,3.61,31752.1,31871.55,40301.4,25699.1],"^NSEBANK":[13.89,1,62849.75,63391.75,65193.4,49954.85],"^NSEI":[20.59,1.35,25274.85,25390.65,26373.2,22179.9]},
+"source":"NSE daily reports, index list and corporate actions (nseindia.com); SENSEX from BSE (bseindia.com)",
+"note":"stocks: [close, previous close, market cap Rs crore, P/E, dividend yield %, company, industry if NSE gives one, 52-week high, 52-week low]; null = none. The previous close is restated for a split or bonus. nifty50: [symbol, company, industry]. index: [P/E, dividend yield %, close, previous close, 52-week high, 52-week low], and for SENSEX (from BSE) its date. splits: [first day at the new price, shares one became], bonus issues included. demergers: [first day without the business, opening price, close before].",
+"index":{"^BSESN":[null,null,82181.98,82519.08,85883.5,71292.88,"2026-12-29"],"^CNXAUTO":[30.52,1.04,27956.05,27983.05],"^CNXENERGY":[12.92,2.58,36061.7,36210.45],"^CNXFMCG":[33.39,2.43,47545.2,47714],"^CNXIT":[19.38,3.61,31752.1,31871.55],"^CNXMETAL":[13.38,1.6,11313.65,11385.4],"^CNXPHARMA":[50.99,0.48,31700.55,31530.6],"^CNXREALTY":[38.48,0.45,916.1,924.05],"^CNXSC":[35,0.62,19640.45,19667.7],"^NSEBANK":[13.89,1,62849.75,63391.75],"^NSEI":[20.59,1.35,25274.85,25390.65],"^NSEMDCP50":[30.05,0.85,17727.65,17780.7]},
 "nifty50":[
 ["ADANIENT","Adani Enterprises","Metals \u0026 Mining"],
 ["ADANIPORTS","Adani Ports and Special Economic Zone","Services"],
@@ -457,6 +457,17 @@
 "ZFCVINDIA":[["2026-06-24",6]],
 "ZIMLAB":[["2022-12-22",3]],
 "ZYDUSWELL":[["2025-09-18",5]]
+},
+"demergers":{
+"BHAGYANGR":[["2026-10-08",39,454.55]],
+"GENUSPOWER":[["2026-02-06",249.9,253.85]],
+"GUJENERGY":[["2026-07-02",290,340]],
+"INDIAGLYCO":[["2026-09-02",225,1111.7]],
+"INOXGREEN":[["2026-07-31",174,175.25]],
+"KMSUGAR":[["2026-10-01",27.1,33.68]],
+"TRIVENI":[["2026-07-22",289.95,471.5]],
+"VEDL":[["2026-04-30",289.5,773.6]],
+"VERANDA":[["2026-10-06",28.4,212.76]]
 },
 "stocks":{
 "20MICRONS":[162.4,160.79,573,8.98,0.77,"20 Microns",null,233.53,129.61],

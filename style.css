@@ -245,8 +245,8 @@ summary.ict { margin: 0; }
 details[open] > summary.ict { margin-bottom: 6px; }
 .ir { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .ir:last-child { border-bottom: 0; }
-.ir span:first-child { color: var(--mut); }
-.ir span:last-child { font-weight: 550; text-align: right; }
+.ir > span:first-child { color: var(--mut); }
+.ir > span:last-child { font-weight: 550; text-align: right; }
 .ir span.up { color: var(--up); } .ir span.dn { color: var(--dn); }
 .ir > span:only-child { text-align: left; }
 
@@ -491,3 +491,29 @@ a { color: var(--saf2); }
   .hold td:nth-child(8)::before { content: 'P&L%'; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Check a tip: one line per finding */
+.tips { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 9px; }
+.tips li { display: flex; gap: 9px; font-size: 13px; line-height: 1.4; }
+.tips li > i { font-size: 17px; line-height: 1.1; flex: none; }
+.tips b { font-weight: 600; }
+.tips span { display: block; color: var(--mut); }
+.wn { color: var(--gold); }
+.imp-g { margin-bottom: 10px; }
+
+/* What did I really earn: the return, step by step */
+.ern { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.ern-t b { display: block; font-weight: 600; }
+.ern-t span, .ern-v span { display: block; font-size: 12.5px; color: var(--mut); }
+.ern-b i { display: block; height: 10px; border-radius: 0 4px 4px 0; }
+.ern-v { text-align: right; font-variant-numeric: tabular-nums; min-width: 104px; }
+@media (max-width: 560px) { .ern { grid-template-columns: minmax(0, 1fr) auto; } .ern-b { grid-column: 1 / -1; grid-row: 2; } }
+
+/* Lines drawn on the Technical chart */
+.draw { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-bottom: 10px; }
+.draw form { display: flex; gap: 6px; } .draw form input { width: 110px; }
+.draw ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; flex-basis: 100%; font-size: 13px; }
+.draw li { display: flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
+.draw .x-b { width: 28px; height: 28px; border: 0; background: none; color: var(--mut); cursor: pointer; border-radius: 4px; }
+.draw .x-b:hover { color: var(--ink); background: var(--sur2); }
+.wrapc { white-space: normal !important; min-width: 180px; }

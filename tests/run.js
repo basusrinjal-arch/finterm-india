@@ -14,7 +14,7 @@
   function fail(msg) { throw new Error(msg); }
   function ok(c, msg) { if (!c) fail(msg || 'expected truthy'); }
   function eq(a, b, msg) { if (a !== b) fail((msg || 'not equal') + ': got ' + JSON.stringify(a) + ', expected ' + JSON.stringify(b)); }
-  function near(a, b, tol, msg) { if (!(Math.abs(a - b) <= tol)) fail((msg || 'not near') + ': got ' + a + ', expected ' + b + ' +/- ' + tol); }
+  function near(a, b, tol, msg) { if (tol == null) tol = 1e-9; if (!(Math.abs(a - b) <= tol)) fail((msg || 'not near') + ': got ' + a + ', expected ' + b + ' +/- ' + tol); }
   function throws(fn, msg) { var t = false; try { fn(); } catch (e) { t = true; } if (!t) fail(msg || "expected an error"); }
 
   // ---------- safety ----------
@@ -871,7 +871,7 @@
   });
 
   test('sipEntries buys at the price paid before a demerger, not the restated one', function () {
-    var h = L.adjustDemergers({ dates: ['2026-04-29', '2026-04-30'], prices: [773.6, 271.55] }, L.demergersOf('VEDL.NS'));
+    var h = L.adjustDemergers({ dates: ['2026-04-29', '2026-04-30'], prices: [773.6, 271.55] }, L.demergersOf(null, 'VEDL.NS'));
     eq(h.prices[0], 289.5); var r = L.sipEntries(h, { amount: 5000, start: '2026-04-29', end: '2026-04-30', whole: true }).rows; eq(r.length, 1); eq(r[0].price, 773.6); eq(r[0].qty, 6);
   });
   test('sipEntries buys once a month, moves off closed days and reports gaps', function () {
@@ -1024,6 +1024,12 @@
     }
   });
 
+  if (isNode) test('every Indian index and share on the heatmap has an NSE close to fall back to', function () {
+    var st = require('../data/stocks.json'), H = require('../data.js').HEATMAP_DATA;
+    H.sector.concat(H.indices).forEach(function (d) { var q = L.closeQuote(st, L.heatmapYahooSymbol(d.s)); ok(q && isFinite(q.chgPct) && q.asOf, d.s); });
+    eq(L.closeQuote(st, L.heatmapYahooSymbol('SPX')), null);
+  });
+
   // ---------- search and links ----------
   test('searchStocks finds companies by symbol, name, initials and near misses', function () {
     var dir = [{ sym: '^NSEI', name: 'NIFTY 50' }, { sym: 'SBIN.NS', name: 'State Bank of India' }, { sym: 'NIFTYBEES.NS', name: 'Nippon Nifty 50 ETF' }];
@@ -1092,35 +1098,35 @@
   });
   test('adjustDemergers restates Tata Motors before its demerger', function () {
     var h = { dates: ['2025-10-10', '2025-10-13', '2025-10-14', '2025-10-15'], prices: [678.95, 660.75, 395.45, 390.85], opens: [684.8, null, 400, 403], highs: [690, 680, 421.55, 403], lows: [670, 658, 376.3, 388], adjPrices: [673.364, 655.314, 392.197, 387.634], volumes: [1, 2, 3, 4], adjusted: true, src: 'live' };
-    var r = L.adjustDemergers(h, L.demergersOf('TMPV.NS'));
-    near(L.demergersOf('TMPV.NS')[0].factor, 400 / 660.75, 1e-12);
+    var r = L.adjustDemergers(h, L.demergersOf(null, 'TMPV.NS'));
+    near(L.demergersOf(null, 'TMPV.NS')[0].factor, 400 / 660.75, 1e-12);
     eq(r.prices.join(), '411.02,400,395.45,390.85'); near(r.opens[0], 414.558, 1e-2); eq(r.opens[1], null); eq(r.opens[2], 400); near(r.highs[1], 411.654, 1e-2); near(r.lows[1], 398.335, 1e-2);
     near(r.adjPrices[2] / r.adjPrices[1], 392.197 / 655.314 / (400 / 660.75), 1e-9); eq(r.volumes, h.volumes); eq(r.dates, h.dates); eq(r.adjusted, true);
     eq(r.tradedPrices, h.prices, 'what the shares traded at'); eq(h.prices[0], 678.95, 'the original is left alone');
-    eq(L.adjustDemergers(r, L.demergersOf('TMPV.NS')), r, 'only once');
+    eq(L.adjustDemergers(r, L.demergersOf(null, 'TMPV.NS')), r, 'only once');
     eq(L.cutHistory(r, '1mo').tradedPrices.length, 4);
   });
   test('adjustDemergers leaves other stocks and ranges alone', function () {
-    eq(L.demergersOf('TMPV.BO').length, 1); ['ITC.NS', 'TMCV.NS', 'TMPV', '^NSEI', 'constructor.NS', undefined].forEach(function (s) { eq(L.demergersOf(s).length, 0, String(s)); });
-    function same(h) { eq(L.adjustDemergers(h, L.demergersOf('TMPV.NS')), h); }
+    eq(L.demergersOf(null, 'TMPV.BO').length, 1); ['ITC.NS', 'TMCV.NS', 'TMPV', '^NSEI', 'constructor.NS', undefined].forEach(function (s) { eq(L.demergersOf(null, s).length, 0, String(s)); });
+    function same(h) { eq(L.adjustDemergers(h, L.demergersOf(null, 'TMPV.NS')), h); }
     same({ dates: ['2025-10-14', '2025-10-15'], prices: [395.45, 390.85], opens: [400, 403] });
     same({ dates: ['2025-10-15', '2025-10-16'], prices: [390.85, 396.8], opens: [403, 395.45] });
     same({ dates: ['2025-10-13', '2025-10-14'], prices: [400, 395.45] }); same({ dates: ['2025-10-13', '2025-10-14'], prices: [454.95, 395.45] });
   });
   test('adjustDemergers handles two demergers of one stock, and prices without opens', function () {
     var h = { dates: ['2024-07-10', '2024-07-11', '2025-05-13', '2025-05-14'], prices: [3156.1, 2001.3, 1564.3, 551.2] };
-    var l = L.demergersOf('RAYMOND.NS'); eq(l.length, 2);
+    var l = L.demergersOf(null, 'RAYMOND.NS'); eq(l.length, 2);
     var r = L.adjustDemergers(h, l); eq(r.prices.join(), '639.68,671.66,525,551.2'); eq(r.tradedPrices, h.prices); eq(L.adjustDemergers(r, l), r, 'only once');
     eq(L.cutHistory({ dates: ['2024-07-10'], prices: [1] }, '1y').prices.length, 1);
   });
   test('the smallest demerger is told apart from one already restated', function () {
-    var l = L.demergersOf('JHS.NS'), h = { dates: ['2023-09-08', '2023-09-11'], prices: [26.15, 24.7] }, r = L.adjustDemergers(h, l);
+    var l = L.demergersOf(null, 'JHS.NS'), h = { dates: ['2023-09-08', '2023-09-11'], prices: [26.15, 24.7] }, r = L.adjustDemergers(h, l);
     eq(r.prices.join(), '24.75,24.7'); eq(L.adjustDemergers(r, l), r);
   });
   test('every demerger listed is a fall, on a weekday, in date order', function () {
     var n = 0;
     'AARTIIND ABFRL ALLCARGO ARSHIYA BHAGYANGR CHEMBOND CPCAP DBREALTY DCMSRIND DHAMPURSUG GHCL HEGAM HERCULES INDIAGLYCO JHS KHADIM KMSUGAR MHLXMIRU MIRZAINT NIITLTD QUESS RAYMOND ROSSELLIND SANOFI SCI SEMAC SHANKARA SKFINDIA STAR STLTECH TMPV TRIVENI VEDL VERANDA'.split(' ').forEach(function (s) {
-      var l = L.demergersOf(s + '.NS'); ok(l.length > 0, s); n += l.length;
+      var l = L.demergersOf(null, s + '.NS'); ok(l.length > 0, s); n += l.length;
       l.forEach(function (d, i) { ok(L.isISODate(d.date) && d.factor > 0.05 && d.factor < 0.95, s); var w = new Date(d.date + 'T00:00:00Z').getUTCDay(); ok(w > 0 && w < 6, s); ok(!i || l[i - 1].date < d.date, s); });
     });
     eq(n, 36);
@@ -1128,11 +1134,21 @@
   test('the watchlist and the 52-week range allow for a demerger', function () {
     var days = ['2026-04-28', '2026-04-29', '2026-04-30', '2026-12-24'], c = [760, 773.6, 271.55, 222.4];
     var x = L.sparkEntry(SP, 'VEDL.NS', { close: c, timestamp: days.map(at), previousClose: 222 }); eq(x.closes.join(), '284.41,289.5,271.55,222.4');
-    var h = L.adjustDemergers({ dates: days, prices: c, highs: [795, 780, null, 225], lows: [750, 760, 270, 221] }, L.demergersOf('VEDL.NS')), f = 289.5 / 773.6;
-    var r = L.demergerRange(h, 'VEDL.NS', 222.4); near(r.hi, 795 * f, 1e-9); eq(r.lo, 221); eq(L.demergerRange(h, 'VEDL.NS', 210).lo, 210, 'a new low now');
-    eq(L.demergerRange(h, 'TCS.NS', 222.4), null); eq(L.demergerRange(h, 'TMPV.NS', 222.4), null, 'more than a year ago'); eq(L.demergerRange(null, 'VEDL.NS', 1), null);
+    var h = L.adjustDemergers({ dates: days, prices: c, highs: [795, 780, null, 225], lows: [750, 760, 270, 221] }, L.demergersOf(null, 'VEDL.NS')), f = 289.5 / 773.6;
+    var r = L.demergerRange(null, h, 'VEDL.NS', 222.4); near(r.hi, 795 * f, 1e-9); eq(r.lo, 221); eq(L.demergerRange(null, h, 'VEDL.NS', 210).lo, 210, 'a new low now');
+    eq(L.demergerRange(null, h, 'TCS.NS', 222.4), null); eq(L.demergerRange(null, h, 'TMPV.NS', 222.4), null, 'more than a year ago'); eq(L.demergerRange(null, null, 'VEDL.NS', 1), null);
     var row = [222.4, 225, 1, 1, 1, 'Vedanta', null, 795, 221.12], st = { date: '2026-12-24', index: {}, stocks: { VEDL: row, TCS: row } };
     eq(L.closeQuote(st, 'VEDL.NS').hi52, undefined, 'no range rather than the old prices'); eq(L.closeQuote(st, 'TCS.NS').hi52, 795); eq(L.closeQuote(st, 'VEDL.NS').price, 222.4);
+  });
+  test('demergers found by the nightly refresh are used without being typed in', function () {
+    var st = { date: '2026-12-29', index: {}, stocks: { GUJENERGY: [300, 299, 1, 1, 1, 'G', null, 420, 250] }, demergers: { GUJENERGY: [['2026-07-02', 290, 340]], GENUSPOWER: [['2026-02-06', 249.9, 253.85]], VEDL: [['2026-04-30', 289.5, 773.6]] } };
+    var l = L.demergersOf(st, 'GUJENERGY.NS'); eq(l.length, 1); eq(l[0].date, '2026-07-02'); near(l[0].factor, 290 / 340, 1e-12); eq(L.demergersOf(null, 'GUJENERGY.NS').length, 0);
+    eq(L.demergersOf(st, 'GENUSPOWER.NS').length, 0, 'too small to tell from an ordinary day'); eq(L.demergersOf(st, 'VEDL.NS').length, 1, 'not counted twice'); eq(L.demergersOf(st, 'constructor.NS').length, 0);
+    var h = { dates: ['2026-07-01', '2026-07-02'], prices: [340, 300.05], opens: [335, 290] }, r = L.adjustDemergers(h, l);
+    eq(r.prices.join(), '290,300.05'); eq(L.adjustDemergers(r, l), r, 'only once');
+    // the close alone would look like the demerger here, but the opening price says Yahoo had restated it
+    var done = { dates: ['2026-07-01', '2026-07-02'], prices: [290, 262], opens: [288, 290] }; eq(L.adjustDemergers(done, l), done);
+    eq(L.closeQuote(st, 'GUJENERGY.NS').hi52, undefined);
   });
   test('dropHolidays removes bars on days NSE was shut', function () {
     var h = { dates: ['2026-01-14', '2026-01-15', '2026-01-16', '2026-01-26'], prices: [421, 421, 418.2, 418.2], volumes: [10, 0, 20, null], opens: [426, 421, 424, 418.2], src: 'live' };
@@ -1219,6 +1235,80 @@
     eq(L.installWay('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36', 10), '');
     eq(L.installWay(undefined, 0), '');
   });
+  // ---------- figures from company results, tips and selling ----------
+  test('results give ROE, debt to equity and three-year growth, and nothing where they can not', function () {
+    var R = { results: { A: ['2026-03-31', 'C', 'company', 200, 30, 150, 75, 20, 100, 15, 1], B: ['2026-03-31', 'S', 'bank', 90, -5, -20, null, null, 80, -2, 2] } };
+    var a = L.resultsOf(R, 'A.NS'), b = L.resultsOf(R, 'B.NS');
+    near(a.roe, 0.2); near(a.debtEq, 0.5); near(a.profitGrowth, Math.pow(2, 1 / 3) - 1); eq(a.group, true);
+    eq(b.roe, null); eq(b.debtEq, null); eq(b.profitGrowth, null); eq(L.resultsOf(R, 'A.BO'), null); eq(L.resultsOf(R, 'toString.NS'), null); eq(L.resultsOf(null, 'A.NS'), null);
+  });
+  test('growthNeeded: growing at the answer really gives the return asked for', function () {
+    near(L.growthNeeded(20, 0, 0.12, 20, 10), 0.12); near(L.growthNeeded(20, 0.02, 0.12, 20, 10), 0.1);
+    var g = L.growthNeeded(60, 0, 0.12, 20, 10), end = Math.pow(1 + g, 10) * 20; // earnings of 1 now, price 60
+    near(Math.pow(end / 60, 1 / 10) - 1, 0.12); ok(g > 0.24);
+    eq(L.growthNeeded(null, 0, 0.12, 20, 10), null); eq(L.growthNeeded(-5, 0, 0.12, 20, 10), null); eq(L.growthNeeded(20, 0, 0.12, 20, 0), null);
+  });
+  test('checks: flags, days to sell and warning signs', function () {
+    var ck = { days: 20, date: '2026-12-29', checks: { BIG: ['EQ', 0, 100000, 51, 20, 0, 0, ''], BAD: ['BZ', 2, 0.5, null, 20, 4, 12, 'g2 i h'] } };
+    var big = L.checksOf(ck, 'BIG.NS'), bad = L.checksOf(ck, 'BAD.NS');
+    eq(big.value, 1e10); eq(bad.flags.g, 2); eq(bad.flags.i, 1); eq(L.checksOf(ck, 'NONE.NS'), null); eq(L.checksOf(null, 'BIG.NS'), null);
+    eq(L.exitPlan(1e5, big).days, 1); eq(L.exitPlan(1e5, big).level, 'good');
+    eq(L.exitPlan(1e5, bad).days, 20); eq(L.exitPlan(1e5, bad).level, 'mid'); eq(L.exitPlan(1e6, bad).level, 'bad'); eq(L.exitPlan(1e5, { value: 0, low: 0 }).days, null);
+    eq(L.exitPlan(5e4 * 0.1 * 3, bad).days, 3, 'no rounding up from floating point');
+    var t = L.tipChecks({ ck: bad, res: { end: '2026-03-31', profit: -5, own: 10, debtEq: 3 }, mcapCr: 40, pe: null, prices: [] }), names = t.map(function (x) { return x.t; });
+    ['On an NSE watch list', 'Marked for insolvency', 'In the Z group', 'Stuck at the upper limit', 'Closed at the lower limit', 'It lost money', 'High debt', 'A small company', 'Hardly traded'].forEach(function (n) { ok(names.indexOf(n) >= 0, n); });
+    ok(t[0].bad === 2 && t[t.length - 1].bad <= t[0].bad); ok(names.indexOf('Trades freely') < 0 && names.indexOf('Not on NSE\'s watch lists') < 0);
+    eq(L.tipChecks({ ck: big, res: { end: '2026-03-31', profit: 500 }, mcapCr: 1e5, pe: 20 }).filter(function (x) { return x.bad; }).length, 0);
+    var up = []; for (var i = 0; i < 80; i++) up.push(i < 20 ? 100 : 100 + (i - 19) * 2);
+    ok(L.tipChecks({ prices: up }).some(function (x) { return x.t === 'The price has already run up'; }));
+  });
+  test('ETFs keep their last close with its date, and what their holdings were worth', function () {
+    var p = L.prepareListed([['NIFTYBEES.NS', 'Nippon Nifty', 'Equity ETF', 50, 285.99, '2026-12-30', 287.34, 288.46, '2026-12-29', 287.34], ['OLD.NS', 'Old', 'Equity ETF', 1]]), it = p[0], q = L.listedQuote(it);
+    eq(q.price, 285.99); eq(q.asOf, '2026-12-30'); eq(q.src, 'close'); near(q.chg, -1.35, 1e-6); near(it.nav.gap, 287.34 / 288.46 - 1, 1e-9);
+    eq(L.listedQuote(p[1]), null); eq(L.listedQuote(null), null);
+  });
+  // ---------- what did I really earn ----------
+  test('reallyEarned: costs, tax and inflation each take their part', function () {
+    var rules = { from: 2025, to: 2026, equityShort: 20, long: 12.5, equityExempt: 125000 }, cpi = { last: '2026-12', index: { '2024-12': 100, '2026-12': 110 } };
+    var tx = [{ id: 1, typ: 'stock', sym: 'A.NS', side: 'buy', qty: 1000, price: 1000, date: '2024-12-30' }];
+    var o = { txns: tx, holdings: [{ key: 'A.NS', typ: 'stock', qty: 1000, price: 1500 }], pays: [], cost: function (t, s, a) { return a * 0.001; }, bucket: function () { return 'longEq'; }, rules: rules, slab: 0.3, cpi: cpi, today: '2026-12-30' };
+    var r = L.reallyEarned(o);
+    near(r.steps[0].gain, 500000); near(r.costs, 2500); near(r.tax, (500000 - 125000) * 0.125 * 1.04, 1e-6);
+    near(r.steps[2].gain, 500000 - 2500 - 48750, 1e-6); near(r.steps[0].rate, Math.sqrt(1.5) - 1, 1e-3);
+    near(r.inflation, Math.sqrt(1.1) - 1, 1e-3); near(1 + r.steps[3].rate, (1 + r.steps[2].rate) / (1 + r.inflation), 1e-3);
+    o.pays = [{ date: '2026-06-01', amt: 1000 }]; near(L.reallyEarned(o).tax - r.tax, 312, 1e-6);
+    o.cpi = null; eq(L.reallyEarned(o).steps[3], null);
+    o.txns = [Object.assign({}, tx[0], { date: null })]; eq(L.reallyEarned(o).reason, 'undated');
+    eq(L.cpiAt(cpi, '2027-03-01'), 110); eq(L.cpiAt(cpi, '2001-01-01'), null);
+  });
+  test('tradeCost: a share sale of Rs 1 lakh, and a fund', function () {
+    var C = { stt: 0.001, exchange: 0.0000317, gst: 0.18, stamp: 0.00015, demat: 15.34, fundStamp: 0.00005, fundStt: 0.00001 };
+    near(L.tradeCost(C, 'stock', 'sell', 1e5, 0), 100 + 3.17 * 1.18 + 15.34, 1e-6); near(L.tradeCost(C, 'stock', 'buy', 1e5, 0.005), 100 + (500 + 3.17) * 1.18 + 15, 1e-6);
+    near(L.tradeCost(C, 'mf', 'buy', 1e5, 0.005), 5, 1e-6); near(L.tradeCost(C, 'etf', 'sell', 0, 0), 0);
+  });
+  // ---------- Supertrend, VWAP and drawn lines ----------
+  test('supertrend follows a rise from below, turns on a crash and stays above the fall', function () {
+    var h = { prices: [], highs: [], lows: [] };
+    for (var i = 0; i < 60; i++) { var c = i < 35 ? 100 + i : 134 - (i - 34) * 5; h.prices.push(c); h.highs.push(c + 1); h.lows.push(c - 1); }
+    var s = L.supertrend(h, 10, 3);
+    eq(s.up[5], null); ok(s.up[30] < h.prices[30] && s.down[30] == null); ok(s.down[45] > h.prices[45] && s.up[45] == null);
+    for (var k = 12; k < 34; k++) ok(s.up[k] >= s.up[k - 1], 'never moves away while rising');
+    for (k = 0; k < 60; k++) ok(s.up[k] == null || s.down[k] == null);
+  });
+  test('vwapFrom weights by volume', function () {
+    var v = L.vwapFrom({ prices: [100, 200], highs: [100, 200], lows: [100, 200], volumes: [300, 100] });
+    eq(v[0], 100); eq(v[1], 125); eq(L.vwapFrom({ prices: [1, 2], highs: [1, 2], lows: [1, 2], volumes: [] })[1], null);
+  });
+  test('drawn lines: values on the chart, clean-up and backup', function () {
+    var D = ['2026-01-01', '2026-01-02', '2026-01-05', '2026-01-06', '2026-01-07'];
+    eq(L.drawnValues({ a: D[1], p: 10, b: D[3], q: 20 }, D).join(), ',10,15,20,25'); eq(L.drawnValues({ a: D[2], p: 7 }, D).join(), '7,7,7,7,7');
+    eq(L.drawnValues({ a: '2025-01-01', p: 5, b: '2025-02-01', q: 6 }, D).filter(function (x) { return x != null; }).length, 0);
+    var s = L.sanitizeDrawn({ 'TCS.NS': [{ a: D[0], p: 5, on: D[4] }, { a: D[3], p: 5, b: D[0], q: 6 }, { a: 'x', p: 5 }], 'bad sym<': [{ a: D[0], p: 5 }] });
+    eq(JSON.stringify(s), '{"TCS.NS":[{"a":"2026-01-01","p":5,"on":"2026-01-07"}]}'); eq(JSON.stringify(L.sanitizeDrawn([1])), '{}');
+    var b = L.makeBackup({ txns: [], alerts: [], lists: { active: 0, lists: [{ name: 'A', syms: ['TCS.NS'] }] }, targets: {}, drawn: s }, '2026-12-30T00:00:00Z');
+    eq(JSON.stringify(L.readBackup(JSON.parse(JSON.stringify(b))).drawn), JSON.stringify(s));
+  });
+
   if (isNode) test('the app files that manifest.json and sw.js name are all there', function () {
     var fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..');
     function read(f) { return fs.readFileSync(path.join(dir, f), 'utf8'); }

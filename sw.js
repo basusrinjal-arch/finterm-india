@@ -15,7 +15,7 @@ var PAGE = 'finterm-page-' + VERSION, DATA = 'finterm-data', LIBS = 'finterm-lib
 var CHARTS = 'finterm-charts-1'; // written and read by app.js: the charts of stocks you opened
 var ROOT = new URL('./', self.location).href;
 var LIB_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
-var FIRST_DATA = ['data/stocks.json', 'data/market.json', 'data/options.json', 'data/exchange.json'];
+var FIRST_DATA = ['data/stocks.json', 'data/market.json', 'data/options.json', 'data/exchange.json', 'data/checks.json', 'data/results.json', 'data/cpi.json'];
 
 function need(r) { if (!r.ok) throw new Error('HTTP ' + r.status + ' for ' + r.url); return r; }
 function within(ms, p) {
