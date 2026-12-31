@@ -500,6 +500,15 @@ a { color: var(--saf2); }
 .tips span { display: block; color: var(--mut); }
 .wn { color: var(--gold); }
 .imp-g { margin-bottom: 10px; }
+.imp-w { display: flex; gap: 9px; margin-bottom: 12px; padding: 10px 12px; font-size: 13px; line-height: 1.45; background: var(--sur2); border-left: 3px solid var(--gold); }
+.imp-w > i { font-size: 17px; line-height: 1.1; flex: none; }
+
+/* Plain answers above a backtest, and the market mood line */
+.ans { margin-bottom: 14px; }
+.ans .kg3 { margin-bottom: 6px; }
+.mood { margin-bottom: 14px; }
+.mood-l { font-size: 16px; line-height: 1.4; margin-bottom: 6px; }
+@media (max-width: 760px) { .ans .kg3 { grid-template-columns: 1fr; } }
 
 /* What did I really earn: the return, step by step */
 .ern { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }

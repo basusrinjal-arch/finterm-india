@@ -993,7 +993,10 @@ function renderImplied() {
   function yr(x) { return (x >= 0 ? '+' : '-') + f1(Math.abs(x) * 100) + '%'; }
   var past = res && res.profitGrowth, cmp = past == null ? (res && res.profit > 0 && res.profit0 != null && res.profit0 <= 0 ? 'It made a loss three years before its last results, so there is no past growth to compare with.' : 'Its past growth could not be read, so there is nothing to compare with.')
     : 'Over the last three years its profit ' + (past >= 0 ? 'grew ' : 'fell ') + f1(Math.abs(past) * 100) + '% a year' + (past > 0 && g > past * 1.1 ? ', which is slower than that.' : past > 0 && g > 0 ? ', which is about as fast or faster.' : '.');
+  var issue = shareIssue(res, splitsOf(nseStocks, q.sym), q.mcapCr > 0 && q.figDate ? { shares: q.mcapCr / q.price, date: q.figDate } : null);
   out.innerHTML = '<div class="imp-g"><div class="kv">' + yr(g) + ' a year</div><div class="ks">is how fast its profit per share has to grow, for ' + n + ' years, for you to earn ' + f1(want * 100) + '% a year from today\'s price. ' + cmp + '</div></div>'
+    + (issue ? '<div class="imp-w"><i class="ti ti-alert-circle wn" aria-hidden="true"></i><div><b>Be careful with that comparison.</b> The company has ' + Math.round(issue.more * 100) + '% more shares than three years before, not counting splits and bonuses. That usually means a merger, or new shares sold to raise money. The profit is now shared among more shares'
+      + ', so profit per share ' + (issue.growth >= 0 ? 'grew only about ' : 'fell about ') + f1(Math.abs(issue.growth) * 100) + '% a year. Compare the ' + yr(g) + ' with that.</div></div>' : '')
     + '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>If you want to earn</th>' + [15, 20, 30, 40].map(function (p) { return '<th>P/E ' + p + ' at the end</th>'; }).join('') + '</tr></thead><tbody>'
     + [0.08, 0.12, 0.15].map(function (w) { return '<tr><td>' + Math.round(w * 100) + '% a year</td>' + [15, 20, 30, 40].map(function (p) { return '<td>' + yr(growthNeeded(q.pe, y, w, p, n)) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>'
     + '<div class="note">Today\'s price is ' + f1(q.pe) + ' times a year\'s profit (NSE, ' + fmtDay(q.figDate) + '), and the dividend yield of ' + f2(y * 100) + '% is taken to stay the same. The P/E at the end is your guess, and it changes the answer a lot. This turns a price into the growth it needs; it doesn\'t say whether the company will manage it.</div>';
@@ -1734,7 +1737,32 @@ var HM_FRESH_MS = 15 * 60000;
 var hmLive = {}, hmLoading = 0;
 
 function heatmapTiles(view) { return view === 'nifty50' ? largestNifty50(nseStocks, 25) : HEATMAP_DATA[view] || []; }
+// Market mood: one line on today's market, above the heatmap.
+var moodSeq = 0;
+function loadMood() {
+  var seq = ++moodSeq, got = {};
+  function done() {
+    if (seq !== moodSeq || !('n' in got) || !('v' in got)) return;
+    var m = marketMood(got.n && got.n.prices, got.v && got.v.prices), line = [], more = [];
+    if (m.nifty) {
+      line.push('the Nifty 50 is <b>' + (m.nifty.above ? 'above' : 'below') + '</b> its 200-day average');
+      more.push('The Nifty 50 is at ' + Math.round(m.nifty.now).toLocaleString('en-IN') + ', ' + f1(Math.abs(m.nifty.gap) * 100) + '% ' + (m.nifty.above ? 'above' : 'below') + ' the average of its last 200 closes (' + Math.round(m.nifty.avg).toLocaleString('en-IN') + ').');
+    }
+    if (m.vix) {
+      line.push('India VIX is <b>' + (m.vix.level === 'normal' ? 'around its usual level' : m.vix.level) + '</b>');
+      more.push('India VIX, the size of move traders expect over the next month in either direction, is at ' + f1(m.vix.now) + ': higher than on ' + Math.round(m.vix.below * 100) + '% of days in the past year.');
+    }
+    if (!line.length) { $('mood-l').textContent = 'Today\'s Nifty 50 and India VIX prices did not load.'; $('mood-n').textContent = ''; return; }
+    var s = line.join(', and '), h = m.nifty ? got.n : got.v, sim = h.src === 'seeded';
+    $('mood-l').innerHTML = s.charAt(0).toUpperCase() + s.slice(1) + '.';
+    $('mood-n').textContent = histNote(h) + more.join(' ') + (!m.vix ? (sim ? ' There is no simulated India VIX.' : ' India VIX did not load.') : !m.nifty ? ' The Nifty 50 did not load.' : '')
+      + (sim ? '' : ' Prices up to ' + fmtDay(h.dates[h.dates.length - 1]) + '. This describes the market now. It doesn\'t predict what comes next.');
+  }
+  fetchHistory('^NSEI', '1y', function (h) { got.n = h; done(); });
+  fetchHistory('^INDIAVIX', '1y', function (h) { got.v = h; done(); });
+}
 function buildHeatmap() {
+  loadMood();
   var view = $('hm-view').value;
   if (view === 'nifty50' && !nseStocks) {
     $('hm-grid').innerHTML = ''; $('hm-src').textContent = 'Loading the NIFTY 50 list...';
@@ -2027,6 +2055,7 @@ function doBacktest() {
     $('bt-note').textContent = histNote(hist) + 'Signals act at the next session\'s ' + (opens ? 'open' : 'close') + '. Costs ' + costBps + ' bp per side (' + fIN(res.costsPaid) + ' paid). '
       + (hist.adjusted ? 'Prices adjusted for dividends. ' : 'Prices not dividend-adjusted (' + (hist.src === 'seeded' ? 'simulated data' : 'not provided') + '). ')
       + 'Sharpe is in excess of the ' + RBI_POLICY.repo.toFixed(2) + '% repo rate. Invested ' + f1(res.exposure) + '% of days. Buy and hold pays the same costs. Past results on one stock and one period say little about the future.';
+    renderAnswers(closes, strat, capital, opts, res, bh, hist);
     dC('bt-c');
     addNiftyToBacktest(++btSeq, period, dates.slice(0, equity.length), capital);
     var bhEquity = bh.equity;
@@ -2034,6 +2063,19 @@ function doBacktest() {
     CH['bt-c'] = new Chart($('bt-c').getContext('2d'), { type: 'line', data: { labels: dates.slice(0, equity.length), datasets: [{ label: 'Strategy', data: equity, borderColor: C.up, borderWidth: 1.5, pointRadius: 0, fill: false }, { label: 'Buy and hold', data: bhEquity, borderColor: C.mut, borderWidth: 1, pointRadius: 0, fill: false, borderDash: [5, 3] }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: true, labels: { color: C.mut, font: { size: 11 }, boxWidth: 10, padding: 6 } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7, maxRotation: 0, color: C.mut, font: { size: 11 }, callback: dayTick } }, y: { grid: { color: fade(C.mut, 0.1) }, ticks: { color: C.mut, font: { size: 11 }, callback: function (v) { return fIN(v); } } } } } });
   });
 }
+
+// The three plain answers above the backtest's figures.
+function renderAnswers(closes, strat, capital, opts, res, bh, hist) {
+  var box = $('bt-ans'), ask = !!STRATEGY_GRID[strat];
+  box.style.display = ask ? '' : 'none';
+  if (!ask) return;
+  var wf = walkForward(closes, strat, capital, { costBps: opts.costBps, rfAnnual: opts.rfAnnual, opens: opts.opens, train: 252, test: wfWindow(closes.length) });
+  var list = backtestAnswers({ res: res, bh: bh, wf: wf, edge: breakEvenCost(closes, strat, capital, opts), costBps: opts.costBps });
+  var CLS = { good: ' up', bad: ' dn', mid: ' wn', none: '' };
+  $('bt-ans-l').innerHTML = list.map(function (x) { return '<div class="kc"><div class="kl">' + escapeHTML(x.q) + '</div><div class="kv' + CLS[x.level] + '">' + escapeHTML(x.a) + '</div><div class="ks">' + escapeHTML(x.d) + '</div></div>'; }).join('');
+  $('bt-ans-n').textContent = (hist.src === 'seeded' ? 'SIMULATED prices. ' : '') + '"Not proven" means it came out ahead, but on fewer than ' + ENOUGH_TRADES + ' finished trades. A "Yes" is about the past, on one share.';
+}
+function wfWindow(days) { return days >= 1000 ? 126 : 63; } // length of each stretch of unseen days
 
 // Drawdowns of the strategy and of buy and hold, with the dates of each one's deepest fall.
 function renderDrawdown(dates, equity, bhEquity) {
@@ -2363,7 +2405,7 @@ function doWalkForward() {
 function finishWalkForward(sym, strat, capital, costBps, hist, bench, fail) {
   var closes = hist.adjPrices || hist.prices, dates = hist.dates;
   var opens = hist.opens ? adjustOpens(hist.opens, hist.prices, closes) : null;
-  var test = closes.length >= 1000 ? 126 : 63;
+  var test = wfWindow(closes.length);
   var w = walkForward(closes, strat, capital, { costBps: costBps, rfAnnual: RBI_REPO, opens: opens, train: 252, test: test });
   if (!w) { fail('Not enough history for ' + sym + ': a walk-forward test needs at least ' + (252 + test) + ' trading days.'); return; }
   $('bt-wf-load').style.display = 'none';

@@ -1,5 +1,5 @@
 # Rebuilds data/results.json: sales, profit, shareholders' money and debt of each company's last full
-# year, and its sales and profit three years before, for the Analyse tab.
+# year, its sales and profit three years before, and its number of shares then and now, for the Analyse tab.
 #   powershell -ExecutionPolicy Bypass -File tools\update-results-data.ps1        filings of the last two weeks
 #   powershell -ExecutionPolicy Bypass -File tools\update-results-data.ps1 -All   every company whose newest filing isn't here yet
 # (about 10 minutes from nothing; delete data/results.json first to read everything again)
@@ -63,6 +63,8 @@ function Read-Form($t, $x, [switch]$old) {
     }
     if ($k -lt 0.3 -or $k -gt 3) { $script:odd += "$($x.sym)$(if ($old) { ' (before)' }), "; return }
   }
+  # the shares it had at the year end, so profit can be compared share for share
+  $shares = if ($paid -gt 0 -and $face -gt 0) { $paid / $face }
   $sales = First-Of $y $(if ($kind -in 'bank', 'insurer') { , 'Income' } else { 'RevenueFromOperations', 'Income' })
   $own = First-Of $e @('EquityAttributableToOwnersOfParent', 'Equity')
   if ($null -eq $own) { $cap = First-Of $e @('EquityShareCapital', 'ShareCapital', 'Capital'); $res = First-Of $e @('OtherEquity', 'ReservesAndSurplus'); if ($cap) { $own = $cap + $res } }
@@ -75,7 +77,7 @@ function Read-Form($t, $x, [switch]$old) {
     if ($sales -gt 0 -and $null -ne $pbt) { $margin = ($pbt + $y['FinanceCosts'] + $y['DepreciationDepletionAndAmortisationExpense'] + $y['DepreciationAndAmortisationExpense'] - $y['OtherIncome']) / $sales * 100 }
     if ([math]::Abs($margin) -gt 200) { $margin = $null }
   }
-  @{ kind = $kind; sales = $sales; profit = $profit; own = $own; debt = $debt; margin = $margin }
+  @{ kind = $kind; sales = $sales; profit = $profit; own = $own; debt = $debt; margin = $margin; shares = $shares }
 }
 function Get-Filings($q) {
   # in one page: NSE's order changes between pages, so some companies would be on none of them
@@ -87,15 +89,20 @@ function Get-Filings($q) {
 }
 # The best filings of each company first: group figures, then the newest.
 function Get-Best($rows) { $h = @{}; foreach ($g in ($rows | Group-Object { $_.sym })) { $h[$g.Name] = @($g.Group | Sort-Object @{ e = { $_.basis } }, @{ e = { $_.seq }; Descending = $true }) }; $h }
+function Get-Shares($v) { if ($null -ne $v) { [math]::Round($v / 1e7, 4) } }
 function Get-Cr($v) { if ($null -ne $v) { $c = $v / 1e7; [math]::Round($c, $(if ([math]::Abs($c) -lt 100) { 2 } else { 0 })) } }
 
 $script:odd = ''
-$had = @{}
-if (Test-Path -LiteralPath $out) { foreach ($p in (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($out))).results.PSObject.Properties) { $had[$p.Name] = @($p.Value) } }
+$had = @{}; $short = @{}
+if (Test-Path -LiteralPath $out) { foreach ($p in (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($out))).results.PSObject.Properties) {
+  $r = @($p.Value)
+  if ($r.Count -lt 13) { $short[$p.Name] = 1; $r += @($null) * (13 - $r.Count) }   # from before share counts were kept
+  $had[$p.Name] = $r
+} }
 $today = [DateTime]::UtcNow.AddHours(5.5).Date
 $new = @{}
-# not read again: filings already here
-function Select-New($best) { foreach ($s in @($best.Keys)) { $o = $had[$s]; if ($o -and ($best[$s] | Where-Object { $_.seq -eq [long]$o[10] -and $_.basis -eq $best[$s][0].basis })) { $best.Remove($s) } }; $best }
+# not read again: filings already here, share counts included
+function Select-New($best) { foreach ($s in @($best.Keys)) { $o = $had[$s]; if ($o -and -not $short[$s] -and ($best[$s] | Where-Object { $_.seq -eq [long]$o[10] -and $_.basis -eq $best[$s][0].basis })) { $best.Remove($s) } }; $best }
 
 function Add-Year($best) {
   # up to three tries each: a corrected filing sometimes has the profit but no balance sheet
@@ -150,15 +157,15 @@ foreach ($g in ($need | Group-Object { $_.end })) {
 
 if (-not $new.Count -and -not $before.Count) { Write-Host 'No new annual results.'; return }
 $rows = $had
-foreach ($s in $before.Keys) { if (-not $new[$s]) { $rows[$s][8] = Get-Cr $before[$s].sales; $rows[$s][9] = Get-Cr $before[$s].profit } }
+foreach ($s in $before.Keys) { if (-not $new[$s]) { $rows[$s][8] = Get-Cr $before[$s].sales; $rows[$s][9] = Get-Cr $before[$s].profit; $rows[$s][12] = Get-Shares $before[$s].shares } }
 foreach ($s in $new.Keys) {
   $x = $new[$s].x; $f = $new[$s].f; $b = $before[$s]
-  $rows[$s] = @($x.end, $x.basis, $f.kind, (Get-Cr $f.sales), (Get-Cr $f.profit), (Get-Cr $f.own), (Get-Cr $f.debt), $(if ($null -ne $f.margin) { [math]::Round($f.margin, 1) }), (Get-Cr $b.sales), (Get-Cr $b.profit), $x.seq)
+  $rows[$s] = @($x.end, $x.basis, $f.kind, (Get-Cr $f.sales), (Get-Cr $f.profit), (Get-Cr $f.own), (Get-Cr $f.debt), $(if ($null -ne $f.margin) { [math]::Round($f.margin, 1) }), (Get-Cr $b.sales), (Get-Cr $b.profit), $x.seq, (Get-Shares $f.shares), (Get-Shares $b.shares))
 }
 if ($rows.Count -lt 1500) { throw "Only $($rows.Count) companies read." }
 $json = "{`n" + '"updated":"' + $today.ToString('yyyy-MM-dd') + '",' + "`n" +
   '"source":"Annual results filed with NSE (nseindia.com)",' + "`n" +
-  '"note":"[year end, C group or S company alone, kind, sales, profit for shareholders, shareholders'' money, borrowings (companies only), operating margin %, sales and profit three years before, NSE filing number]; Rs crore, null = none.",' + "`n" +
+  '"note":"[year end, C group or S company alone, kind, sales, profit for shareholders, shareholders'' money, borrowings (companies only), operating margin %, sales and profit three years before, NSE filing number, crore shares at the year end, and three years before as they were then (before later splits and bonuses)]; Rs crore, null = none.",' + "`n" +
   '"results":{' + "`n" + (($rows.Keys | Sort-Object | ForEach-Object { (ConvertTo-JsonValue $_) + ':' + (ConvertTo-JsonRow $rows[$_]) }) -join ",`n") + "`n}`n}`n"
 [IO.File]::WriteAllText($out, $json, (New-Object Text.UTF8Encoding $false))
 Write-Host "Wrote ${out}: $($rows.Count) companies, $($new.Count) new"

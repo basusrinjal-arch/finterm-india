@@ -1242,6 +1242,45 @@
     near(a.roe, 0.2); near(a.debtEq, 0.5); near(a.profitGrowth, Math.pow(2, 1 / 3) - 1); eq(a.group, true);
     eq(b.roe, null); eq(b.debtEq, null); eq(b.profitGrowth, null); eq(L.resultsOf(R, 'A.BO'), null); eq(L.resultsOf(R, 'toString.NS'), null); eq(L.resultsOf(null, 'A.NS'), null);
   });
+  test('shareIssue: warns after a merger, not after a split or a small issue', function () {
+    var row = function (now, then) { return L.resultsOf({ results: { A: ['2026-03-31', 'C', 'bank', 1, 760, 1, null, null, 1, 460, 1, now, then] } }, 'A.NS'); };
+    var m = L.shareIssue(row(1539, 558), [{ date: '2025-08-26', ratio: 2 }]);
+    near(m.more, 1539 / 1116 - 1); near(Math.pow(1 + m.growth, 3), (760 / 1539) / (460 / 1116), 1e-9); ok(m.growth < row(1, 1).profitGrowth);
+    eq(L.shareIssue(row(1116, 558), [{ date: '2025-08-26', ratio: 2 }]), null, 'only a bonus');
+    eq(L.shareIssue(row(923, 892), []), null, 'a small issue'); eq(L.shareIssue(row(88, 88), []), null);
+    ok(L.shareIssue(row(1116, 558), [{ date: '2026-08-26', ratio: 2 }]), 'a split after the year end is not in these figures');
+    eq(L.shareIssue(row(29.642, 0.2964), []), null, 'a count in the wrong unit');
+    ok(L.shareIssue(row(130, 100), [], { shares: 131, date: '2026-12-30' })); eq(L.shareIssue(row(130, 100), [], { shares: 13, date: '2026-12-30' }), null, 'NSE disagrees');
+    ok(L.shareIssue(row(130, 100), [{ date: '2026-08-05', ratio: 10 }], { shares: 1300, date: '2026-12-30' }), 'split since the year end');
+    eq(L.shareIssue(L.resultsOf({ results: { A: ['2026-03-31', 'C', 'company', 1, 760, 1, null, null, 1, -5, 1, 130, 100] } }, 'A.NS'), []), null, 'a loss before: no growth to correct');
+    eq(L.shareIssue(row(null, 558), []), null); eq(L.shareIssue(row(undefined, undefined), []), null); eq(L.shareIssue(null, []), null);
+  });
+  test('breakEvenCost: ahead just below it, behind just above it', function () {
+    var c = []; for (var i = 0; i < 700; i++) c.push(100 + 25 * Math.sin(i / 14) + i * 0.005);
+    var e = L.breakEvenCost(c, 'sma_cross', 1e6, {});
+    function gap(b) { return L.runBacktest(c, 'sma_cross', 1e6, { costBps: b }).ret - L.runBacktest(c, 'buy_hold', 1e6, { costBps: b }).ret; }
+    if (e === 0) ok(gap(0) <= 0); else if (e == null) ok(gap(500) > 0); else { ok(gap(e - 1) > 0); ok(gap(e + 1) <= 0); }
+    var up = []; for (i = 0; i < 400; i++) up.push(100 * Math.pow(1.001, i));
+    eq(L.breakEvenCost(up, 'sma_cross', 1e6, {}), 0, 'a share that only rises: holding wins at any cost');
+    var saw = []; for (i = 0; i < 700; i++) saw.push(100 + 30 * Math.sin(i / 25));
+    ok(L.breakEvenCost(saw, 'sma_cross', 1e6, {}) > 0 || L.breakEvenCost(saw, 'sma_cross', 1e6, {}) == null);
+  });
+  test('backtestAnswers: yes, no, not proven and not tested', function () {
+    function r(ret, n) { return { ret: ret, closedTrades: n }; }
+    function a(x) { return L.backtestAnswers(x).map(function (y) { return y.a; }).join('|'); }
+    eq(a({ res: r(50, 30), bh: r(20, 0), wf: { wf: r(30, 25), bh: r(10, 0) }, edge: 42, costBps: 15 }), 'Yes|Yes|About 0.42%');
+    eq(a({ res: r(50, 5), bh: r(20, 0), wf: { wf: r(30, 3), bh: r(10, 0) }, edge: null, costBps: 15 }), 'Not proven|Not proven|Above 5%');
+    eq(a({ res: r(10, 5), bh: r(20, 0), wf: null, edge: 0, costBps: 15 }), 'No|Not tested|No edge');
+    eq(a({ res: r(10, 40), bh: r(20, 0), wf: { wf: r(-5, 25), bh: r(-10, 0) }, edge: 4, costBps: 15 }), 'No|No|About 0.04%', 'losing less than holding is not working');
+    eq(a({ res: r(-10, 40), bh: r(-22, 0), wf: null, edge: 31, costBps: 15 }), 'Yes, but it lost money|Not tested|About 0.31%');
+    ok(L.backtestAnswers({ res: r(10, 40), bh: r(20, 0), wf: null, edge: 4, costBps: 15 })[2].d.indexOf('already too much') > 0);
+  });
+  test('marketMood: against the 200-day average and the past year of VIX', function () {
+    var n = [], v = []; for (var i = 0; i < 246; i++) { n.push(100 + i); v.push(10 + i % 10); }
+    var m = L.marketMood(n, v.concat([30])); eq(m.nifty.above, true); near(m.nifty.avg, 245.5); near(m.nifty.gap, 345 / 245.5 - 1); eq(m.vix.level, 'high'); eq(m.vix.below, 1);
+    eq(L.marketMood(n.slice().reverse(), v.concat([5])).nifty.above, false); eq(L.marketMood(n, v.concat([5])).vix.level, 'low'); eq(L.marketMood(n, v.concat([14.5])).vix.level, 'normal');
+    m = L.marketMood(n.slice(0, 199), null); eq(m.nifty, null); eq(m.vix, null);
+  });
   test('growthNeeded: growing at the answer really gives the return asked for', function () {
     near(L.growthNeeded(20, 0, 0.12, 20, 10), 0.12); near(L.growthNeeded(20, 0.02, 0.12, 20, 10), 0.1);
     var g = L.growthNeeded(60, 0, 0.12, 20, 10), end = Math.pow(1 + g, 10) * 20; // earnings of 1 now, price 60
