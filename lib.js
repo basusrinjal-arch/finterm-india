@@ -272,6 +272,50 @@ function walkForward(closes, strat, capital, opts) {
     def: run(strategySignals(closes, strat), s0, n - 1), bh: run(null, s0, n - 1, 'buy_hold') };
 }
 
+// The cost per side (basis points) at which a strategy stops beating buying and holding, both paying
+// the same cost: 0 if it is behind even with no costs, null if it is still ahead at maxBps.
+function breakEvenCost(closes, strat, capital, opts, maxBps) {
+  opts = opts || {};
+  var sig = strategySignals(closes, strat, opts.params), lo = 0, hi = maxBps || 500;
+  function ahead(bps) {
+    var o = { costBps: bps, rfAnnual: opts.rfAnnual, opens: opts.opens };
+    return runBacktest(closes, strat, capital, { costBps: bps, rfAnnual: opts.rfAnnual, opens: opts.opens, signals: sig }).ret > runBacktest(closes, 'buy_hold', capital, o).ret;
+  }
+  if (!ahead(0)) return 0;
+  if (ahead(hi)) return null;
+  while (hi - lo > 0.5) { var mid = (lo + hi) / 2; if (ahead(mid)) lo = mid; else hi = mid; }
+  return lo;
+}
+// Fewer finished trades than this and a good result may only be luck.
+var ENOUGH_TRADES = 20;
+// The three questions a backtest should answer, in plain words. x: { res, bh } from runBacktest, wf from
+// walkForward (null = history too short), edge from breakEvenCost, costBps. A strategy that is behind gets
+// "No"; one that is ahead on too few trades gets "Not proven". Returns [{ q, a, level, d }].
+function backtestAnswers(x) {
+  function did(v) { return (v >= 0 ? 'made ' : 'lost ') + Math.abs(v).toFixed(1) + '%'; }
+  function cost(bps) { return (bps / 100).toFixed(2) + '%'; }
+  function trades(n) { return n === 0 ? 'no finished trades' : n === 1 ? 'only 1 finished trade' : 'only ' + n + ' finished trades'; }
+  function luck(n) { return ' But that is from ' + trades(n) + ', so it could be luck.'; }
+  function judge(ok, n) { return !ok ? ['No', 'bad'] : n < ENOUGH_TRADES ? ['Not proven', 'mid'] : ['Yes', 'good']; }
+  var out = [], few = x.res.closedTrades < ENOUGH_TRADES, w = x.wf;
+  function add(q, v, d) { out.push({ q: q, a: v[0], level: v[1], d: d }); }
+  var beat = x.res.ret > x.bh.ret;
+  // ahead of a falling share, but down all the same
+  var v1 = beat && !few && x.res.ret < 0 ? ['Yes, but it lost money', 'mid'] : judge(beat, x.res.closedTrades);
+  add('Did it beat just holding the share?', v1, 'It ' + did(x.res.ret) + ' after costs. Holding ' + did(x.bh.ret) + '.' + (beat && few ? luck(x.res.closedTrades) : ''));
+  var unseen = 'Did it work on days it hadn\'t seen?';
+  if (!w) add(unseen, ['Not tested', 'none'], 'This needs more history: a year to choose the settings, then later days to try them on. Pick 2 or 5 years.');
+  else {
+    var ok = w.wf.ret > 0 && w.wf.ret > w.bh.ret;
+    add(unseen, judge(ok, w.wf.closedTrades), 'With settings chosen only from earlier prices, it ' + did(w.wf.ret) + ' on the days after. Holding ' + did(w.bh.ret) + ' on those days.' + (ok && w.wf.closedTrades < ENOUGH_TRADES ? luck(w.wf.closedTrades) : ''));
+  }
+  var how = 'How high could costs go before the edge is gone?', per = ' each time it buys or sells';
+  if (x.edge === 0) add(how, ['No edge', 'bad'], 'It is behind holding even with no costs at all.');
+  else if (x.edge == null) add(how, ['Above 5%', 'good'], 'It stays ahead of holding even at 5%' + per + '. You entered ' + cost(x.costBps) + '.' + (few ? ' With so few trades, that proves little.' : ''));
+  else add(how, ['About ' + cost(x.edge), !beat ? 'bad' : few ? 'mid' : 'good'], 'Above that' + per + ', holding does better. You entered ' + cost(x.costBps) + (beat ? '.' : ', which is already too much.') + (few ? ' With so few trades, this is only a rough guide.' : ''));
+  return out;
+}
+
 // Dividend-adjust opens with the same factor Yahoo applies to the close that day.
 function adjustOpens(opens, closes, adjCloses) {
   if (!opens || !adjCloses) return null;
@@ -1109,7 +1153,21 @@ function resultsOf(rs, sym) {
   if (!r) return null;
   function growth(now, then) { return now > 0 && then > 0 ? Math.pow(now / then, 1 / 3) - 1 : null; }
   return { end: r[0], group: r[1] === 'C', kind: r[2], sales: r[3], profit: r[4], own: r[5], debt: r[6], margin: r[7], sales0: r[8], profit0: r[9],
-    roe: r[5] > 0 ? r[4] / r[5] : null, debtEq: r[6] != null && r[5] > 0 ? r[6] / r[5] : null, salesGrowth: growth(r[3], r[8]), profitGrowth: growth(r[4], r[9]) };
+    roe: r[5] > 0 ? r[4] / r[5] : null, debtEq: r[6] != null && r[5] > 0 ? r[6] / r[5] : null, salesGrowth: growth(r[3], r[8]), profitGrowth: growth(r[4], r[9]), shares: r[11] || null, shares0: r[12] || null };
+}
+// Profit per share grows more slowly than profit when a company issues many shares, as in a merger.
+// { more, growth }: how many more shares there are than three years before, with splits and bonuses taken
+// out, and the yearly growth in profit per share. null unless there are at least MANY_SHARES more and
+// profit growth to correct. A few filings give their shares in the wrong unit, so it is also null for more
+// than four times the shares, or if nse ({ shares: crore, date } from NSE's market value) disagrees.
+var MANY_SHARES = 0.15;
+function shareIssue(res, splits, nse) {
+  if (!res || !(res.shares > 0) || !(res.shares0 > 0) || res.profitGrowth == null) return null;
+  var from = (+res.end.slice(0, 4) - 3) + res.end.slice(4), more = res.shares / (res.shares0 * splitFactor(splits || [], from, res.end)) - 1;
+  if (!(more >= MANY_SHARES) || more > 3) return null;
+  var fit = nse && nse.shares > 0 ? nse.shares / (res.shares * splitFactor(splits || [], res.end, nse.date)) : 1;
+  if (fit < 0.5 || fit > 2) return null;
+  return { more: more, growth: (1 + res.profitGrowth) / Math.pow(1 + more, 1 / 3) - 1 };
 }
 // A P/E this low is almost always a one-off gain, or a business that has since left the company.
 function oddProfit(pe) { return pe > 0 && pe < 4; }
@@ -1118,6 +1176,23 @@ function oddProfit(pe) { return pe > 0 && pe < 4; }
 function growthNeeded(pe, yld, want, exitPe, years) {
   if (!(pe > 0) || !(exitPe > 0) || !(years > 0)) return null;
   return (1 + want - (yld || 0)) * Math.pow(pe / exitPe, 1 / years) - 1;
+}
+
+// ---------- MARKET MOOD ----------
+// Where the Nifty 50 closed against the average of its last 200 closes, and where India VIX is among
+// its own closes of the past year. Describes the last day given; null for a part without enough prices.
+function marketMood(nifty, vix) {
+  function clean(a) { return (a || []).filter(function (v) { return v > 0; }); }
+  var n = clean(nifty), v = clean(vix).slice(-250), out = { nifty: null, vix: null };
+  if (n.length >= 200) {
+    var avg = n.slice(-200).reduce(function (a, b) { return a + b; }, 0) / 200, now = n[n.length - 1];
+    out.nifty = { now: now, avg: avg, gap: now / avg - 1, above: now >= avg };
+  }
+  if (v.length >= 120) {
+    var last = v[v.length - 1], past = v.slice(0, -1), below = past.filter(function (x) { return x < last; }).length / past.length;
+    out.vix = { now: last, below: below, level: below >= 0.8 ? 'high' : below <= 0.2 ? 'low' : 'normal' };
+  }
+  return out;
 }
 
 // ---------- CHECK A TIP, CAN I GET OUT? (data/checks.json) ----------
@@ -2240,7 +2315,7 @@ if (typeof module !== 'undefined' && module.exports) {
     quoteDayChange: quoteDayChange, heatmapYahooSymbol: heatmapYahooSymbol, sparkDayChange: sparkDayChange, sparkBatches: sparkBatches,
     largestNifty50: largestNifty50, dayMovers: dayMovers, prepareStocks: prepareStocks, searchStocks: searchStocks, linkFor: linkFor, readLink: readLink,
     aiErrorMessage: aiErrorMessage, installWay: installWay,
-    STRATEGY_DEFAULTS: STRATEGY_DEFAULTS, STRATEGY_GRID: STRATEGY_GRID, strategyParamLabel: strategyParamLabel, walkForward: walkForward,
+    STRATEGY_DEFAULTS: STRATEGY_DEFAULTS, STRATEGY_GRID: STRATEGY_GRID, strategyParamLabel: strategyParamLabel, walkForward: walkForward, breakEvenCost: breakEvenCost, backtestAnswers: backtestAnswers,
     isISODate: isISODate, isMfCode: isMfCode, sanitizeTxns: sanitizeTxns, legacyToTxns: legacyToTxns, buildHoldings: buildHoldings,
     xirr: xirr, portfolioCashflows: portfolioCashflows, growthSeries: growthSeries, parseMfapi: parseMfapi,
     fundWords: fundWords, editDistance: editDistance, prepareFunds: prepareFunds, prepareListed: prepareListed, searchFunds: searchFunds,
@@ -2259,7 +2334,7 @@ if (typeof module !== 'undefined' && module.exports) {
     ASSET_CLASSES: ASSET_CLASSES, classFromName: classFromName, assetClass: assetClass, assetAllocation: assetAllocation,
     makeBackup: makeBackup, readBackup: readBackup,
     cutHistory: cutHistory, pickSaved: pickSaved,
-    nseFigures: nseFigures, closeQuote: closeQuote, listedQuote: listedQuote, resultsOf: resultsOf, growthNeeded: growthNeeded, oddProfit: oddProfit, checksOf: checksOf, exitPlan: exitPlan, tipChecks: tipChecks, monthName: monthName,
+    nseFigures: nseFigures, closeQuote: closeQuote, listedQuote: listedQuote, resultsOf: resultsOf, shareIssue: shareIssue, marketMood: marketMood, growthNeeded: growthNeeded, oddProfit: oddProfit, checksOf: checksOf, exitPlan: exitPlan, tipChecks: tipChecks, monthName: monthName,
     cpiAt: cpiAt, tradeCost: tradeCost, reallyEarned: reallyEarned, supertrend: supertrend, vwapFrom: vwapFrom, sanitizeDrawn: sanitizeDrawn, drawnValues: drawnValues,
     splitsOf: splitsOf, repairSplits: repairSplits, demergersOf: demergersOf, adjustDemergers: adjustDemergers, demergerRange: demergerRange, dropHolidays: dropHolidays, truePrev: truePrev, dayChange: dayChange, trueRange: trueRange, sparkEntry: sparkEntry, mergeSplits: mergeSplits, isoIST: isoIST
   };

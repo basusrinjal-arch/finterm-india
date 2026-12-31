@@ -309,6 +309,8 @@
 
     <!-- HEATMAP -->
     <div class="scr" id="scr-hm">
+      <section class="ic mood" id="mood" aria-labelledby="mood-t"><h2 class="ict" id="mood-t">Market mood</h2>
+        <div class="mood-l" id="mood-l" aria-live="polite">Loading...</div><div class="note" id="mood-n"></div></section>
       <div class="r">
         <select id="hm-view"><option value="sector">By sector</option><option value="nifty50">NIFTY 50: 25 largest</option><option value="indices">Indian indices</option><option value="global">Global markets</option></select>
         <button class="btn p" id="hm-update-btn"><i class="ti ti-layout-grid" aria-hidden="true"></i> Update</button>
@@ -370,6 +372,8 @@
       <div class="load" id="bt-load" style="display:none">Running backtest...</div>
       <div class="err" id="bt-err" style="display:none"></div>
       <div id="bt-main" style="display:none">
+        <section class="ans" id="bt-ans" aria-labelledby="bt-ans-t"><h2 class="ict" id="bt-ans-t">In plain words</h2>
+          <div class="kg3" id="bt-ans-l"></div><div class="note" id="bt-ans-n"></div></section>
         <div class="kg">
           <div class="kc"><div class="kl">Final value</div><div class="kv" id="bt-fv">--</div></div>
           <div class="kc"><div class="kl">Total return</div><div class="kv" id="bt-ret">--</div></div>
