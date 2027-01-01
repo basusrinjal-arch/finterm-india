@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<!-- What this page may load and talk to; the browser refuses anything else. A new outside address has to be
+     added here, and changing either script written in this page changes its sha256 (tests/run.js checks both). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js 'sha256-dKByYj9EFIjkFKgpnFRpbzwClvQWjoakSD1YmtmyKHs=' 'sha256-Q0dn9RyRqmOsmmw0Bw8+K4tboJL1oqOEJVNn2tFpceU='; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css https://fonts.googleapis.com; font-src https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/fonts/ https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://query1.finance.yahoo.com https://r.jina.ai https://api.mfapi.in https://finterm-india.vercel.app; worker-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>FINTERM INDIA — NSE/BSE Financial Terminal</title>
 <meta name="description" content="Research terminal for Indian markets: live NSE and BSE prices, charts, backtests, a screener for every NSE company, portfolio risk and a SIP planner. It never places orders.">
@@ -37,7 +40,7 @@
     }).catch(function () {});
   })();
 </script>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css" integrity="sha384-mY6asDzXlnHeimHHXw8cavPeArhEcAfnCibDFiaDPex3Fudo+edh/hnT7siZz8bg" crossorigin="anonymous">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Latin:wdth,wght@75..125,300..800&display=swap">
@@ -631,7 +634,7 @@
         <div class="ic"><div class="ict">Each holding</div><div class="tbl-wrap" id="p-st-each"></div></div>
         <div class="note" id="p-stress-note"></div>
       </div>
-      <div class="note">Enter each buy and sale with its date; holdings, average cost and realised P&amp;L follow from them, first in first out. Include brokerage in the price if you want it counted. XIRR is your annual return allowing for when money went in and came out, with today's value as the last cash flow. Mutual funds are valued at AMFI's latest NAV (via mfapi.in). Everything is saved in this browser only (localStorage); nothing is sent to a server, and clearing site data deletes it, so use Back up to keep a copy in a file. With no live price, the last NSE close is used, with its date. SIM marks a made-up price, and only appears with live mode off.</div>
+      <div class="note">Enter each buy and sale with its date; holdings, average cost and realised P&amp;L follow from them, first in first out. Include brokerage in the price if you want it counted. XIRR is your annual return allowing for when money went in and came out, with today's value as the last cash flow. Mutual funds are valued at AMFI's latest NAV (via mfapi.in). Everything is saved in this browser only (localStorage); nothing is sent to a server unless you press Ask AI, and clearing site data deletes it, so use Back up to keep a copy in a file. With no live price, the last NSE close is used, with its date. SIM marks a made-up price, and only appears with live mode off.</div>
       <button class="xbtn" style="margin-top:9px" id="p-ai-btn">Ask AI to analyze my portfolio</button>
       <div class="ai-box" id="p-ai" style="display:none"></div>
     </div>
@@ -777,6 +780,7 @@
     <span id="sclock"></span>
     <span>Research tool. It never places orders.</span>
     <span>Built by <a href="https://basusrinjal-arch.github.io/?campaign=finterm" target="_blank" rel="noopener">Srinjal Basu</a>. See my other projects.</span>
+    <span>© 2026–2027 Srinjal Basu. All rights reserved. <a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a></span>
   </footer>
 </div>
 
@@ -795,7 +799,7 @@
   <form method="dialog"><button class="btn" type="button" id="inst-copy" hidden>Copy link</button><button class="btn p">Close</button></form>
 </dialog>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js" integrity="sha384-dug+JxfBvklEQdJ4AYuBBAIScUz0bVN73xpy273gcAwHjb3qI0fXmuYNaNfdyYJG" crossorigin="anonymous"></script>
 <script src="lib.js"></script>
 <script src="data.js"></script>
 <script src="app.js"></script>

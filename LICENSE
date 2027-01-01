@@ -1,21 +1,27 @@
-MIT License
+Copyright (c) 2026-2027 Srinjal Basu. All rights reserved.
 
-Copyright (c) 2026 Srinjal Basu
+This repository is public so that people can read the code. Reading it does not
+give you a licence to use it.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Without written permission from the copyright holder you may not copy, modify,
+publish, distribute, sublicense, sell or host this software, its text or its
+design, in whole or in part, or offer a service based on a copy of it. You may
+use the Finterm India website itself, and you may view and fork this repository
+on GitHub as far as GitHub's Terms of Service allow.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Earlier versions. Commits up to and including 4a69074 (1 January 2027) were
+published under the MIT License. That licence continues to apply to copies of
+those versions. It does not apply to anything added after them.
+
+Third-party material. These parts belong to their owners and keep their own
+licences:
+  - vendor/pdfjs-4.10.38: pdf.js by Mozilla, Apache License 2.0 (see the LICENSE
+    file in that folder)
+  - Chart.js (MIT), Tabler Icons (MIT) and the Anek Latin font (SIL Open Font
+    License), which the page loads from their publishers' networks
+  - market data, company names and index names, including everything in data/,
+    which belong to the exchanges, AMFI and other sources they come from
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+IMPLIED. TO THE EXTENT THE LAW ALLOWS, THE COPYRIGHT HOLDER IS NOT LIABLE FOR
+ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE SOFTWARE OR ITS USE.
