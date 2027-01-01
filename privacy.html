@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Q0dn9RyRqmOsmmw0Bw8+K4tboJL1oqOEJVNn2tFpceU='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Privacy — Finterm India</title>
+<meta name="description" content="What Finterm India keeps in your browser, and what the services it uses can see.">
+<link rel="canonical" href="https://basusrinjal-arch.github.io/finterm-india/privacy.html">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Latin:wdth,wght@75..125,300..800&display=swap">
+<link rel="stylesheet" href="style.css">
+<style>
+  .doc { max-width: 720px; margin: 0 auto; padding: 32px 20px 56px; font-size: 16px; line-height: 1.6; }
+  .doc h1 { font-size: 30px; line-height: 1.2; margin: 22px 0 6px; }
+  .doc h2 { font-size: 19px; line-height: 1.3; margin: 30px 0 8px; }
+  .doc p, .doc ul { margin: 0 0 12px; }
+  .doc ul { padding-left: 22px; }
+  .doc li { margin-bottom: 7px; }
+  .doc .upd { color: var(--mut); }
+  .doc nav { border-top: 1px solid var(--line); margin-top: 34px; padding-top: 16px; }
+</style>
+<script>
+  // before the page is drawn, so a dark-theme visitor never sees a white flash
+  try { document.documentElement.dataset.theme = localStorage.getItem('finterm.theme') === 'dark' ? 'dark' : 'light'; } catch (e) { document.documentElement.dataset.theme = 'light'; }
+</script>
+</head>
+<body>
+<main class="doc">
+<a href="./">Back to Finterm</a>
+<h1>Privacy</h1>
+<p class="upd">Last updated 1 January 2027</p>
+<p>Finterm has no accounts, no adverts, no cookies and no visitor tracking of its own. What you type into it is kept in your own browser, and I can't see it.</p>
+
+<h2>What is kept in your browser</h2>
+<ul>
+<li>Your portfolio: the trades and funds you add, and any target mix you set.</li>
+<li>Your watchlists and price alerts.</li>
+<li>Your settings, such as the theme, your tax slab and your brokerage.</li>
+<li>Lines you draw on charts, and the charts of shares you opened, so they work without internet.</li>
+</ul>
+<p>A broker file or fund statement you choose is read inside your browser. The file isn't uploaded, and a password you type for it isn't saved.</p>
+<p>To erase everything, clear this site's data in your browser's settings. There is no other copy unless you made one with the Back up button, so keep that file somewhere safe.</p>
+
+<h2>What leaves your browser</h2>
+<p>Finterm has to ask other services for prices and files. Like any website you open, each of them can see your internet address (IP), your browser type and what was asked for.</p>
+<ul>
+<li><b>Yahoo Finance and r.jina.ai</b> are asked for share prices. They can see which shares were looked up, including those in your portfolio and watchlists. They are not sent how many you own or what you paid.</li>
+<li><b>mfapi.in</b> is asked for mutual fund values, so it can see which funds were looked up.</li>
+<li><b>GitHub</b> hosts this site.</li>
+<li><b>Google Fonts, jsDelivr and cdnjs</b> supply the font, the icons and the chart library.</li>
+</ul>
+
+<h2>The Ask AI buttons</h2>
+<p>Nothing is sent to the AI until you press one of these buttons. It then sends the figures on that screen through a server on Vercel to Anthropic, the company that makes the Claude AI. <b>In Portfolio, that includes what you hold, how many, your average cost and your profit or loss.</b> If you don't want to share that, don't press the button there. Finterm's server doesn't save what you send. Vercel and Anthropic handle it under their own privacy policies.</p>
+
+<h2>Links to other sites</h2>
+<p>Links to sites such as NSE, Google News and Screener open those sites, which have their own privacy policies.</p>
+
+<h2>Changes and questions</h2>
+<p>If this changes, this page and its date will be updated. For questions, contact me through <a href="https://basusrinjal-arch.github.io/" target="_blank" rel="noopener">my website</a>.</p>
+<nav>© 2026–2027 Srinjal Basu. All rights reserved. <a href="terms.html">Terms</a></nav>
+</main>
+</body>
+</html>

@@ -1419,6 +1419,28 @@
     ok(/^var VERSION = 'dev';/m.test(sw), 'the deploy replaces this line'); ok(html.indexOf('name="version" content="dev"') > 0);
   });
 
+  if (isNode) test('the page only trusts the scripts and addresses it uses', function () {
+    var fs = require('fs'), path = require('path'), crypto = require('crypto'), dir = path.join(__dirname, '..');
+    function read(f) { return fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n/g, '\n'); }
+    function sha(a, x) { return a + '-' + crypto.createHash(a).update(x).digest('base64'); }
+    ['index.html', 'privacy.html', 'terms.html'].forEach(function (f) {
+      var h = read(f), csp = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(h)[1], rule = /script-src ([^;]+)/.exec(csp)[1];
+      ok(h.indexOf('Content-Security-Policy') < h.search(/<script|<link/), f + ': the rule comes before anything it covers');
+      ok(!/unsafe|\*|data:|blob:/.test(rule), f + ': no loose script rule');
+      (h.match(/<script>[\s\S]*?<\/script>/g) || []).forEach(function (s) { ok(rule.indexOf(sha('sha256', s.slice(8, -9))) > 0, f + ': a script in the page changed, so its sha256 must too'); });
+      ok(!/<[^>]+\son[a-z]+="/.test(h), f + ': handlers written in the page would be blocked');
+      (h.match(/<script src="https[^>]+>/g) || []).forEach(function (s) { ok(/ integrity="sha384-[^"]+" crossorigin="anonymous"/.test(s) && rule.indexOf(/src="([^"]+)"/.exec(s)[1]) > 0, s); });
+    });
+    var csp = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(read('index.html'))[1], talk = /connect-src ([^;]+)/.exec(csp)[1], app = read('app.js');
+    ['YF1', 'CORS_PROXY', 'HM_SPARK', 'MFAPI', 'ANTHROPIC_PROXY_URL'].forEach(function (v) { ok(talk.indexOf(new RegExp('var ' + v + " = '(https://[^/']+)").exec(app)[1]) > 0, v + ' is allowed'); });
+  });
+  if (isNode) test('the PDF reader is the file its makers published', function () {
+    var fs = require('fs'), path = require('path'), crypto = require('crypto'), root = path.join(__dirname, '..'), dir = /var PDFJS = '\.\/([^']+)'/.exec(fs.readFileSync(path.join(root, 'app.js'), 'utf8'))[1];
+    var want = { 'pdf.min.mjs': '+0ti2moQlmLN7WZHE2RHIf5lV8hHxhxEalN0il3YZceG26fUPyOkR0hp9daxk1i7', 'pdf.worker.min.mjs': 'ToeVvShCxKc6CEvhHeMt0Q8A06pSPDbAlngO9nokrDmh914gk/pYd0N7D0a4Lz2o' };
+    Object.keys(want).forEach(function (f) { eq(crypto.createHash('sha384').update(fs.readFileSync(path.join(root, dir, f))).digest('base64'), want[f]); });
+    ok(fs.existsSync(path.join(root, dir, 'LICENSE')), 'Apache licence kept beside it');
+  });
+
   // ---------- runner ----------
   async function run() {
     var passed = 0, failed = [], lines = [];

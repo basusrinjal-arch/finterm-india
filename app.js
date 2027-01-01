@@ -3010,8 +3010,8 @@ function addSip() {
 }
 // ---------- IMPORT TRADES ----------
 // Everything happens in this browser: the file is read with FileReader, and PDFs with pdf.js,
-// which is only downloaded when a PDF is chosen. Nothing is added until the preview is accepted.
-var PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/', isinLoad = null, impReady = null;
+// which is kept on this site and only downloaded when a PDF is chosen. Nothing is added until the preview is accepted.
+var PDFJS = './vendor/pdfjs-4.10.38/', isinLoad = null, impReady = null;
 function loadIsins() {
   if (!isinLoad) isinLoad = fetch('data/isin.json').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (d) { return d.isin; })
     .catch(function (e) { isinLoad = null; throw new Error('The fund list needed to match ISINs did not load. Try again.'); });

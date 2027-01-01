@@ -82,7 +82,7 @@ Each deploy stamps `style.css`, `lib.js`, `data.js` and `app.js` with the commit
 
 There's still a **Live mode** toggle in the top right (on by default) if you want to force pure simulated mode for demos or offline use.
 
-**Honest note for anyone evaluating this project:** the Yahoo Finance endpoints used here are not an official, documented, or supported public API, and the `r.jina.ai` proxy is a free third-party service with its own rate limits. Both can change or go down without notice. This project uses no paid market data API and no API keys — that's a deliberate trade-off to keep it a zero-cost, zero-signup static site anyone can fork and deploy. For production use, swap in a licensed data vendor (see `fetchQuote`/`fetchHistory` in `app.js` — they're the only two functions that would need to change).
+**Honest note for anyone evaluating this project:** the Yahoo Finance endpoints used here are not an official, documented, or supported public API, and the `r.jina.ai` proxy is a free third-party service with its own rate limits. Both can change or go down without notice. This project uses no paid market data API and no API keys — that's a deliberate trade-off to keep it a zero-cost, zero-signup static site. For production use, swap in a licensed data vendor (see `fetchQuote`/`fetchHistory` in `app.js` — they're the only two functions that would need to change).
 
 ## Forecasting methodology
 
@@ -111,7 +111,7 @@ GitHub Pages only serves static files, so the proxy needs a separate host that c
 4. In the new project's **Settings → Environment Variables**, add `ANTHROPIC_API_KEY` with your key from [console.anthropic.com](https://console.anthropic.com) (Production environment). Redeploy after adding it (Vercel doesn't pick up new env vars on an already-built deployment).
 5. Note the deployment URL Vercel gives you (defaults to `https://<project-name>.vercel.app`).
 6. If it's not exactly `https://finterm-india.vercel.app`, update `ANTHROPIC_PROXY_URL` near the top of the AI section in `app.js` to match, then commit and push — GitHub Pages will redeploy automatically.
-7. `api/claude.js` only accepts requests from the `ALLOWED_ORIGIN` it's hardcoded to (your GitHub Pages URL). If you fork this or host the front-end elsewhere, update that constant too.
+7. `api/claude.js` only accepts requests from the `ALLOWED_ORIGIN` it's hardcoded to (your GitHub Pages URL). If you host the front-end elsewhere, update that constant too.
 
 **Abuse protection.** Because the endpoint is public, `api/claude.js` also:
 
@@ -194,3 +194,14 @@ finterm-india/
 ├── .github/workflows/pages.yml  # GitHub Pages deploy on push to main
 └── README.md
 ```
+
+## Security
+
+- The `Content-Security-Policy` tag at the top of `index.html` lists every address the page may load from or talk to, and the browser refuses the rest. When you add a data source, add its address to `connect-src`.
+- Chart.js and the icon stylesheet carry an `integrity` hash, so a changed file is not used. pdf.js, which reads people's statements, is kept in `vendor/` and comes only from this site. `tests/run.js` checks the hashes.
+- Google Fonts serves a different stylesheet to each browser, so it cannot carry a hash. It can only supply styles and fonts, never scripts.
+- Portfolios stay in the visitor's own browser. `privacy.html` lists what is saved and what each outside service sees: update it when either changes.
+
+## Licence
+
+Copyright © 2026–2027 Srinjal Basu. All rights reserved. See [LICENSE](LICENSE): the code is here to read, not to reuse. Versions up to commit `4a69074` were published under the MIT License, which still applies to copies of them.

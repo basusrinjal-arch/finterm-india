@@ -7,7 +7,7 @@
 //   the page   index.html with its own style.css and scripts, saved together for one version, so an
 //              old page never runs with new scripts. Used only when the network doesn't answer.
 //   data/*     the NSE and AMFI lists: always asked for first, the saved copy only when offline.
-//   libraries  Chart.js, icons, fonts and pdf.js, whose addresses carry their version.
+//   libraries  Chart.js, icons, fonts and pdf.js (in vendor/), whose addresses carry their version.
 // "dev" is replaced by the commit when the site is deployed (.github/workflows/pages.yml). Only a
 // deployed page registers this file, so nothing is saved while you work on the site.
 var VERSION = 'dev';
@@ -94,7 +94,7 @@ function openData(e, key) {
 self.addEventListener('fetch', function (e) {
   var req = e.request, url = new URL(req.url);
   if (req.method !== 'GET') return;
-  if (LIB_HOSTS.indexOf(url.hostname) >= 0) {
+  if (LIB_HOSTS.indexOf(url.hostname) >= 0 || url.href.indexOf(ROOT + 'vendor/') === 0) {
     e.respondWith(saved(LIBS, req.url).then(function (hit) { return hit || fetchLib(req.url).catch(function () { return fetch(req); }); }));
     return;
   }
