@@ -935,6 +935,10 @@
     eq(L.gainTerm('equity', null, '2026-01-01'), null); eq(L.gainTerm('unsure', '2020-01-01', '2026-01-01'), null);
     eq(L.addMonths('2024-02-29', 12), '2025-02-28'); eq(L.addMonths('2026-08-31', -6), '2026-02-28');
   });
+  // gainLots pools a share across brokers, which the law doesn't; drop the warning only when trades are matched per account
+  if (isNode) test('the Tax view warns people who use more than one broker', function () {
+    ok(/id="p-tax-brokers"[^]*?separately for each demat account/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8')));
+  });
   test('gainLots matches first in first out and agrees with realised P&L', function () {
     var t = [{ id: 1, sym: 'A.NS', typ: 'stock', side: 'buy', qty: 10, price: 100, date: '2024-01-01' }, { id: 2, sym: 'A.NS', typ: 'stock', side: 'buy', qty: 10, price: 200, date: '2025-01-01' }, { id: 3, sym: 'A.NS', typ: 'stock', side: 'sell', qty: 15, price: 300, date: '2025-06-01' }];
     var g = L.gainLots(t);
