@@ -791,7 +791,7 @@ function initShell() {
   $('mf-add').addEventListener('click', function () { goTrade(curSym); });
   $('mf-ver').addEventListener('change', function () { openSymbol(this.value, 'a'); });
   $('mf-ranges').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) { mfRange = +b.getAttribute('data-m'); drawFund(); } });
-  initBrowse();
+  initBrowse(); initResearchMenu();
   $('q-alert').addEventListener('click', function () { goAlert(curSym); });
   $('q-trade').addEventListener('click', function () { goTrade(curSym); });
   $('a-ranges').addEventListener('click', function (e) {
@@ -981,7 +981,7 @@ function drawFund() {
 
 // ---------- BROWSE EVERYTHING ----------
 // Every name in Finterm in four separate lists. A list is drawn a part at a time as it is scrolled.
-var BROWSE = { stock: 'shares', etf: 'ETFs', mf: 'mutual funds', bond: 'government bonds' }, BOND_TYPES = { 'G-Sec': 'G-Secs', 'State loan (SDL)': 'State loans (SDL)', 'T-Bill': 'T-bills', 'Gold bond (SGB)': 'Gold bonds (SGB)' };
+var BROWSE = { stock: 'stocks', etf: 'ETFs', mf: 'mutual funds', bond: 'government bonds' }, BOND_TYPES = { 'G-Sec': 'G-Secs', 'State loan (SDL)': 'State loans (SDL)', 'T-Bill': 'T-bills', 'Gold bond (SGB)': 'Gold bonds (SGB)' };
 var brwKind = 'stock', brwSets = {}, brwRows = [], brwDrawn = 0, BRW_STEP = 120;
 function byName(a, b) { var x = a.name.toLowerCase(), y = b.name.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; }
 // { rows: [{ sym, name, sub, type }], types: [...] } for one list, or null if it has not loaded.
@@ -1005,13 +1005,14 @@ function browseSet(kind) {
   rows.sort(byName);
   return (brwSets[kind] = { rows: rows, types: types.filter(function (t) { return rows.some(function (r) { return r.type === t; }); }) });
 }
-function openBrowse(at) {
-  var d = $('brw'), b = at.closest('.find-w, .mw-find').getBoundingClientRect();
+// `at` is the search box it drops down from, or nothing when it is opened from the menu on a smaller screen.
+function openBrowse(at, kind) {
+  var d = $('brw'), b = at ? at.closest('.find-w, .mw-find').getBoundingClientRect() : { left: 84, bottom: 54 };
   d.style.left = Math.max(8, Math.min(b.left, window.innerWidth - 488)) + 'px'; d.style.top = b.bottom + 6 + 'px';
   d.style.height = Math.max(320, Math.min(620, window.innerHeight - b.bottom - 22)) + 'px';
   $('brw-q').value = '';
   d.showModal();
-  showBrowse(brwKind);
+  showBrowse(kind || brwKind);
   loadNames().then(function () { if (d.open) showBrowse(brwKind); });
 }
 function showBrowse(kind) {
@@ -1052,6 +1053,27 @@ function moreBrowse() {
   $('brw-l').insertAdjacentHTML('beforeend', part.map(function (r) {
     return r.h ? '<h3>' + escapeHTML(r.h) + '</h3>' : '<button type="button" data-sym="' + escapeHTML(r.sym) + '"><span>' + escapeHTML(r.name) + '</span><small>' + escapeHTML(r.sub) + '</small></button>';
   }).join(''));
+}
+// Stocks, ETFs, mutual funds and bonds under Research in the menu. They open under the mouse or on a
+// click, and stay open until the mouse leaves the menu, so Markets can be reached past them.
+function initResearchMenu() {
+  var btn = $('rs-btn'), sub = $('rs-sub'), rail = btn.parentNode, wait = null, touch = false;
+  function show(on) { clearTimeout(wait); sub.hidden = !on; btn.setAttribute('aria-expanded', String(on)); }
+  function later(on, ms) { clearTimeout(wait); wait = setTimeout(function () { show(on); }, ms); }
+  btn.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') later(true, 150); });
+  rail.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') later(false, 300); });
+  sub.addEventListener('pointerenter', function () { clearTimeout(wait); });
+  document.addEventListener('pointerdown', function (e) { touch = e.pointerType !== 'mouse'; if (!rail.contains(e.target)) show(false); });
+  btn.addEventListener('click', function (e) { show(e.detail && !touch ? true : sub.hidden); }); // a second tap closes it
+  rail.addEventListener('click', function (e) { var s = e.target.closest('.sec'); if (s && s !== btn) show(false); });
+  rail.addEventListener('focusout', function (e) { if (e.relatedTarget && !rail.contains(e.relatedTarget)) show(false); });
+  rail.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !sub.hidden) { show(false); btn.focus(); } });
+  window.addEventListener('scroll', function () { if (touch && !sub.hidden) show(false); }, { passive: true });
+  sub.addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    show(false);
+    openBrowse($('mw-browse').offsetParent ? $('mw-browse') : null, b.getAttribute('data-k'));
+  });
 }
 function initBrowse() {
   var d = $('brw'), wait = null;

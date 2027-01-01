@@ -52,7 +52,8 @@
 <div class="ft" id="ft">
   <nav class="rail" aria-label="Sections">
     <span class="mark" title="FINTERM INDIA"><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><path d="M7 5v22M7 7h18M7 16h12" fill="none" stroke="currentColor" stroke-width="3.4"/><path d="M19 11.6v8.8" stroke="var(--saf)" stroke-width="3.4"/></svg></span>
-    <button class="sec on" data-sec="stock"><i class="ti ti-chart-candle" aria-hidden="true"></i><span>Research</span></button>
+    <button class="sec on" data-sec="stock" id="rs-btn" aria-expanded="false" aria-controls="rs-sub"><i class="ti ti-chart-candle" aria-hidden="true"></i><span>Research</span></button>
+    <div class="sub" id="rs-sub" role="group" aria-label="Lists in Research" hidden><button type="button" data-k="stock">Stocks</button><button type="button" data-k="etf">ETFs</button><button type="button" data-k="mf">Mutual funds</button><button type="button" data-k="bond">Govt bonds</button></div>
     <button class="sec" data-sec="mkt"><i class="ti ti-world" aria-hidden="true"></i><span>Markets</span></button>
     <button class="sec" data-sec="watch"><i class="ti ti-eye" aria-hidden="true"></i><span>Watch</span></button>
     <button class="sec" data-sec="port"><i class="ti ti-briefcase" aria-hidden="true"></i><span>Portfolio</span></button>
@@ -782,7 +783,7 @@
 <ul class="ac-list" id="sym-dd" role="listbox" aria-label="Matching names" hidden></ul>
 
 <dialog class="brw" id="brw" aria-label="Browse all names">
-  <div class="brw-h"><div class="brw-k" id="brw-k" role="group" aria-label="What to list"><button type="button" data-k="stock">Shares<small></small></button><button type="button" data-k="etf">ETFs<small></small></button><button type="button" data-k="mf">Mutual funds<small></small></button><button type="button" data-k="bond">Govt bonds<small></small></button></div><button type="button" class="icon-btn" id="brw-x" aria-label="Close"><i class="ti ti-x" aria-hidden="true"></i></button></div>
+  <div class="brw-h"><div class="brw-k" id="brw-k" role="group" aria-label="What to list"><button type="button" data-k="stock">Stocks<small></small></button><button type="button" data-k="etf">ETFs<small></small></button><button type="button" data-k="mf">Mutual funds<small></small></button><button type="button" data-k="bond">Govt bonds<small></small></button></div><button type="button" class="icon-btn" id="brw-x" aria-label="Close"><i class="ti ti-x" aria-hidden="true"></i></button></div>
   <div class="brw-f"><input id="brw-q" autocomplete="off"/><select id="brw-t" aria-label="Type"></select></div>
   <div class="brw-l" id="brw-l"></div>
 </dialog>

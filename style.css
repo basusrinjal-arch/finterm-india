@@ -55,6 +55,14 @@ button { color: inherit; }
 .sec.on { color: #fff; background: rgba(255, 255, 255, .07); }
 .sec.on::after { content: ''; position: absolute; right: 0; top: 50%; width: 4px; height: 22px; margin-top: -11px; background: #FF9A3D; }
 
+/* the lists under Research, open while the mouse is on the menu or after a click */
+.sub { display: flex; flex-direction: column; background: rgba(0, 0, 0, .28); padding: 4px 0; }
+.sub[hidden] { display: none; }
+.sub button { border: 0; background: none; color: inherit; cursor: pointer; font-size: 12px; line-height: 1.2; padding: 9px 2px; text-align: center; }
+.sub button:hover, .sub button:focus-visible { color: #fff; background: rgba(255, 255, 255, .1); }
+.sub button:focus-visible { outline-offset: -2px; }
+@media (min-width: 721px) and (max-height: 520px) { .rail { overflow-y: auto; scrollbar-width: none; } .sec, .sub { flex: none; } }
+
 .top {
   grid-area: top; position: sticky; top: 0; z-index: 25; min-width: 0;
   display: flex; align-items: center; gap: 14px; padding: 0 14px 0 16px;
@@ -440,6 +448,8 @@ a { color: var(--saf2); }
   .ft { display: block; padding-bottom: calc(62px + env(safe-area-inset-bottom)); }
   .rail { position: fixed; top: auto; bottom: 0; left: 0; right: 0; height: auto; flex-direction: row; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   .mark { display: none; }
+  .sub { position: absolute; left: 0; right: 0; bottom: 100%; flex-direction: row; background: var(--rail); border-bottom: 1px solid rgba(255, 255, 255, .14); padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+  .sub button { flex: 1 1 auto; font-size: 14px; padding: 15px 4px; white-space: nowrap; }
   .sec { flex: 1; padding: 9px 0 8px; }
   .sec.on::after { right: auto; left: 50%; top: 0; width: 26px; height: 3px; margin: 0 0 0 -13px; }
   .top { flex-wrap: wrap; gap: 0 10px; padding: 0 8px 0 14px; }
