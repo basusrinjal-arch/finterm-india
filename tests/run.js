@@ -1046,6 +1046,58 @@
     eq(list.filter(function (e) { return e.sym === 'SBIN.NS'; }).map(function (e) { return e.name; }).join(), 'State Bank of India', 'listed once, with the directory name');
     eq(L.searchStocks(L.prepareStocks(dir, null), 'state', 5)[0].sym, 'SBIN.NS', 'before stocks.json has loaded');
   });
+  test('fund names split into the fund and its version', function () {
+    function s(n) { var r = L.splitFundName(n); return r.base + '|' + r.version; }
+    eq(s('Parag Parikh Flexi Cap Fund - Direct Plan - Growth'), 'Parag Parikh Flexi Cap Fund|Direct, growth');
+    eq(s('360 ONE Balanced Hybrid Fund - Regular Plan - IDCW Option'), '360 ONE Balanced Hybrid Fund|Regular, IDCW');
+    eq(s('ICICI Prudential Liquid Fund - - Regular Plan - IDCW Others'), 'ICICI Prudential Liquid Fund|Regular, IDCW others');
+    eq(s('X Fund - Direct Plan - IDCW (Income Distribution cum capital withdrawal)'), 'X Fund|Direct, IDCW', 'said once');
+    eq(s('X Fund - Regular Plan - Regular Growth'), 'X Fund|Regular, growth'); eq(s('UTI - Liquid Fund - Regular Plan - Weekly IDCW'), 'UTI - Liquid Fund|Regular, weekly IDCW');
+    eq(s('Axis Liquid Fund - Weekly IDCW Option'), 'Axis Liquid Fund|Weekly IDCW'); eq(s('Motilal Oswal Liquid Fund'), 'Motilal Oswal Liquid Fund|'); eq(s(null), '|');
+    eq(L.fundPaysOut('X Fund - Direct Plan - IDCW'), true); eq(L.fundPaysOut('X Dividend Yield Fund - Direct Plan - Growth'), false); eq(L.fundPaysOut('X - Bonus Option'), true);
+  });
+  test('AMFI categories fall into the groups people look for', function () {
+    var want = { 'Large Cap': 'Large cap', 'Large & Mid Cap': 'Large & mid cap', 'Flexi Cap': 'Flexi cap', 'ELSS- Tax Saver': 'Tax saver (ELSS)', 'Index - Debt': 'Index funds', 'FoF Overseas': 'Invests abroad', 'FoF Domestic': 'Funds of funds', 'Liquid': 'Liquid and overnight',
+      'Banking and PSU Debt': 'Debt', 'Gilt': 'Debt', 'Arbitrage': 'Hybrid (shares and debt)', 'Dynamic Asset Allocation or Balanced Advantage': 'Hybrid (shares and debt)', "Children's": 'Retirement, children and life cycle', 'Sectoral/Thematic': 'Sector and theme', 'Dividend Yield': 'Focused, value and dividend yield' };
+    Object.keys(want).forEach(function (c) { eq(L.fundType(c), want[c], c); eq(L.FUND_TYPES.indexOf(want[c]) >= 0, true, want[c]); });
+    ['ETFs', 'Gold ETF', 'ETF', 'ETFs investing overseas'].forEach(function (c) { eq(L.fundType(c), null, c); });
+  });
+  test('one search finds shares, ETFs, funds and bonds, each fund once', function () {
+    var funds = L.prepareFunds([[1001, 'Tata Gilt Fund - Direct Plan - Growth', 'Gilt'], [1002, 'Tata Flexi Cap Fund - Regular Plan - Growth', 'Flexi Cap'], [1003, 'Tata Flexi Cap Fund - Direct Plan - Growth', 'Flexi Cap'],
+      [1004, 'Tata Flexi Cap Fund - Direct Plan - IDCW', 'Flexi Cap'], [1005, 'Parag Parikh Flexi Cap Fund - Direct Plan - Growth', 'Flexi Cap'], [1006, 'Tata Gold Exchange Traded Fund', 'ETFs']]);
+    var src = { stocks: L.prepareStocks([{ sym: '^NSEI', name: 'NIFTY 50 Index' }], { stocks: { TCS: [1, 1, 900, 1, 1, 'Tata Consultancy Services'], INFY: [1, 1, 800, 1, 1, 'Infosys'] } }),
+      etf: L.prepareListed([['TATAGOLD', 'Tata Gold ETF', 'Gold ETF', 5, 90, '2026-12-30', 89]]), govt: L.prepareListed([['71GS2034', '7.10% GOI 2034', 'G-Sec', 1, 99, '2026-12-30', '2034-04-08']]), funds: funds };
+    function f(q) { return L.searchEverything(src, q, 10).map(function (h) { return h.kind + ':' + h.sym; }).join(); }
+    eq(f('tcs'), 'stock:TCS.NS', 'before the fund list is grouped');
+    src.groups = L.groupFunds(funds);
+    eq(src.groups.list.length, 4); eq(src.groups.byCode['1004'].code, '1003', 'direct growth opens first'); eq(src.groups.byCode['1004'].versions.map(function (v) { return v.label; }).join('; '), 'Direct, growth; Regular, growth; Direct, IDCW');
+    eq(f('tata'), 'stock:TCS.NS,etf:TATAGOLD,mf:1003,mf:1001', 'flexi cap before gilt, no ETF twice');
+    eq(f('tata flexi regular'), 'mf:1002', 'the version that was typed'); eq(f('parekh flexi'), 'mf:1005', 'a typo, as nothing else fits'); eq(f('infy'), 'stock:INFY.NS');
+    eq(f('7.10 2034'), 'bond:71GS2034'); eq(f('1002'), 'mf:1002'); eq(f('nifty'), 'index:^NSEI'); eq(f('qwerty'), ''); eq(f(''), ''); eq(L.searchEverything({}, 'tata', 5).length, 0);
+  });
+  test('fund returns, worst fall and growth of 10,000', function () {
+    var d = [], p = [], t = Date.UTC(2020, 0, 1);
+    for (var i = 0; i <= 2192; i++) { d.push(new Date(t + i * 86400000).toISOString().slice(0, 10)); p.push(10 * Math.pow(1.1, i / 365.25)); }
+    var g = L.fundFigures({ dates: d, prices: p });
+    eq(g.years[1].toFixed(3), '0.100'); eq(g.years[5].toFixed(3), '0.100'); eq(g.since.toFixed(3), '0.100'); eq(g.fall, null); eq(g.cut, null); eq(g.date, '2026-01-01');
+    var q = p.slice(); for (i = 100; i < 200; i++) q[i] = p[i] * 0.8;
+    g = L.fundFigures({ dates: d, prices: q }); eq(g.fall.to, d[100]); eq(g.fall.back, d[200]); eq(Math.round(g.fall.pct * 100), -20);
+    q = p.map(function (x, k) { return k < 500 ? x : x * 100; }); // a new face value
+    g = L.fundFigures({ dates: d, prices: q }); eq(g.cut, d[500]); eq(g.start, d[500]); eq(g.years[5], null); eq(g.years[3].toFixed(3), '0.100');
+    eq(L.fundFigures({ dates: ['2026-01-01'], prices: [10] }).years[1], null); eq(L.fundFigures(null), null); eq(L.fundFigures({ dates: [], prices: [] }), null);
+    var flat = { dates: d, prices: d.map(function () { return 50; }) }, w = L.growthLines({ dates: d, prices: p }, flat, 12, 10000);
+    eq(w.dates[0], '2025-01-01'); eq(Math.round(w.fund[0]), 10000); eq(Math.round(w.fund[w.fund.length - 1] / 10), 1100); eq(w.index[w.index.length - 1], 10000); eq(w.index.length, w.fund.length); eq(w.short, false);
+    w = L.growthLines({ dates: d, prices: p }, { dates: d.slice(900), prices: p.slice(900) }, 0, 10000); eq(w.index, null, 'the index fund is younger'); eq(L.growthLines({ dates: d.slice(2000), prices: p.slice(2000) }, null, 60, 10000).short, true);
+  });
+  test('links to a fund', function () {
+    eq(L.linkFor('a', '122639'), '#fund/122639'); eq(L.linkFor('t', '122639'), '#fund/122639'); eq(L.linkFor('port', '122639'), '#portfolio');
+    var r = L.readLink('#fund/122639'); eq(r.tab + ' ' + r.sym, 'a 122639'); eq(L.readLink('#fund/abc'), null); eq(L.readLink('#500325').sym, '500325.NS');
+  });
+  if (isNode) test('every fund in data/funds.json has a group, and its versions add up', function () {
+    var list = L.prepareFunds(JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'data', 'funds.json'), 'utf8')).funds), g = L.groupFunds(list);
+    eq(g.list.reduce(function (t, x) { return t + x.versions.length; }, 0), list.length); eq(g.list.length < list.length / 3, true);
+    eq(g.list.every(function (x) { return x.name && (x.type === null ? /etf/i.test(x.cat) : L.FUND_TYPES.indexOf(x.type) >= 0); }), true);
+  });
   test('links to a tab or stock read back as written', function () {
     eq(L.linkFor('a', 'TCS.NS'), '#TCS'); eq(L.linkFor('t', 'TCS.NS'), '#TCS/technical'); eq(L.linkFor('port', 'TCS.NS'), '#portfolio');
     [['a', 'TCS.NS'], ['t', 'M&M.NS'], ['bt', '500325.BO'], ['fc', '^NSEI'], ['a', 'BAJAJ-AUTO.NS'], ['a', 'INR=X']].forEach(function (x) {

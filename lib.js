@@ -599,7 +599,8 @@ function tokenMatch(tok, f) {
 }
 // Best matches first (words typed in the name's own order count extra); among equal matches
 // growth plans before IDCW, Direct before Regular, shorter names first.
-function searchFunds(prepared, query, limit) {
+// exact: every typed word must be a word of the name or start one, with no typos forgiven.
+function searchFunds(prepared, query, limit, exact) {
   limit = limit || 12;
   var q = String(query == null ? '' : query).trim(), hits = [];
   if (!q) return [];
@@ -613,7 +614,7 @@ function searchFunds(prepared, query, limit) {
       var total = 0, prevEnd = -2;
       for (var t = 0; t < toks.length; t++) {
         var m = tokenMatch(toks[t], f);
-        if (!m.s) return;
+        if (!m.s || (exact && m.s < 3)) return;
         total += m.s + (m.at === prevEnd + 1 ? 0.75 : 0);
         prevEnd = m.end;
       }
@@ -628,6 +629,122 @@ function searchFunds(prepared, query, limit) {
     if (h.f.close) { r.close = h.f.close; r.date = h.f.date; }
     return r;
   });
+}
+
+// ---------- ONE FUND, MANY VERSIONS ----------
+// AMFI lists each version of a fund as a scheme of its own: "X Fund - Direct Plan - Growth",
+// "X Fund - Regular Plan - Monthly IDCW". Split into the fund's name and the version.
+function splitFundName(name) {
+  name = String(name == null ? '' : name).trim();
+  var m = /^(.+?)\s+-[\s-]*((?:direct|regular)\b.*)$/i.exec(name) || /^(.+?)\s+-[\s-]*((?:growth|idcw|bonus|cumulative|daily|weekly|fortnightly|monthly|quarterly|annual)\b.*)$/i.exec(name);
+  if (!m) return { base: name, version: '' };
+  var seen = {}, words = m[2].toLowerCase().replace(/income distribution\s*(cum|and|&)\s*capital withdrawal/g, 'idcw').replace(/[^a-z0-9]+/g, ' ').split(' ').filter(function (w) {
+    if (!w || w === 'plan' || w === 'option' || seen[w]) return false;
+    return (seen[w] = true);
+  });
+  var v = words.map(function (w) { return w === 'idcw' ? 'IDCW' : w; }).join(' ').replace(/^(direct|regular) /, '$1, ');
+  return { base: m[1].replace(/[\s-]+$/, ''), version: v.charAt(0).toUpperCase() + v.slice(1) };
+}
+// Versions that pay money out (or give bonus units) drop in NAV when they do, so their NAV says
+// little about what the fund earned.
+function fundPaysOut(name) { return /idcw|dividend(?! yield)|income distribution|\bbonus\b/i.test(name || ''); }
+// AMFI's 67 categories in the handful of groups people look for. null for ETFs, which have a list of their own.
+var FUND_TYPES = ['Large cap', 'Large & mid cap', 'Mid cap', 'Small cap', 'Flexi cap', 'Multi cap', 'Focused, value and dividend yield', 'Tax saver (ELSS)', 'Sector and theme', 'Index funds', 'Hybrid (shares and debt)', 'Debt', 'Liquid and overnight', 'Funds of funds', 'Invests abroad', 'Retirement, children and life cycle'];
+function fundType(cat) {
+  var c = String(cat || '');
+  if (/life cycle|retirement|child/i.test(c)) return FUND_TYPES[15];
+  if (/^index/i.test(c)) return 'Index funds';
+  if (/^fof/i.test(c)) return /overseas/i.test(c) ? 'Invests abroad' : 'Funds of funds';
+  if (/\betfs?\b/i.test(c)) return null;
+  if (/hybrid|balanced|asset allocation|arbitrage|equity savings/i.test(c)) return FUND_TYPES[10];
+  if (/large & mid/i.test(c)) return 'Large & mid cap';
+  var cap = /^(large|mid|small|flexi|multi) cap$/i.exec(c);
+  if (cap) return cap[1].charAt(0).toUpperCase() + cap[1].slice(1).toLowerCase() + ' cap';
+  if (/elss/i.test(c)) return 'Tax saver (ELSS)';
+  if (/focused|value|contra|dividend yield/i.test(c)) return FUND_TYPES[6];
+  if (/sectoral|thematic/i.test(c)) return 'Sector and theme';
+  return /liquid|overnight|money market/i.test(c) ? 'Liquid and overnight' : 'Debt';
+}
+// prepared: from prepareFunds. Each fund once, with its versions; `code` is the version to open
+// first (growth before payouts, direct before regular). byCode finds the fund of any scheme.
+function groupFunds(prepared) {
+  var by = {}, list = [], byCode = {};
+  (prepared || []).forEach(function (f) {
+    var sp = splitFundName(f.name), key = fundWords(sp.base).join(' ') + '|' + f.cat, g = by[key];
+    if (!g) { g = by[key] = { name: sp.base, cat: f.cat, type: fundType(f.cat), versions: [] }; list.push(g); }
+    g.versions.push({ code: f.code, name: f.name, label: sp.version || 'Only version', s: (f.growth ? 2 : 0) + (f.direct ? 1 : 0) });
+    byCode[f.code] = g;
+    // among equal matches, the types most people hold come first: "hdfc" finds its large cap fund before its gilt fund
+    f.rank = g.type ? FUND_TYPES.length - FUND_TYPES.indexOf(g.type) : 0;
+  });
+  list.forEach(function (g) {
+    g.versions.sort(function (a, b) { return b.s - a.s || (a.label < b.label ? -1 : a.label > b.label ? 1 : a.code - b.code); });
+    g.code = g.versions[0].code;
+  });
+  list.sort(function (a, b) { var x = a.name.toLowerCase(), y = b.name.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; });
+  return { list: list, byCode: byCode };
+}
+// Each fund once, as the version that matched best.
+function searchFundGroups(prepared, groups, query, n, exact) {
+  var seen = [], out = [];
+  searchFunds(prepared, query, 400, exact).forEach(function (h) {
+    var g = groups.byCode[h.code];
+    if (out.length >= n || !g || seen.indexOf(g) >= 0) return;
+    seen.push(g);
+    out.push({ kind: 'mf', sym: h.code, name: g.name, full: h.name, cat: g.cat, type: g.type, version: splitFundName(h.name).version });
+  });
+  return out;
+}
+// Shares, indices, ETFs, funds and government bonds in one search, kept in that order.
+// src: { stocks: prepareStocks(), etf and govt: prepareListed(), funds: prepareFunds(), groups: groupFunds() },
+// any of them missing until its list has loaded. Typos are forgiven only if nothing else fits.
+function searchEverything(src, text, n) {
+  n = n || 10;
+  var etfs = {}; (src.etf || []).forEach(function (f) { etfs[f.code] = f; });
+  function listedHits(list, kind, exact) {
+    return searchFunds(list || [], text, n, exact).map(function (h) { return { kind: kind, sym: h.code, name: h.name, cat: h.cat }; });
+  }
+  function rest(exact) {
+    return [listedHits(src.etf, 'etf', exact), src.groups ? searchFundGroups(src.funds, src.groups, text, n, exact).filter(function (h) { return h.type || isMfCode(String(text).trim()); }) : [], listedHits(src.govt, 'bond', exact)];
+  }
+  var strong = [], weak = [];
+  searchStocks(src.stocks || [], text, n).forEach(function (h) {
+    if (!etfs[h.sym]) (h.kind <= 2 ? strong : weak).push({ kind: h.sym.charAt(0) === '^' ? 'index' : 'stock', sym: h.sym, name: h.name });
+  });
+  var r = rest(true);
+  if (!strong.length && !weak.length && !r[0].length && !r[1].length && !r[2].length) r = rest(false);
+  var all = [strong, r[0], r[1], r[2], weak], take = [5, 2, 4, 2, 0].map(function (q, i) { return Math.min(q, all[i].length); });
+  // room left over goes to shares first, then funds, ETFs, bonds and the weaker matches
+  function used() { return take.reduce(function (t, x) { return t + x; }, 0); }
+  while (used() > n) { for (var k = 4; k >= 0; k--) if (take[k]) { take[k]--; break; } }
+  [0, 2, 1, 3, 4].forEach(function (i) { take[i] += Math.min(n - used(), all[i].length - take[i]); });
+  return all.reduce(function (out, list, i) { return out.concat(list.slice(0, take[i])); }, []);
+}
+
+// ---------- A FUND'S FIGURES ----------
+// h: { dates, prices } of NAVs, oldest first. Yearly returns use the same dates as fundVsIndex.
+// A NAV that changes by half or more in a day is a change of face value (or a mistake in the
+// data), not a return, so only the days after the last one count; `cut` is its date.
+function fundFigures(h) {
+  var n = h && h.prices ? h.prices.length : 0;
+  if (!n) return null;
+  var from = 0, cut = null;
+  for (var i = 1; i < n; i++) { var k = h.prices[i] / h.prices[i - 1]; if (k > 1.5 || k < 0.5) { from = i; cut = h.dates[i]; } }
+  var d = h.dates.slice(from), p = h.prices.slice(from), m = p.length, last = p[m - 1], own = { dates: d, prices: p };
+  var r = fundVsIndex(own, own), yrs = {}, span = daysBetween(d[0], d[m - 1]) / 365.25, w = drawdowns(p).worst;
+  [1, 3, 5].forEach(function (y) { yrs[y] = r && r.years[y] ? r.years[y][0] : null; });
+  return { hist: own, nav: last, date: d[m - 1], prevChg: m > 1 ? last - p[m - 2] : null, prevPct: m > 1 ? (last / p[m - 2] - 1) * 100 : null, cut: cut, start: d[0], years: yrs,
+    since: span >= 1 ? Math.pow(last / p[0], 1 / span) - 1 : null,
+    fall: w.depth < 0 ? { pct: w.depth / 100, from: d[w.from], to: d[w.to], back: w.back == null ? null : d[w.back] } : null };
+}
+// What amt put in at the start of the last `months` (0 = all) became, in the fund and in the index.
+// The index is left out (null) if it has no price for the first day.
+function growthLines(h, idx, months, amt) {
+  var end = h.dates[h.dates.length - 1], start = months ? addMonths(end, -months) : h.dates[0], i = 0, j = -1;
+  while (i < h.dates.length - 1 && h.dates[i] < start) i++;
+  var dates = h.dates.slice(i), base = h.prices[i], b0 = idx ? valueOnOrBefore(idx.dates, idx.prices, dates[0], 10) : null;
+  return { dates: dates, short: !!months && daysBetween(start, dates[0]) > 10, fund: h.prices.slice(i).map(function (x) { return x / base * amt; }),
+    index: !b0 ? null : dates.map(function (d) { while (j + 1 < idx.dates.length && idx.dates[j + 1] <= d) j++; return idx.prices[j] / b0 * amt; }) };
 }
 
 // ---------- INDICATOR ALERTS ----------
@@ -1115,11 +1232,13 @@ function searchStocks(list, text, n) {
 // ---------- LINKS ----------
 // The part of the address after #, so a screen can be linked to and the back button works:
 //   #TCS  #TCS/technical  #500325.BO  #portfolio
-// Tools use lower case. A symbol is on NSE unless it says otherwise.
+//   #fund/122639
+// Tools use lower case. A symbol is on NSE unless it says otherwise. Funds go by AMFI code.
 var TAB_LINKS = { t: 'technical', fc: 'forecast', bt: 'backtest', opt: 'options', hm: 'heatmap', sc: 'screener', earn: 'earnings', news: 'news', mac: 'macro', wl: 'watchlist', al: 'alerts', port: 'portfolio', plan: 'planner', size: 'position-size' };
 var STOCK_TABS = ['a', 't', 'fc', 'bt'];
 function linkFor(tab, sym) {
   if (STOCK_TABS.indexOf(tab) < 0) return '#' + TAB_LINKS[tab];
+  if (isMfCode(sym)) return '#fund/' + sym;
   return '#' + encodeURIComponent(String(sym).replace(/\.NS$/, '')) + (tab === 'a' ? '' : '/' + TAB_LINKS[tab]);
 }
 // { tab, sym } with sym null for tools that aren't about one stock, or null if it isn't a link
@@ -1127,6 +1246,7 @@ function readLink(hash) {
   var parts;
   try { parts = decodeURIComponent(String(hash || '').replace(/^#/, '')).split('/'); } catch (e) { return null; }
   function tabNamed(s) { return Object.keys(TAB_LINKS).filter(function (k) { return TAB_LINKS[k] === s; })[0]; }
+  if (parts[0].toLowerCase() === 'fund' && parts.length === 2 && isMfCode(parts[1])) return { tab: 'a', sym: parts[1] };
   var tab = tabNamed(parts[0]);
   if (tab && STOCK_TABS.indexOf(tab) < 0) return parts.length === 1 ? { tab: tab, sym: null } : null;
   var sym = normSymbol(parts[0]);
@@ -2319,6 +2439,7 @@ if (typeof module !== 'undefined' && module.exports) {
     isISODate: isISODate, isMfCode: isMfCode, sanitizeTxns: sanitizeTxns, legacyToTxns: legacyToTxns, buildHoldings: buildHoldings,
     xirr: xirr, portfolioCashflows: portfolioCashflows, growthSeries: growthSeries, parseMfapi: parseMfapi,
     fundWords: fundWords, editDistance: editDistance, prepareFunds: prepareFunds, prepareListed: prepareListed, searchFunds: searchFunds,
+    splitFundName: splitFundName, fundPaysOut: fundPaysOut, FUND_TYPES: FUND_TYPES, fundType: fundType, groupFunds: groupFunds, searchFundGroups: searchFundGroups, searchEverything: searchEverything, fundFigures: fundFigures, growthLines: growthLines,
     ALERT_CONDS: ALERT_CONDS, alertValueOk: alertValueOk, indicatorReading: indicatorReading, stepAlert: stepAlert,
     sanitizeWatch: sanitizeWatch, watchStats: watchStats, sparkPoints: sparkPoints, compareStats: compareStats,
     sipPath: sipPath, sipRequired: sipRequired, goalSimulation: goalSimulation, percentile: percentile,

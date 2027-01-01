@@ -52,7 +52,8 @@
 <div class="ft" id="ft">
   <nav class="rail" aria-label="Sections">
     <span class="mark" title="FINTERM INDIA"><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><path d="M7 5v22M7 7h18M7 16h12" fill="none" stroke="currentColor" stroke-width="3.4"/><path d="M19 11.6v8.8" stroke="var(--saf)" stroke-width="3.4"/></svg></span>
-    <button class="sec on" data-sec="stock"><i class="ti ti-chart-candle" aria-hidden="true"></i><span>Stocks</span></button>
+    <button class="sec on" data-sec="stock" id="rs-btn" aria-expanded="false" aria-controls="rs-sub"><i class="ti ti-chart-candle" aria-hidden="true"></i><span>Research</span></button>
+    <div class="sub" id="rs-sub" role="group" aria-label="Lists in Research" hidden><button type="button" data-k="stock">Stocks</button><button type="button" data-k="etf">ETFs</button><button type="button" data-k="mf">Mutual funds</button><button type="button" data-k="bond">Govt bonds</button></div>
     <button class="sec" data-sec="mkt"><i class="ti ti-world" aria-hidden="true"></i><span>Markets</span></button>
     <button class="sec" data-sec="watch"><i class="ti ti-eye" aria-hidden="true"></i><span>Watch</span></button>
     <button class="sec" data-sec="port"><i class="ti ti-briefcase" aria-hidden="true"></i><span>Portfolio</span></button>
@@ -73,7 +74,8 @@
   <aside class="mw" id="mw" aria-label="Watchlist">
     <form class="mw-find" id="mw-form">
       <i class="ti ti-search" aria-hidden="true"></i>
-      <input id="mw-q" data-find placeholder="Find a stock or index" aria-label="Find a stock or index" autocomplete="off"/>
+      <input id="mw-q" data-find placeholder="Stock, ETF, bond or fund" aria-label="Find a stock, ETF, bond, fund or index" autocomplete="off"/>
+      <button type="button" class="icon-btn" id="mw-browse" title="See every name" aria-label="Browse all shares, ETFs, funds and bonds" aria-haspopup="dialog"><i class="ti ti-chevron-down" aria-hidden="true"></i></button>
       <button type="button" class="icon-btn" id="mw-add" title="Add it to your watchlist" aria-label="Add to watchlist"><i class="ti ti-plus" aria-hidden="true"></i></button>
     </form>
     <div class="wl-tabs" id="mw-lists" role="group" aria-label="Watchlists"></div>
@@ -112,8 +114,7 @@
     <!-- ANALYSE -->
     <div class="scr on" id="scr-a">
       <div class="r finder">
-        <input id="a-sym" value="RELIANCE.NS" placeholder="Search any NSE/BSE symbol..." data-find/>
-        <select id="a-type"><option value="stock">Stock</option><option value="etf">ETF</option><option value="index">Index</option><option value="bond">Bond/G-Sec</option></select>
+        <span class="find-w"><input id="a-sym" value="RELIANCE.NS" placeholder="Find a stock, ETF, bond or fund" aria-label="Find a stock, ETF, bond, fund or index" autocomplete="off" data-find/><button type="button" class="icon-btn" id="a-browse" title="See every name" aria-label="Browse all shares, ETFs, funds and bonds" aria-haspopup="dialog"><i class="ti ti-chevron-down" aria-hidden="true"></i></button></span>
         <button class="btn p" id="a-fetch-btn"><i class="ti ti-search" aria-hidden="true"></i> Fetch</button>
       </div>
       <div class="load" id="a-load" style="display:none">Fetching data...</div>
@@ -165,6 +166,33 @@
         <section class="ic" id="a-imp" style="display:none;margin-bottom:14px" aria-labelledby="a-imp-t"><h2 class="ict" id="a-imp-t">What is the price assuming?</h2>
           <div class="r" style="margin:4px 0 10px"><label class="fl">Return you want, % a year<input id="a-imp-r" type="number" value="12" min="0" max="60" step="0.5" inputmode="decimal"></label><label class="fl">For how many years<input id="a-imp-y" type="number" value="10" min="1" max="40" step="1" inputmode="numeric"></label><label class="fl">P/E at the end<input id="a-imp-pe" type="number" value="20" min="1" step="1" inputmode="decimal"></label></div>
           <div id="a-imp-o" aria-live="polite"></div></section>
+      </div>
+      <!-- a mutual fund's own page -->
+      <div id="a-mf" hidden>
+        <section class="quote">
+          <div class="q-id"><h1 id="mf-name">--</h1><span id="mf-sub">--</span></div>
+          <div class="q-px"><span class="q-price" id="mf-nav">--</span><span class="ks" id="mf-chg">--</span></div>
+          <div class="q-act">
+            <button class="btn p" id="mf-add" title="Opens your portfolio here with this fund filled in. No order is sent anywhere."><i class="ti ti-pencil-plus" aria-hidden="true"></i> Add to my portfolio</button>
+            <button class="btn" id="mf-share" title="Share a link that opens on this fund"><i class="ti ti-share" aria-hidden="true"></i> <span>Share</span></button>
+          </div>
+          <label class="fl mf-ver">Version of this fund<select id="mf-ver"></select></label>
+        </section>
+        <div class="split">
+          <div id="mf-box">
+            <div class="ranges" id="mf-ranges" role="group" aria-label="Chart period">
+              <button data-m="12">1Y</button><button data-m="36">3Y</button><button data-m="60" class="on">5Y</button><button data-m="0">All</button>
+              <span class="hm-src" id="mf-rng-note"></span>
+            </div>
+            <div class="cw"><canvas id="mf-c" role="img" aria-label="What 10,000 rupees in this fund became">Fund chart</canvas></div>
+          </div>
+          <div class="facts">
+            <div class="ic"><div class="ict">Return a year</div><div id="mf-ret"></div></div>
+            <div class="ic"><div class="ict" id="mf-vs-t">Against an index</div><div id="mf-vs"></div></div>
+            <div class="ic"><div class="ict">Its worst fall</div><div id="mf-fall"></div></div>
+          </div>
+        </div>
+        <div class="note" id="mf-note"></div>
       </div>
     </div>
 
@@ -752,7 +780,13 @@
   </footer>
 </div>
 
-<ul class="ac-list" id="sym-dd" role="listbox" aria-label="Matching stocks" hidden></ul>
+<ul class="ac-list" id="sym-dd" role="listbox" aria-label="Matching names" hidden></ul>
+
+<dialog class="brw" id="brw" aria-label="Browse all names">
+  <div class="brw-h"><div class="brw-k" id="brw-k" role="group" aria-label="What to list"><button type="button" data-k="stock">Stocks<small></small></button><button type="button" data-k="etf">ETFs<small></small></button><button type="button" data-k="mf">Mutual funds<small></small></button><button type="button" data-k="bond">Govt bonds<small></small></button></div><button type="button" class="icon-btn" id="brw-x" aria-label="Close"><i class="ti ti-x" aria-hidden="true"></i></button></div>
+  <div class="brw-f"><input id="brw-q" autocomplete="off"/><select id="brw-t" aria-label="Type"></select></div>
+  <div class="brw-l" id="brw-l"></div>
+</dialog>
 
 <dialog class="dlg" id="inst-dlg" aria-labelledby="inst-t">
   <h2 id="inst-t">Put Finterm on your home screen</h2>
