@@ -493,6 +493,7 @@ function initChartTools() {
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && fullBox && fullBox.hold) leaveFull(); });
   chartTools('a-c', $('a-box'), { title: function () { return $('a-name').textContent + '  ' + $('a-price').textContent; } });
+  chartTools('mf-c', $('mf-box'), { title: function () { return $('mf-name').textContent; } });
   chartTools('t-c', $('t-box'), {
     title: function () { return tdata ? directoryName(tdata.sym) || shortSym(tdata.sym) : ''; },
     refit: function (ch, lo, hi) { if (ch.$bars) fitCandles(ch, lo, hi); },
@@ -512,13 +513,18 @@ var SECTIONS = { stock: ['a', 't', 'fc', 'bt', 'opt'], mkt: ['hm', 'sc', 'earn',
 var lastTab = { stock: 'a', mkt: 'hm', watch: 'wl', port: 'port', plan: 'plan' }, curSym = 'RELIANCE.NS';
 function sectionOf(tab) { return Object.keys(SECTIONS).filter(function (s) { return SECTIONS[s].indexOf(tab) >= 0; })[0]; }
 
-// One stock at a time: every tool in the Stocks section starts from the one picked last.
+// One share, ETF, bond or fund at a time: every tool in the Research section starts from the one
+// picked last. A fund goes by its AMFI code, and its name is what the search box shows.
 function setSymbol(sym) {
   noteScreen();
   curSym = sym;
-  ['a-sym', 't-sym', 'fc-sym', 'bt-sym'].forEach(function (id) { $(id).value = sym; });
+  var fund = isMfCode(sym), box = $('a-sym');
+  if (fund) { box.value = fundName(sym); box.dataset.sym = sym; }
+  else { delete box.dataset.sym; ['a-sym', 't-sym', 'fc-sym', 'bt-sym'].forEach(function (id) { $(id).value = sym; }); }
   markCurrent();
 }
+// Funds have one NAV a day and NSE bonds no free price history, so only Analyse works for them.
+function onlyAnalyse(sym) { var t = symbolType(sym); return t === 'mf' || t === 'bond'; }
 function markCurrent() {
   var rows = document.querySelectorAll('.mw-row');
   for (var i = 0; i < rows.length; i++) rows[i].classList.toggle('on', rows[i].getAttribute('data-sym') === curSym);
@@ -526,15 +532,20 @@ function markCurrent() {
   w.querySelector('span').textContent = inList ? 'Watching' : 'Watch';
   w.disabled = inList;
   $('q-trade').style.display = $('q-size').style.display = symbolType(curSym) === 'index' ? 'none' : '';
+  var few = onlyAnalyse(curSym);
+  document.querySelectorAll('.tabset[data-set="stock"] .tab').forEach(function (b) { b.hidden = few && b.getAttribute('data-tab') !== 'a' && !b.classList.contains('on'); });
 }
 function symbolType(sym) {
   if (sym.charAt(0) === '^') return 'index';
+  if (isMfCode(sym)) return 'mf';
+  var it = listed && listed.bySym[sym];
+  if (it) return /ETF$/.test(it.cat) ? 'etf' : 'bond';
   return INSTRUMENTS[sym] && INSTRUMENTS[sym].type || 'stock';
 }
 function openSymbol(sym, tab) {
   setSymbol(sym);
-  $('a-type').value = symbolType(sym);
   if (!tab) { tab = document.querySelector('.scr.on').id.slice(4); if (['a', 't', 'fc'].indexOf(tab) < 0) tab = 'a'; }
+  if (onlyAnalyse(sym)) tab = 'a';
   sw(tab);
   if (tab === 'a' && curA && curA.sym === sym) doA(); // sw loads the tab itself when the stock has changed
 }
@@ -559,6 +570,18 @@ function typedSymbol(id) {
   return s;
 }
 function findSymbol(text) { var s = readSymbol(text); return s ? alertSymbol(s) : null; }
+// The same over everything Finterm knows: shares, indices, ETFs, funds and bonds.
+function findAny(text) {
+  var top = searchEverything(allNames(), text, 1)[0];
+  return top && top.kind !== 'stock' && top.kind !== 'index' ? top.sym : findSymbol(text);
+}
+var fundBook = null; // the fund list with each fund once (groupFunds), when data/funds.json is in
+function funds() { if (!fundBook && fundList) fundBook = groupFunds(fundList); return fundBook; }
+function fundVersionOf(code) { var b = funds(), g = b && b.byCode[code]; return g ? { group: g, v: g.versions.filter(function (v) { return v.code === code; })[0] } : null; }
+function fundName(code) { var f = fundVersionOf(code); return f ? f.v.name : code; }
+function allNames() { return { stocks: stockList(), etf: listed && listed.etf, govt: listed && listed.govt, funds: fundList, groups: funds() }; }
+function loadNames() { return Promise.all([loadStocks(), loadListed(), loadFundList()]); }
+var KIND_NAMES = { stock: 'Share', index: 'Index', etf: 'ETF', mf: 'Fund', bond: 'Govt bond' };
 
 // ---------- SEARCH SUGGESTIONS ----------
 // One list, shown under whichever search box (data-find) is being typed in.
@@ -584,37 +607,50 @@ function markFind(i, scroll) {
   });
   if (i >= 0) findBox.setAttribute('aria-activedescendant', 'sym-opt-' + i); else findBox.removeAttribute('aria-activedescendant');
 }
+// These boxes find everything; the others belong to tools that need a share's price history.
+var FIND_ALL = { 'mw-q': 1, 'a-sym': 1, 'p-sym': 1 };
 function showFind(box) {
   // funds, ETFs and bonds in the portfolio form have their own list
   if (box.id === 'p-sym' && PICK_TYPES[$('p-type').value]) return;
-  var hits = searchStocks(stockList(), box.value, 8);
-  if (!hits.length) { closeFind(); return; }
+  var every = FIND_ALL[box.id], hits = every ? searchEverything(allNames(), box.value, 10) : searchStocks(stockList(), box.value, 8);
+  if (box.id === 'p-sym') hits = hits.filter(function (h) { return h.kind !== 'index'; }); // nobody can hold an index
+  var none = every && !hits.length && fundList && box.value.trim().length > 2;
+  if (!hits.length && !none) { closeFind(); return; }
   if (findBox && findBox !== box) closeFind();
   findBox = box; findHits = hits;
-  $('sym-dd').innerHTML = hits.map(function (h, i) {
-    return '<li role="option" id="sym-opt-' + i + '" data-i="' + i + '">' + escapeHTML(h.name) + '<span class="ac-sub">' + escapeHTML(h.sym.charAt(0) === '^' ? 'Index' : shortSym(h.sym)) + '</span></li>';
+  $('sym-dd').innerHTML = none ? '<li class="ac-empty">Nothing matches "' + escapeHTML(box.value.trim()) + '". Try fewer words, or the company or fund house, e.g. "hdfc flexi".</li>' : hits.map(function (h, i) {
+    var sub = h.kind === 'mf' ? [h.cat, h.version].filter(Boolean).join(' \u00b7 ') : h.sym.charAt(0) === '^' ? 'Index' : shortSym(h.sym);
+    return '<li role="option" id="sym-opt-' + i + '" data-i="' + i + '">' + (every ? '<span class="ac-kind">' + KIND_NAMES[h.kind] + '</span>' : '') + escapeHTML(h.name) + '<span class="ac-sub">' + escapeHTML(sub) + '</span></li>';
   }).join('');
   $('sym-dd').hidden = false; $('sym-dd').scrollTop = 0;
   box.setAttribute('role', 'combobox'); box.setAttribute('aria-controls', 'sym-dd'); box.setAttribute('aria-autocomplete', 'list'); box.setAttribute('aria-expanded', 'true');
   // the News box also takes any topic, so Enter there searches for what was typed
-  markFind(box.getAttribute('data-find') === 'free' ? -1 : 0);
+  markFind(none || box.getAttribute('data-find') === 'free' ? -1 : 0);
   placeFind();
 }
 function pickFind(i) {
   var box = findBox, h = findHits[i];
   if (!box || !h) return;
-  box.value = h.sym;
   closeFind();
-  var then = { 'mw-q': function () { box.value = ''; openSymbol(h.sym); }, 'a-sym': doA, 't-sym': doT, 'fc-sym': doForecast, 'wl-sym': addWatch, 'news-sym': loadNews, 'sz-sym': sizePrice }[box.id];
+  if (box.id === 'p-sym' && PICK_TYPES[h.kind]) { $('p-type').value = h.kind; onPortTypeChange(); choosePick(listed && listed.bySym[h.sym] || { code: h.sym, name: h.full || h.name }); return; }
+  box.value = h.sym;
+  var then = { 'mw-q': function () { box.value = ''; openSymbol(h.sym); }, 'a-sym': function () { openSymbol(h.sym, 'a'); }, 't-sym': doT, 'fc-sym': doForecast, 'wl-sym': addWatch, 'news-sym': loadNews, 'sz-sym': sizePrice }[box.id];
   if (then) { box.blur(); then(); }
 }
 function initFind() {
-  document.addEventListener('input', function (e) { if (e.target.hasAttribute('data-find')) showFind(e.target); });
+  document.addEventListener('input', function (e) { if (e.target.id === 'a-sym') delete e.target.dataset.sym; if (e.target.hasAttribute('data-find')) { showFind(e.target); wantNames(e.target); } });
+  // the fund list is large, so it is only fetched once someone is about to search
+  function wantNames(box) {
+    if (!FIND_ALL[box.id] || fundList || box.dataset.wait) return;
+    box.dataset.wait = 1;
+    loadNames().then(function () { delete box.dataset.wait; funds(); if (document.activeElement === box && box.value && !box.dataset.sym && box.value !== curSym) showFind(box); });
+  }
+  document.addEventListener('focusin', function (e) { wantNames(e.target); });
   document.addEventListener('focusout', function (e) { if (e.target === findBox) closeFind(); });
   // before the box's own handlers, so Enter picks the marked company
   document.addEventListener('keydown', function (e) {
     if (!findBox || e.target !== findBox || e.isComposing) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); var n = findHits.length, d = e.key === 'ArrowDown' ? 1 : -1; markFind(findAt < 0 ? (d > 0 ? 0 : n - 1) : (findAt + d + n) % n, true); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!findHits.length) return; var n = findHits.length, d = e.key === 'ArrowDown' ? 1 : -1; markFind(findAt < 0 ? (d > 0 ? 0 : n - 1) : (findAt + d + n) % n, true); }
     else if (e.key === 'Enter') { if (findAt < 0) { closeFind(); return; } e.preventDefault(); e.stopPropagation(); pickFind(findAt); }
     else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); }
   }, true);
@@ -647,7 +683,7 @@ function noteScreen() {
 }
 function openLink(r) {
   tidyLink = true;
-  if (r.sym && r.sym !== curSym) { setSymbol(r.sym); $('a-type').value = symbolType(r.sym); }
+  if (r.sym && r.sym !== curSym) setSymbol(r.sym);
   sw(r.tab);
 }
 function onBack(e) {
@@ -656,10 +692,10 @@ function onBack(e) {
   openLink(readLink(location.hash || HOME_LINK) || readLink(HOME_LINK));
   backY = e.state && e.state.y || 0;
   window.scrollTo(0, backY);
-  if (askedA === curSym && $('a-main').style.display !== 'none') backY = 0; // else doA scrolls once the stock has loaded
+  if (askedA === curSym && ($('a-main').style.display !== 'none' || !$('a-mf').hidden)) backY = 0; // else doA scrolls once the stock has loaded
 }
 function shareStock() {
-  var name = $('a-name').textContent, url = location.origin + location.pathname + linkFor('a', curSym), label = $('q-share').querySelector('span');
+  var fund = isMfCode(curSym), name = $(fund ? 'mf-name' : 'a-name').textContent, url = location.origin + location.pathname + linkFor('a', curSym), label = $(fund ? 'mf-share' : 'q-share').querySelector('span');
   if (navigator.share && matchMedia('(pointer: coarse)').matches) { navigator.share({ title: name + ' on Finterm', url: url }).catch(function () {}); return; }
   function byHand() { window.prompt('Copy this link:', url); }
   if (!navigator.clipboard) { byHand(); return; }
@@ -667,6 +703,7 @@ function shareStock() {
 }
 function watchSymbol(s) {
   if (watch.indexOf(s) >= 0) return;
+  if (isMfCode(s)) { alert('The watchlist follows shares, ETFs, bonds and indices. To follow a fund, add it to your portfolio.'); return; }
   if (watch.length >= 50) { alert('The watchlist holds up to 50 symbols.'); return; }
   watch.push(s); saveWatch(); renderWatch(); loadWatchData([s]);
 }
@@ -678,9 +715,12 @@ function goTrade(sym) {
   var typ = symbolType(sym), d = wlData[sym], price = curA && curA.sym === sym ? curA.price : d && d.stats ? d.stats.price : null;
   var live = curA && curA.sym === sym ? curA.src === 'live' : d && d.src === 'live';
   sw('port');
-  $('p-type').value = typ === 'etf' ? 'etf' : 'stock'; onPortTypeChange();
-  $('p-sym').value = sym; $('p-side').value = 'buy';
-  $('p-cost').value = price && live ? Math.round(price * 100) / 100 : '';
+  $('p-type').value = PICK_TYPES[typ] ? typ : 'stock'; onPortTypeChange();
+  if (typ === 'mf') choosePick({ code: sym, name: fundName(sym) });
+  else if (PICK_TYPES[typ] && listed && listed.bySym[sym]) choosePick(listed.bySym[sym]);
+  else $('p-sym').value = sym;
+  $('p-side').value = 'buy';
+  $('p-cost').value = price && live ? (typ === 'mf' ? price : Math.round(price * 100) / 100) : '';
   $('p-qty').focus();
 }
 function rangeLine(st) {
@@ -731,11 +771,12 @@ function initShell() {
   for (var i = 0; i < secs.length; i++) secs[i].addEventListener('click', function () { sw(lastTab[this.getAttribute('data-sec')]); });
   $('mw-form').addEventListener('submit', function (e) {
     e.preventDefault();
-    var s = findSymbol($('mw-q').value);
+    var s = findAny($('mw-q').value);
     if (s) { $('mw-q').value = ''; $('mw-q').blur(); openSymbol(s); }
   });
   $('mw-add').addEventListener('click', function () {
-    var s = findSymbol($('mw-q').value) || curSym;
+    var s = $('mw-q').value.trim() ? findAny($('mw-q').value) : curSym;
+    if (!s) return;
     $('mw-q').value = ''; watchSymbol(s);
   });
   $('mw-list').addEventListener('click', onPanelClick);
@@ -746,7 +787,11 @@ function initShell() {
   $('wl-ren').addEventListener('click', function () { listForm('rename'); }); $('wl-del').addEventListener('click', deleteList);
   $('strip').addEventListener('click', function (e) { var b = e.target.closest('[data-sym]'); if (b) openSymbol(b.getAttribute('data-sym')); });
   $('q-watch').addEventListener('click', function () { watchSymbol(curSym); });
-  $('q-share').addEventListener('click', shareStock);
+  $('q-share').addEventListener('click', shareStock); $('mf-share').addEventListener('click', shareStock);
+  $('mf-add').addEventListener('click', function () { goTrade(curSym); });
+  $('mf-ver').addEventListener('change', function () { openSymbol(this.value, 'a'); });
+  $('mf-ranges').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) { mfRange = +b.getAttribute('data-m'); drawFund(); } });
+  initBrowse();
   $('q-alert').addEventListener('click', function () { goAlert(curSym); });
   $('q-trade').addEventListener('click', function () { goTrade(curSym); });
   $('a-ranges').addEventListener('click', function (e) {
@@ -777,7 +822,7 @@ function sw(n) {
   if (n === 'a' && (!curA || curA.sym !== curSym || askedA !== curSym)) doA();
   if (n === 't' && (!tdata || tdata.sym !== $('t-sym').value)) doT();
   if (n === 'fc' && (!lastForecast || lastForecast.sym !== $('fc-sym').value)) doForecast();
-  if (n === 'size' && !$('sz-sym').value && symbolType(curSym) !== 'index') fillSize(curSym);
+  if (n === 'size' && !$('sz-sym').value && ['index', 'mf'].indexOf(symbolType(curSym)) < 0) fillSize(curSym);
   if (n === 'plan' && $('pl-main').style.display === 'none') doPlan();
 }
 
@@ -785,11 +830,18 @@ function sw(n) {
 
 var askedA = null; // the stock Analyse last started loading, which may not be the one it last showed
 function doA() {
-  var sym = typedSymbol('a-sym') || 'RELIANCE.NS';
-  if (symbolType(sym) !== 'stock') $('a-type').value = symbolType(sym);
-  else if ($('a-type').value === 'index') $('a-type').value = 'stock';
-  var typ = $('a-type').value;
+  var box = $('a-sym'), sym = box.dataset.sym || readSymbol(box.value);
+  if (!box.dataset.sym && box.value.trim() && box.value !== curSym) sym = findAny(box.value);
+  if (!sym && box.value.trim()) {
+    $('a-err').style.display = 'block';
+    $('a-err').textContent = 'Nothing matches "' + box.value.trim() + '". Pick a name from the list that opens as you type, or press the arrow in the search box to see them all.';
+    return;
+  }
+  sym = sym || 'RELIANCE.NS';
+  if (isMfCode(sym)) { doFund(sym); return; }
+  var typ = symbolType(sym);
   askedA = sym;
+  $('a-mf').hidden = true;
   setSymbol(sym);
   $('a-load').style.display = 'block';
   $('a-main').style.display = 'none';
@@ -817,7 +869,8 @@ function doA() {
       // the lists know better than the menu what this is
       var item = LIVE_MODE && listed && listed.bySym[sym], own = LIVE_MODE && nseFigures(nseStocks, sym);
       if (item) typ = item.last ? 'etf' : 'bond'; else if (own && typ !== 'index') typ = 'stock';
-      curA.typ = $('a-type').value = typ;
+      curA.typ = typ;
+      markCurrent(); // the lists are in now, so the tabs this one can use are known
       var nse = q.fundSrc === 'nse', res = LIVE_MODE ? resultsOf(results, sym) : null;
       $('a-mc').innerHTML = q.mcapCr ? fMCr(q.mcapCr) + (nse ? nseBadge(q.figDate) : sampleBadge()) : '--';
       $('a-mc').parentNode.style.display = q.mcapCr ? '' : 'none';
@@ -839,9 +892,182 @@ function doA() {
   });
 }
 
+// ---------- A FUND'S PAGE ----------
+var mfRange = 60, mfNow = null; // months on the chart (0 = all); what the page is showing
+function doFund(code) {
+  askedA = code; setSymbol(code);
+  $('a-main').style.display = $('a-ai').style.display = $('a-err').style.display = 'none';
+  $('a-mf').hidden = true;
+  $('a-load').style.display = 'block';
+  function fail(m) { $('a-load').style.display = 'none'; $('a-err').style.display = 'block'; $('a-err').textContent = m; }
+  if (!LIVE_MODE) { fail('Mutual fund pages need live mode. Switch on Live at the top of the page.'); return; }
+  loadFundList().then(function () {
+    if (code !== curSym) return;
+    setSymbol(code); // the list has its name
+    fetchMfHistory(code, function (h, err) {
+      if (code !== curSym) return;
+      var fig = h && fundFigures(h);
+      if (!fig) {
+        fail(!navigator.onLine ? 'There is no internet, and fund NAVs are not saved on this device.'
+          : fundVersionOf(code) ? 'The NAVs of this fund did not load. Try again in a minute.' : 'No fund has the AMFI code ' + code + '. For a BSE share, add .BO to its number, e.g. 500325.BO.');
+        return;
+      }
+      var f = fundVersionOf(code), cat = f ? f.group.cat : '', b = FUND_BENCHMARKS.filter(function (x) { return x.match.test(cat); })[0] || null, pays = fundPaysOut(f ? f.v.name : h.name);
+      curA = { sym: code, typ: 'mf', price: fig.nav, src: 'live' };
+      mfNow = { code: code, f: f, fig: fig, bench: pays ? null : b, idx: null, pays: pays, cat: cat };
+      $('a-load').style.display = 'none'; $('a-mf').hidden = false;
+      $('mf-name').textContent = f ? f.group.name : h.name;
+      $('mf-sub').textContent = ['Mutual fund', cat, 'AMFI ' + code].filter(Boolean).join(' \u00b7 ');
+      $('mf-nav').textContent = '\u20b9' + fig.nav.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+      var c = $('mf-chg'); c.className = 'ks ' + (fig.prevChg >= 0 ? 'up' : 'dn');
+      c.innerHTML = (fig.prevChg == null ? '' : (fig.prevChg >= 0 ? '+' : '') + f2(fig.prevPct) + '% ') + '<span class="neu">NAV of ' + fmtDay(fig.date) + '</span>';
+      var vs = f ? f.group.versions : [], n = {}; vs.forEach(function (v) { n[v.label] = (n[v.label] || 0) + 1; });
+      $('mf-ver').innerHTML = vs.map(function (v) { return '<option value="' + v.code + '"' + (v.code === code ? ' selected' : '') + '>' + escapeHTML(v.label + (n[v.label] > 1 ? ' (' + v.code + ')' : '')) + '</option>'; }).join('');
+      $('mf-ver').closest('label').style.display = vs.length > 1 ? '' : 'none';
+      fundFacts(); drawFund();
+      if (backY && !window.scrollY && $('scr-a').classList.contains('on')) window.scrollTo(0, backY);
+      backY = 0;
+      if (!mfNow.bench) return;
+      var now = mfNow;
+      fetchMfHistory(b.code, function (bh) { if (mfNow !== now || code !== curSym) return; now.idx = bh || null; now.idxFailed = !bh; fundFacts(); drawFund(); });
+    });
+  });
+}
+function fundFacts() {
+  var m = mfNow, g = m.fig, cmp = m.idx ? fundVsIndex(g.hist, m.idx) : null, tiny = '<small class="mf-i">';
+  function row(k, v, sub) { return '<div class="ir"><span>' + k + '</span><span class="' + (v >= 0 ? 'up' : 'dn') + '">' + pctOf(v, true) + (sub || '') + '</span></div>'; }
+  var html = [1, 3, 5].map(function (y) {
+    var c = cmp && cmp.years[y], v = c ? c[0] : g.years[y];
+    return v == null ? '' : row(y + (y > 1 ? ' years' : ' year'), v, c ? tiny + 'index ' + pctOf(c[1], true) + '</small>' : '');
+  }).join('');
+  if (g.since != null) html += row('Since ' + fmtDay(g.start), g.since);
+  $('mf-ret').innerHTML = m.pays ? '<p class="note" style="margin:0">This version pays money out, and its NAV drops each time it does. So its NAV says little about what it earned. ' + (m.f && m.f.group.code !== m.code && !fundPaysOut(m.f.group.versions[0].name) ? 'The growth version shows that better. <button class="xbtn" id="mf-grow">Open it</button>' : '') + '</p>'
+    : html || '<p class="note" style="margin:0">This fund is less than a year old, which is too short for a yearly return.</p>';
+  if ($('mf-grow')) $('mf-grow').onclick = function () { openSymbol(m.f.group.code, 'a'); };
+  var f = g.fall;
+  $('mf-fall').innerHTML = m.pays || !f ? '' : '<div class="kv dn">' + pctOf(f.pct) + '</div><div class="ks">from ' + fmtDay(f.from) + ' to ' + fmtDay(f.to) + '. ' + (f.back ? 'It was back at its old high on ' + fmtDay(f.back) + '.' : 'It has not got back to its old high yet.') + '</div>';
+  $('mf-fall').parentNode.style.display = m.pays || !f ? 'none' : '';
+  $('mf-vs-t').textContent = m.bench ? 'Against the ' + m.bench.name : 'Against an index';
+  $('mf-vs').innerHTML = m.pays ? '' : !m.bench ? '<div class="ks">' + (/^index/i.test(m.cat) ? 'This fund copies an index, so it is not compared with one here.' : 'No single share index is a fair match for this kind of fund, so it is not compared with one.') + '</div>'
+    : m.idxFailed ? '<div class="ks">The index did not load. Try again in a minute.</div>' : !cmp ? '<div class="ks">Loading...</div>'
+    : !cmp.periods ? '<div class="ks">There is less than a year to compare so far.</div>'
+    : '<div class="kv">' + Math.round(cmp.wins / cmp.periods * 100) + '%</div><div class="ks">of one-year periods, it did better than the index (' + cmp.wins + ' of ' + cmp.periods + ', starting a month apart).</div>';
+  $('mf-vs').parentNode.style.display = m.pays ? 'none' : '';
+  $('mf-note').textContent = 'NAVs are AMFI\'s, through mfapi.in. ' + (m.pays ? '' : 'Returns are a year, after the fund\'s own costs and before your tax and any exit load. ')
+    + (m.bench ? 'The index is a real index fund (direct plan) that follows the ' + m.bench.name + ', so its costs are counted too. ' : '')
+    + (g.cut ? 'Its NAV changed by half or more in one day on ' + fmtDay(g.cut) + ', which is usually a new face value, so only the days since then are used. ' : '') + 'Past returns do not tell you what comes next. This is not advice.';
+}
+function drawFund() {
+  var m = mfNow; if (!m) return;
+  dC('mf-c'); delete chartViews['mf-c'];
+  document.querySelectorAll('#mf-ranges button').forEach(function (b) { b.classList.toggle('on', +b.getAttribute('data-m') === mfRange); });
+  var g = m.pays ? { dates: m.fig.hist.dates, fund: m.fig.hist.prices } : growthLines(m.fig.hist, m.idx, mfRange, 10000), note = '';
+  if (m.pays && mfRange) { var from = addMonths(m.fig.date, -mfRange), i = 0; while (g.dates[i] < from) i++; g = { dates: g.dates.slice(i), fund: g.fund.slice(i) }; }
+  var last = g.dates.length - 1, rs = function (x) { return '\u20b9' + Math.round(x).toLocaleString('en-IN'); };
+  if (m.pays) note = 'NAV, which drops at each payout';
+  else note = '\u20b910,000 became <b class="' + (g.fund[last] >= 10000 ? 'up' : 'dn') + '">' + rs(g.fund[last]) + '</b>' + (g.index ? ', index ' + rs(g.index[last]) : '') + (g.short ? ', since ' + fmtDay(g.dates[0]) : '');
+  $('mf-rng-note').innerHTML = note;
+  var ds = [{ label: m.pays ? 'NAV' : 'This fund', data: g.fund, borderColor: C.acc, borderWidth: 2, pointRadius: 0, fill: false }];
+  if (g.index) ds.push({ label: m.bench.name + ' index fund', data: g.index, borderColor: C.blue, borderWidth: 2, pointRadius: 0, fill: false });
+  CH['mf-c'] = new Chart($('mf-c').getContext('2d'), {
+    type: 'line', data: { labels: g.dates, datasets: ds },
+    options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: ds.length > 1, position: 'top', align: 'start', labels: { color: C.mut, font: { size: 12 }, boxWidth: 14, boxHeight: 2, padding: 12 } }, tooltip: { callbacks: { label: function (it) { return it.dataset.label + '  ' + (m.pays ? fINp(it.raw) : rs(it.raw)); } } } },
+      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 7, maxRotation: 0, color: C.mut, font: { size: 11 }, callback: dayTick } }, y: { position: 'right', border: { display: false }, grid: { color: fade(C.mut, 0.14) }, ticks: { maxTicksLimit: 7, color: C.mut, font: { size: 11 }, callback: function (v) { return v.toLocaleString('en-IN'); } } } } },
+    plugins: [crosshair]
+  });
+  toolState('mf-c');
+}
+
+// ---------- BROWSE EVERYTHING ----------
+// Every name in Finterm in four separate lists. A list is drawn a part at a time as it is scrolled.
+var BROWSE = { stock: 'shares', etf: 'ETFs', mf: 'mutual funds', bond: 'government bonds' }, BOND_TYPES = { 'G-Sec': 'G-Secs', 'State loan (SDL)': 'State loans (SDL)', 'T-Bill': 'T-bills', 'Gold bond (SGB)': 'Gold bonds (SGB)' };
+var brwKind = 'stock', brwSets = {}, brwRows = [], brwDrawn = 0, BRW_STEP = 120;
+function byName(a, b) { var x = a.name.toLowerCase(), y = b.name.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; }
+// { rows: [{ sym, name, sub, type }], types: [...] } for one list, or null if it has not loaded.
+function browseSet(kind) {
+  if (brwSets[kind]) return brwSets[kind];
+  var rows, types;
+  if (kind === 'stock') {
+    if (!nseStocks) return null;
+    var nifty = {}; (nseStocks.nifty50 || []).forEach(function (r) { nifty[r[0] + '.NS'] = 1; });
+    rows = stockList().filter(function (e) { return /\.NS$/.test(e.sym) && symbolType(e.sym) === 'stock' && nseStocks.stocks[e.sym.slice(0, -3)]; }).map(function (e) { return { sym: e.sym, name: e.name, sub: shortSym(e.sym), type: nifty[e.sym] ? 'Nifty 50' : '' }; });
+    types = ['Nifty 50'];
+  } else if (kind === 'mf') {
+    if (!funds()) return null;
+    rows = funds().list.filter(function (g) { return g.type; }).map(function (g) { return { sym: g.code, name: g.name, sub: g.cat + (g.versions.length > 1 ? ' \u00b7 ' + g.versions.length + ' versions' : ''), type: g.type }; });
+    types = FUND_TYPES;
+  } else {
+    if (!listed) return null;
+    rows = (kind === 'etf' ? listed.etf : listed.govt).map(function (f) { return { sym: f.code, name: f.name, sub: shortSym(f.code), type: BOND_TYPES[f.cat] || f.cat }; });
+    types = kind === 'etf' ? ['Equity ETF', 'Gold ETF', 'Silver ETF', 'Gilt ETF', 'Bond ETF', 'Liquid ETF', 'International ETF', 'Hybrid ETF'] : ['G-Secs', 'State loans (SDL)', 'T-bills', 'Gold bonds (SGB)'];
+  }
+  rows.sort(byName);
+  return (brwSets[kind] = { rows: rows, types: types.filter(function (t) { return rows.some(function (r) { return r.type === t; }); }) });
+}
+function openBrowse(at) {
+  var d = $('brw'), b = at.closest('.find-w, .mw-find').getBoundingClientRect();
+  d.style.left = Math.max(8, Math.min(b.left, window.innerWidth - 488)) + 'px'; d.style.top = b.bottom + 6 + 'px';
+  d.style.height = Math.max(320, Math.min(620, window.innerHeight - b.bottom - 22)) + 'px';
+  $('brw-q').value = '';
+  d.showModal();
+  showBrowse(brwKind);
+  loadNames().then(function () { if (d.open) showBrowse(brwKind); });
+}
+function showBrowse(kind) {
+  var was = brwKind, set = browseSet(kind), t = $('brw-t'), keep = was === kind ? t.value : '';
+  brwKind = kind;
+  document.querySelectorAll('#brw-k button').forEach(function (b) {
+    var k = b.getAttribute('data-k'), s = browseSet(k);
+    b.setAttribute('aria-pressed', String(k === kind));
+    b.querySelector('small').textContent = s ? s.rows.length.toLocaleString('en-IN') : '';
+  });
+  $('brw-q').placeholder = 'Find in ' + BROWSE[kind]; $('brw-q').setAttribute('aria-label', 'Find in ' + BROWSE[kind]);
+  t.innerHTML = '<option value="">All ' + BROWSE[kind] + '</option>' + (set ? set.types.map(function (x) { return '<option>' + escapeHTML(x) + '</option>'; }).join('') : '');
+  t.value = keep;
+  fillBrowse();
+}
+function fillBrowse() {
+  var set = browseSet(brwKind), q = $('brw-q').value.trim(), type = $('brw-t').value, box = $('brw-l'), by = {}, src = allNames();
+  box.innerHTML = ''; box.scrollTop = 0; brwRows = []; brwDrawn = 0;
+  if (!set) { box.innerHTML = '<p class="note">' + (navigator.onLine ? 'Loading the list...' : 'This list needs the internet the first time.') + '</p>'; return; }
+  if (q) { // best matches first, without headings
+    set.rows.forEach(function (r) { by[r.sym] = r; });
+    var hits = brwKind === 'stock' ? searchStocks(src.stocks, q, 200) : brwKind === 'mf' ? searchFundGroups(src.funds, src.groups, q, 200, true) : searchFunds(brwKind === 'etf' ? src.etf : src.govt, q, 200, true);
+    if (brwKind === 'mf' && !hits.length) hits = searchFundGroups(src.funds, src.groups, q, 200);
+    hits.forEach(function (h) {
+      var code = h.sym || h.code, r = by[code] || (brwKind === 'mf' && by[src.groups.byCode[code].code]);
+      if (r && (!type || r.type === type)) brwRows.push(r);
+    });
+  } else if (brwKind === 'stock' && !type) {
+    brwRows.push({ h: 'Nifty 50' }); set.rows.forEach(function (r) { if (r.type) brwRows.push(r); });
+    var was = '';
+    set.rows.forEach(function (r) { var c = /^[a-z]/i.test(r.name) ? r.name.charAt(0).toUpperCase() : '0-9'; if (c !== was) brwRows.push({ h: was = c }); brwRows.push(r); });
+  } else (type ? [type] : set.types).forEach(function (x) { brwRows.push({ h: x }); set.rows.forEach(function (r) { if (r.type === x) brwRows.push(r); }); });
+  if (!brwRows.length) { box.innerHTML = '<p class="note">Nothing in ' + BROWSE[brwKind] + ' matches "' + escapeHTML(q) + '"' + (type ? ' under ' + escapeHTML(type) : '') + '.</p>'; return; }
+  moreBrowse();
+}
+function moreBrowse() {
+  var part = brwRows.slice(brwDrawn, brwDrawn += BRW_STEP);
+  $('brw-l').insertAdjacentHTML('beforeend', part.map(function (r) {
+    return r.h ? '<h3>' + escapeHTML(r.h) + '</h3>' : '<button type="button" data-sym="' + escapeHTML(r.sym) + '"><span>' + escapeHTML(r.name) + '</span><small>' + escapeHTML(r.sub) + '</small></button>';
+  }).join(''));
+}
+function initBrowse() {
+  var d = $('brw'), wait = null;
+  ['mw-browse', 'a-browse'].forEach(function (id) { $(id).addEventListener('click', function () { openBrowse(this); }); });
+  $('brw-k').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) { $('brw-q').value = ''; showBrowse(b.getAttribute('data-k')); } });
+  $('brw-x').addEventListener('click', function () { d.close(); });
+  d.addEventListener('click', function (e) { if (e.target === d) d.close(); }); // the page behind it
+  $('brw-q').addEventListener('input', function () { clearTimeout(wait); wait = setTimeout(fillBrowse, 120); });
+  $('brw-t').addEventListener('change', fillBrowse);
+  $('brw-l').addEventListener('scroll', function () { if (brwDrawn < brwRows.length && this.scrollTop + this.clientHeight > this.scrollHeight - 600) moreBrowse(); });
+  $('brw-l').addEventListener('click', function (e) { var b = e.target.closest('button[data-sym]'); if (b) { d.close(); openSymbol(b.getAttribute('data-sym')); } });
+}
+
 // The Valuation and Results cards. Rows with nothing to show are left out.
 function rows(list) { return list.map(function (r) { return r[1] == null || r[1] === '' ? '' : ir(r[0], r[1]); }).join(''); }
-function pctOf(x, sign) { return x == null ? null : (sign && x >= 0 ? '+' : '') + f1(x * 100) + '%'; }
+function pctOf(x, sign) { if (x && Math.abs(x) < 0.0005) x = 0; return x == null ? null : (sign && x >= 0 ? '+' : '') + f1(x * 100) + '%'; }
 function showFacts(q, typ, item, res) {
   var v = $('a-val'), f = $('a-fund'), sym = q.sym, up = q.chg >= 0, vT = 'Valuation', fT = 'Results', vR, fR, note = '';
   var range = [['52-week low', q.lo52 ? plainPrice(sym, q.lo52) : null], ['52-week high', q.hi52 ? plainPrice(sym, q.hi52) : null]];
@@ -932,7 +1158,7 @@ function drawDay(day, note, keep, savedAt) {
 }
 // During market hours the one-day chart and the price above it move on every minute.
 function refreshDay() {
-  if (!LIVE_MODE || document.hidden || aRange !== '1d' || !$('scr-a').classList.contains('on') || !curA || curA.sym !== curSym || !nseSession(new Date(), nseHol).open) return;
+  if (!LIVE_MODE || document.hidden || aRange !== '1d' || !$('scr-a').classList.contains('on') || !curA || curA.typ === 'mf' || curA.sym !== curSym || !nseSession(new Date(), nseHol).open) return;
   var sym = curSym;
   fetchIntraday(sym, function (day) {
     if (!day || sym !== curSym || aRange !== '1d' || !curA || curA.sym !== sym) return;
@@ -2455,8 +2681,10 @@ function finishWalkForward(sym, strat, capital, costBps, hist, bench, fail) {
 var MFAPI = 'https://api.mfapi.in/mf/';
 function fetchMfHistory(code, cb) {
   if (!LIVE_MODE) { cb(null, new Error('fund NAVs are only loaded in live mode')); return; }
+  // With dates in the address, because the service keeps copies of the plain one that browsers are not
+  // allowed to read (seen 1 Jan 2027); those could only come through the slower proxy.
   // bestEffort: a fund lookup failing must not pause the Yahoo data for the whole terminal
-  fetchJSON(MFAPI + encodeURIComponent(code), TTL.history, true)
+  fetchJSON(MFAPI + encodeURIComponent(code) + '?startDate=1990-01-01&endDate=' + istDateStamp(), TTL.history, true)
     .then(function (d) {
       var m = parseMfapi(d);
       if (!m) throw new Error('no NAV data for scheme ' + code);
@@ -2518,7 +2746,7 @@ function loadListed() {
         var etf = prepareListed(d && d.etfs), govt = prepareListed(d && d.govt), bySym = {};
         etf.concat(govt).forEach(function (f) { bySym[f.code] = f; });
         // the G-Sec picker also offers the ETFs that hold government or other bonds
-        listed = { etf: etf, bond: govt.concat(etf.filter(function (f) { return /^(Gilt|Liquid|Bond) ETF$/.test(f.cat); })), bySym: bySym };
+        listed = { etf: etf, govt: govt, bond: govt.concat(etf.filter(function (f) { return /^(Gilt|Liquid|Bond) ETF$/.test(f.cat); })), bySym: bySym };
         return listed;
       })
       .catch(function (e) { console.warn('ETF and G-Sec list failed to load:', e.message); listedLoad = null; return null; });
@@ -2604,9 +2832,10 @@ function moveFundDD(step) {
   var cur = $('mf-opt-' + ddIndex);
   if (cur) { cur.scrollIntoView({ block: 'nearest' }); $('p-sym').setAttribute('aria-activedescendant', cur.id); }
 }
-function pickFund(i) {
-  var f = ddItems[i], s = $('p-sym');
-  if (!f) return;
+function pickFund(i) { if (ddItems[i]) choosePick(ddItems[i]); }
+// Fills the portfolio form with a fund, ETF or bond: { code, name, close, date }.
+function choosePick(f) {
+  var s = $('p-sym');
   var mf = isMfCode(f.code), id = mf ? 'AMFI code ' + f.code : 'NSE: ' + shortSym(f.code);
   s.value = f.name; s.dataset.code = f.code; s.dataset.name = f.name; s.title = f.name + ' (' + id + ')';
   closeFundDD();
@@ -2683,6 +2912,8 @@ function addPos() {
   if (!(qty > 0) || !(price > 0)) { pMsg('Quantity and price must be above zero.'); return; }
   if (!isISODate(date)) { pMsg('Enter the trade date.'); return; }
   if (date > istDateStamp()) { pMsg('The trade date is in the future.'); return; }
+  var index = typ === 'stock' && !picked ? indexMeant(sym, $('p-sym').value) : null;
+  if (index) { pMsg(indexNote(index)); return; }
   var t = { id: nextTxnId(), sym: sym, typ: typ, side: side, qty: qty, price: price, date: date, name: null };
   var bad = buildHoldings(txns.concat([t])).errors;
   if (bad.length) { pMsg('Not added: for ' + bad[0].sym + ', ' + bad[0].msg + '.'); return; }
@@ -2698,12 +2929,26 @@ function addPos() {
     commit(h.name);
   });
 }
+// An index is a number, not something anyone can hold.
+var INDEX_ETFS = { '^NSEI': 'NIFTYBEES', '^NSEBANK': 'BANKBEES' };
+// The index that was typed, by symbol or by name ("sensex"), or null for anything that can be held.
+function indexMeant(sym, text) {
+  if (sym.charAt(0) === '^') return sym;
+  if (nseStocks && nseStocks.stocks[shortSym(sym)] || /\.(NS|BO)$/.test(sym)) return null;
+  var top = searchStocks(stockList(), text, 1)[0];
+  return top && top.sym.charAt(0) === '^' ? top.sym : null;
+}
+function indexNote(sym) {
+  return symLabel(sym) + ' is an index, so nobody can buy it directly. If you hold an ETF or fund that follows it' + (INDEX_ETFS[sym] ? ' (' + INDEX_ETFS[sym] + ' is one ETF that does)' : '') + ', add that instead.';
+}
 // The symbol typed or picked in the Portfolio row, or null after saying what is wrong.
 function chosenAsset() {
   var typ = $('p-type').value, s = $('p-sym'), picked = s.dataset.code ? s.dataset : null;
   var sym = assetSym(picked ? picked.code : (s.value || '').trim(), typ), name = picked ? picked.name || null : null;
   if (sym && !picked && listed && listed.bySym[sym + '.NS']) { sym += '.NS'; name = listed.bySym[sym].name; }
   if (!sym) { pMsg('First pick the fund, ETF or stock in the box above.'); s.focus(); return null; }
+  var index = typ === 'stock' ? indexMeant(sym, s.value) : null;
+  if (index) { pMsg(indexNote(index)); return null; }
   return { typ: typ, sym: sym, name: name };
 }
 function addSip() {
@@ -2921,6 +3166,7 @@ function renderP() {
     var full = fullName(p);
     var label = p.typ === 'mf' ? '<span title="' + escapeHTML((p.name || '') + ' (AMFI ' + p.sym + ')') + '">' + escapeHTML(dispName(p, 30)) + '</span>'
       : full ? '<span title="' + escapeHTML(full + ' (NSE: ' + shortSym(p.sym) + ')') + '">' + escapeHTML(dispName(p, 30)) + '</span>' : escapeHTML(dispName(p));
+    if (p.sym.charAt(0) === '^') label += '<div class="dn" style="font-size:12px;font-weight:550">An index, which nobody can own.<br>Delete this row with the bin.</div>';
     var priceCell = p.price ? fINp(p.price) + simTag + (p.asOf ? '<div style="font-size:12px;color:var(--mut)"' + (p.src === 'close' ? ' title="Last NSE close; no live quote for this security">NSE close ' : '>NAV ') + escapeHTML(p.asOf) + '</div>' : '') : '...';
     html += '<tr><td style="font-weight:700">' + label + '</td><td><span class="bdg ' + bk + '">' + escapeHTML(p.typ === 'mf' ? 'fund' : (p.typ || 'stock')) + '</span></td><td>' + escapeHTML(p.qty) + '</td><td>' + fINp(p.cost) + '</td><td>' + priceCell + '</td><td>' + (val != null ? fIN(val) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnl != null ? signedIN(pnl) : '--') + '</td><td class="' + (up ? 'up' : 'dn') + '">' + (pnlP != null ? (up ? '+' : '') + f1(pnlP) + '%' : '--') + '</td><td><button class="btn p-remove" style="padding:2px 5px;font-size:13px" data-key="' + escapeHTML(p.key) + '" aria-label="Remove holding"><i class="ti ti-trash" aria-hidden="true"></i></button></td></tr>';
   }
@@ -3998,7 +4244,7 @@ function refreshShown() {
   lastTicker = 0; buildTicker();
   lastAlertCheck = 0; checkAlerts();
   loadHolidays();
-  $('a-sym').value = curSym; doA();
+  setSymbol(curSym); doA();
   if (port.length) refreshP();
   if (panelShown() || $('scr-wl').classList.contains('on')) loadWatchData();
   if ($('scr-hm').classList.contains('on')) buildHeatmap();
@@ -4039,6 +4285,7 @@ document.addEventListener('DOMContentLoaded', function () {
     LIVE_MODE = this.checked; updateStatusBar();
     if (panelShown() || $('scr-wl').classList.contains('on')) loadWatchData();
     if ($('scr-hm').classList.contains('on')) buildHeatmap();
+    if (isMfCode(curSym)) doA();
   });
 
   $('a-fetch-btn').addEventListener('click', doA);

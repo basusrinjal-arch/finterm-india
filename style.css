@@ -197,6 +197,36 @@ input[type=file] { height: auto; padding: 6px 8px; }
 #sym-dd { position: fixed; top: 0; z-index: 70; max-width: none; }
 #sym-dd li { font-size: 14px; }
 .ac-list li.ac-empty { cursor: default; color: var(--mut); background: none; }
+.ac-kind { float: right; margin-left: 10px; font-size: 12px; color: var(--mut); border: 1px solid var(--line2); border-radius: 3px; padding: 0 6px; line-height: 18px; }
+.find-w { position: relative; display: flex; flex: 1 1 220px; }
+.find-w input { flex: 1; width: 100%; padding-right: 42px; }
+.find-w .icon-btn { position: absolute; right: 3px; top: 50%; margin-top: -17px; }
+
+/* every name, in four lists */
+.brw { position: fixed; margin: 0; width: 480px; max-width: calc(100vw - 16px); max-height: none; padding: 0; border: 1px solid var(--line2); border-radius: 6px; background: var(--sur); color: var(--ink); box-shadow: var(--shadow); overflow: hidden; }
+.brw[open] { display: flex; flex-direction: column; }
+.brw::backdrop { background: rgba(10, 15, 19, .25); }
+.brw-h { display: flex; align-items: center; padding: 0 6px 0 8px; border-bottom: 1px solid var(--line); }
+.brw-k { flex: 1; display: flex; min-width: 0; }
+.brw-k button { flex: 1 1 auto; border: 0; background: none; cursor: pointer; padding: 10px 6px 8px; font-size: 14px; font-weight: 550; color: var(--mut); border-bottom: 3px solid transparent; white-space: nowrap; }
+.brw-k button:hover { color: var(--ink); }
+.brw-k button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--saf); }
+.brw-k small { display: block; font-size: 12px; font-weight: 400; color: var(--mut); min-height: 16px; }
+.brw-f { display: flex; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.brw-f input { flex: 1 1 55%; min-width: 0; } .brw-f select { flex: 1 1 45%; min-width: 0; }
+.brw-l { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 8px; }
+.brw-l h3 { position: sticky; top: 0; background: var(--sur2); font-size: 13px; font-weight: 650; padding: 5px 14px; }
+.brw-l button { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; width: 100%; border: 0; border-bottom: 1px solid var(--line); background: none; cursor: pointer; text-align: left; padding: 9px 14px; font-size: 14px; color: var(--ink); }
+.brw-l button:hover { background: var(--saf-bg); }
+.brw-l button:focus-visible { outline-offset: -2px; }
+.brw-l small { color: var(--mut); font-size: 12px; text-align: right; flex: 0 0 auto; max-width: 45%; }
+.brw-l .note { margin: 14px; }
+@media (max-width: 720px) { .brw { inset: 0 !important; width: 100%; max-width: none; height: 100dvh !important; border: 0; border-radius: 0; padding-top: env(safe-area-inset-top); } }
+
+/* a fund's page */
+#a-mf[hidden] { display: none; }
+.mf-ver { grid-column: 1 / -1; margin-top: 12px; max-width: 340px; }
+.mf-i { display: block; font-size: 12px; font-weight: 400; color: var(--mut); }
 
 /* ---------- the stock on screen ---------- */
 /* the watchlist panel has its own search box, so this row is for smaller screens */
