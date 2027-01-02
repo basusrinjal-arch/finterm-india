@@ -1,5 +1,5 @@
 {
-"updated":"2027-01-01",
+"updated":"2027-01-02",
 "source":"NSE event calendar, trading holidays and FII/DII trading activity (nseindia.com)",
 "note":"results: [board meeting date, symbol, company, quarter end, in NIFTY 50]. flows: [buy, sell, net] in Rs crore, cash market. actions: [ex-date, symbol, notice].",
 "flows":{"date":"2027-01-01","fii":[1312.25,1995.9,-683.65],"dii":[9280.52,10496.13,-1215.61]},
@@ -55,6 +55,7 @@
 ["2027-01-14","HDFCAMC","HDFC Asset Management Company","2026-12-31",0],
 ["2027-01-14","TECHM","Tech Mahindra","2026-12-31",1],
 ["2027-01-15","HDFCLIFE","HDFC Life Insurance Company","2026-12-31",1],
+["2027-01-15","KABRAEXTRU","Kabra Extrusion Technik","2026-12-31",0],
 ["2027-01-16","AXISBANK","Axis Bank","2026-12-31",1],
 ["2027-01-16","HDFCBANK","HDFC Bank","2026-12-31",1],
 ["2027-01-16","ICICIBANK","ICICI Bank","2026-12-31",1],
