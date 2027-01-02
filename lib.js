@@ -1390,6 +1390,13 @@ function closeQuote(st, sym) {
   return q;
 }
 
+// An index's published close { price, chg, chgPct } for a date, or null if that day's isn't in yet.
+// BSE works out the SENSEX close after trading, while Yahoo's price stays at the last one traded.
+function officialClose(st, sym, date) {
+  var q = String(sym).charAt(0) === '^' ? closeQuote(st, sym) : null;
+  return q && q.chg != null && q.asOf === date ? q : null;
+}
+
 // ---------- SPLITS AND BONUS ISSUES ----------
 // Yahoo sometimes leaves prices from before a split or bonus on the old scale, so a 2:1 bonus reads
 // as a 67% fall. Its history can break months before the real date: it restates the later bars only.
@@ -1540,7 +1547,9 @@ function sparkEntry(st, sym, e) {
   }
   c.forEach(function (v, i) { if (typeof v === 'number' && isFinite(v) && v > 0) rows.push([t[i] > 0 ? isoIST(t[i]) : '', v]); });
   if (!rows.length || !rows[rows.length - 1][0]) return { closes: rows.map(function (r) { return r[1]; }), day: pct };
-  var last = rows[rows.length - 1], prev = pct == null || pct <= -100 ? null : last[1] / (1 + pct / 100), p = prev && truePrev(st, sym, last[0], prev);
+  var last = rows[rows.length - 1], off = officialClose(st, sym, last[0]);
+  if (off) { last[1] = off.price; pct = off.chgPct; }
+  var prev = pct == null || pct <= -100 ? null : last[1] / (1 + pct / 100), p = prev && truePrev(st, sym, last[0], prev);
   return { closes: adjustDemergers(repairSplits({ dates: rows.map(function (r) { return r[0]; }), prices: rows.map(function (r) { return r[1]; }) }, splitsOf(st, sym)), demergersOf(st, sym)).prices, day: p === prev ? pct : (last[1] / p - 1) * 100 };
 }
 // Yahoo's list of splits with NSE's in place of any within ten days, up to today. Yahoo misses
@@ -2463,6 +2472,6 @@ if (typeof module !== 'undefined' && module.exports) {
     cutHistory: cutHistory, pickSaved: pickSaved,
     nseFigures: nseFigures, closeQuote: closeQuote, listedQuote: listedQuote, resultsOf: resultsOf, shareIssue: shareIssue, marketMood: marketMood, growthNeeded: growthNeeded, oddProfit: oddProfit, checksOf: checksOf, exitPlan: exitPlan, tipChecks: tipChecks, monthName: monthName,
     cpiAt: cpiAt, tradeCost: tradeCost, reallyEarned: reallyEarned, supertrend: supertrend, vwapFrom: vwapFrom, sanitizeDrawn: sanitizeDrawn, drawnValues: drawnValues,
-    splitsOf: splitsOf, repairSplits: repairSplits, demergersOf: demergersOf, adjustDemergers: adjustDemergers, demergerRange: demergerRange, dropHolidays: dropHolidays, truePrev: truePrev, dayChange: dayChange, trueRange: trueRange, sparkEntry: sparkEntry, mergeSplits: mergeSplits, isoIST: isoIST
+    splitsOf: splitsOf, repairSplits: repairSplits, demergersOf: demergersOf, adjustDemergers: adjustDemergers, demergerRange: demergerRange, dropHolidays: dropHolidays, truePrev: truePrev, dayChange: dayChange, officialClose: officialClose, trueRange: trueRange, sparkEntry: sparkEntry, mergeSplits: mergeSplits, isoIST: isoIST
   };
 }

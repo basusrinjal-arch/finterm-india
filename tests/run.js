@@ -1253,6 +1253,16 @@
     var s = L.sparkEntry(SP, 'SBCL.NS', { timestamp: ['2026-12-22', '2026-12-23', '2026-12-24'].map(at), close: [1170.6, 1165.4, null], fulldayPrice: 385.4, fulldayChangePercent: -66.93 });
     eq(s.closes[2], 385.4); near(s.closes[1], 388.467, 0.01, 'a split on the empty day'); near(s.day, -0.79, 0.02);
   });
+  test('the SENSEX uses its published close once it is out', function () {
+    var S = { date: '2026-12-31', index: { '^BSESN': [null, null, 82154.55, 82249.19, 85883.5, 71292.88, '2027-01-01'], '^NSEI': [20, 1, 25309.9, 25078.65, 26341.2, 22179.9] }, stocks: SP.stocks };
+    var o = L.officialClose(S, '^BSESN', '2027-01-01'); eq(o.price, 82154.55); near(o.chg, -94.64, 1e-6); near(o.chgPct, -0.1151, 1e-4);
+    eq(L.officialClose(S, '^BSESN', '2027-01-04'), null, 'the next day trades live'); eq(L.officialClose(S, '^NSEI', '2027-01-01'), null, 'not published yet');
+    eq(L.officialClose(S, 'TCS.NS', '2026-12-31'), null, 'indices only'); eq(L.officialClose(null, '^BSESN', '2027-01-01'), null);
+    eq(L.officialClose({ date: '2027-01-01', index: { '^X': [null, null, 100, null] }, stocks: {} }, '^X', '2027-01-01'), null, 'no day before');
+    var e = { timestamp: ['2026-12-31', '2027-01-01'].map(at), close: [82249.19, 82228.83], fulldayPrice: 82228.83, fulldayChangePercent: -0.025 }, x = L.sparkEntry(S, '^BSESN', e);
+    eq(x.closes.join(), '82249.19,82154.55'); near(x.day, -0.1151, 1e-4);
+    e.timestamp = ['2027-01-01', '2027-01-04'].map(at); eq(L.sparkEntry(S, '^BSESN', e).day, -0.025, 'live again on Monday');
+  });
   test('mergeSplits puts NSE first and leaves out what has not happened yet', function () {
     var m = L.mergeSplits([{ date: '2017-09-07', ratio: 2 }, { date: '2026-12-22', ratio: 5 }], [{ date: '2026-12-23', ratio: 20 }, { date: '2027-01-05', ratio: 2 }], '2026-12-26');
     eq(m.map(function (s) { return s.date + 'x' + s.ratio; }).join(), '2017-09-07x2,2026-12-23x20');

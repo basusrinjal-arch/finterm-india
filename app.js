@@ -142,6 +142,8 @@ function fetchQuote(symbol, callback) {
       var res = cd.chart.result[0], meta = res.meta;
       var price = meta.regularMarketPrice || meta.previousClose || meta.chartPreviousClose || 0;
       var dc = dayChange(nseStocks, symbol, price, meta, res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close);
+      var off = meta.regularMarketTime > 0 && officialClose(nseStocks, symbol, isoIST(meta.regularMarketTime));
+      if (off) { price = off.price; dc = off; }
       var hist = null;
       try { hist = parseChartHistory(cd, symbol); } catch (e) { /* a price without a history */ }
       var yr = demergerRange(nseStocks, hist, symbol, price) || trueRange(nseStocks, symbol, price, isoIST(meta.regularMarketTime || Date.now() / 1000), meta.fiftyTwoWeekHigh, meta.fiftyTwoWeekLow);
@@ -216,7 +218,7 @@ function histNote(h, who) {
 function fetchIntraday(symbol, cb) {
   if (!LIVE_MODE) { cb(null, new Error('live mode is off')); return; }
   fetchPrices(YF1 + encodeURIComponent(symbol) + '?interval=5m&range=1d&includePrePost=false')
-    .then(function (d) { var day = parseIntraday(d); day.prev = truePrev(nseStocks, symbol, day.date, day.prev); return day; })
+    .then(function (d) { var day = parseIntraday(d), off = officialClose(nseStocks, symbol, day.date); day.prev = truePrev(nseStocks, symbol, day.date, day.prev); if (off) { day.price = off.price; day.prev = off.price - off.chg; } return day; })
     .then(function (day) { cb(day, null); }, function (e) { console.warn('One-day prices failed for ' + symbol + ':', e.message); cb(null, e); });
 }
 // The chart for a period on Analyse and Technical: { day } for 1D, otherwise a daily history. If
@@ -280,6 +282,8 @@ function fetchPriceOnly(symbol, callback) {
       var res = cd.chart.result[0], meta = res.meta;
       var price = meta.regularMarketPrice || meta.previousClose || meta.chartPreviousClose || 0;
       var dc = dayChange(nseStocks, symbol, price, meta, res.indicators && res.indicators.quote && res.indicators.quote[0] && res.indicators.quote[0].close);
+      var off = meta.regularMarketTime > 0 && officialClose(nseStocks, symbol, isoIST(meta.regularMarketTime));
+      if (off) { price = off.price; dc = off; }
       callback({ sym: symbol, price: price, chg: dc.chg, chgPct: dc.chgPct, src: 'live' }, null);
     })
     .catch(function (e) { fallbackQuote(symbol).then(function (q) { callback(q, q ? null : e); }); });
