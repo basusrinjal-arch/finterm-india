@@ -1529,9 +1529,15 @@ function trueRange(st, sym, price, date, hi, lo) {
   var f = splitFactor(all, st.date, date);
   return { hi: Math.max(r[7] / f, price), lo: Math.min(r[8] / f, price) };
 }
-// One symbol of Yahoo's "spark" answer: { closes, day }, both corrected.
+// One symbol of Yahoo's "spark" answer: { closes, day }, both corrected. Yahoo can leave the newest
+// close empty while fulldayPrice has it. Without it, the day before's price would stand beside the
+// newest day's change. A price equal to the last close, with a change, is that older day's own.
 function sparkEntry(st, sym, e) {
-  var pct = sparkDayChange(e), c = e && e.close || [], t = e && e.timestamp || [], rows = [];
+  var pct = sparkDayChange(e), c = (e && e.close || []).slice(), t = e && e.timestamp || [], rows = [], now = e && e.fulldayPrice;
+  if (c.length && c[c.length - 1] == null && typeof now === 'number' && isFinite(now) && now > 0) {
+    var older = c.filter(function (x) { return typeof x === 'number' && isFinite(x) && x > 0; }).pop();
+    if (!older || Math.abs(now / older - 1) > 1e-6 || !pct) c[c.length - 1] = now;
+  }
   c.forEach(function (v, i) { if (typeof v === 'number' && isFinite(v) && v > 0) rows.push([t[i] > 0 ? isoIST(t[i]) : '', v]); });
   if (!rows.length || !rows[rows.length - 1][0]) return { closes: rows.map(function (r) { return r[1]; }), day: pct };
   var last = rows[rows.length - 1], prev = pct == null || pct <= -100 ? null : last[1] / (1 + pct / 100), p = prev && truePrev(st, sym, last[0], prev);

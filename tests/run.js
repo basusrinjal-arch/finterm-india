@@ -1242,6 +1242,17 @@
     var t = L.sparkEntry(SP, 'TCS.NS', e); eq(t.closes[0], 1219); eq(t.day, -66.93);
     eq(L.sparkEntry(SP, 'SBCL.NS', undefined).day, null); eq(L.sparkEntry(SP, 'SBCL.NS', { close: [1, 2] }).closes.join(), '1,2', 'no times');
   });
+  test('sparkEntry fills an empty newest close from the day\'s price', function () {
+    var T = ['2026-12-30', '2026-12-31', '2027-01-01'].map(at);
+    function last(o) { o.timestamp = T; var x = L.sparkEntry(SP, 'TCS.NS', o); return x.closes.join() + ' ' + x.day; }
+    eq(last({ close: [2432.4, 2518.9, null], fulldayPrice: 2506, fulldayChangePercent: -0.512 }), '2432.4,2518.9,2506 -0.512', 'Yahoo on 1 Jan 2027');
+    eq(last({ close: [2432.4, 2518.9, null], fulldayPrice: 2518.9, fulldayChangePercent: 3.556 }), '2432.4,2518.9 3.556', 'not traded yet: still the day before');
+    eq(last({ close: [2432.4, 2518.9, null], fulldayPrice: 2518.9, fulldayChangePercent: 0 }), '2432.4,2518.9,2518.9 0', 'an unchanged day');
+    eq(last({ close: [2432.4, 2518.9, null], fulldayChangePercent: -0.512 }), '2432.4,2518.9 -0.512', 'no price to use');
+    eq(last({ close: [2432.4, 2518.9, 2506], fulldayPrice: 2507, fulldayChangePercent: -0.5 }), '2432.4,2518.9,2506 -0.5', 'a close is never replaced');
+    var s = L.sparkEntry(SP, 'SBCL.NS', { timestamp: ['2026-12-22', '2026-12-23', '2026-12-24'].map(at), close: [1170.6, 1165.4, null], fulldayPrice: 385.4, fulldayChangePercent: -66.93 });
+    eq(s.closes[2], 385.4); near(s.closes[1], 388.467, 0.01, 'a split on the empty day'); near(s.day, -0.79, 0.02);
+  });
   test('mergeSplits puts NSE first and leaves out what has not happened yet', function () {
     var m = L.mergeSplits([{ date: '2017-09-07', ratio: 2 }, { date: '2026-12-22', ratio: 5 }], [{ date: '2026-12-23', ratio: 20 }, { date: '2027-01-05', ratio: 2 }], '2026-12-26');
     eq(m.map(function (s) { return s.date + 'x' + s.ratio; }).join(), '2017-09-07x2,2026-12-23x20');
